@@ -28,23 +28,72 @@ type MalgoPlayer struct {
 
 	// lastCallback is the UnixNano of the device's last data pull.
 	lastCallback *atomic.Int64
+	// ticks counts the codec frames this device consumed while it is the
+	// current device of ticks; id identifies it there.
+	ticks *playoutTicks
+	id    uint64
 }
 
 // playbackOverflowLogInterval keeps a steady clock drift to one line per window.
 const playbackOverflowLogInterval = 10 * time.Second
 
+// The output queue holds at most playbackLimitFrames mixer frames (100 ms). An
+// overflow cuts it back to playbackTargetFrames (40 ms, or the lead if that is
+// longer) at once, so a stall followed by a burst costs one spliced jump.
+// playbackFadeTenthMS (2.5 ms) is the length of the ramps on underrun and
+// resume and the crossfade across that cut.
+const (
+	playbackLimitFrames  = 5
+	playbackTargetFrames = 2
+	playbackFadeTenthMS  = 25
+)
+
 func NewMalgoPlayer(config audio.CodecConfig, deviceID string) (*MalgoPlayer, error) {
-	buffer := &playbackBuffer{limit: config.SamplesPerFrame * config.Channels * 2 * 5}
+	ticks := newPlayoutTicks()
+	ticks.handOver(1)
+	return newMalgoPlayer(config, deviceID, ticks, 1)
+}
+
+// newMalgoPlayer opens a player that counts its device's frames in ticks,
+// which a SwitchablePlayer keeps across device changes. The frames count only
+// while id is the current device of ticks (playoutTicks.handOver).
+func newMalgoPlayer(config audio.CodecConfig, deviceID string, ticks *playoutTicks, id uint64) (*MalgoPlayer, error) {
+	frameBytes := config.SamplesPerFrame * config.Channels * 2
+	buffer := &playbackBuffer{
+		limit:   frameBytes * playbackLimitFrames,
+		target:  frameBytes * playbackTargetFrames,
+		fade:    config.SampleRate * playbackFadeTenthMS / 10000 * config.Channels * 2,
+		frame:   frameBytes,
+		sample:  config.Channels * 2,
+		starved: true,
+	}
 	lastCallback := &atomic.Int64{}
-	callbacks := malgo.DeviceCallbacks{Data: func(output, _ []byte, _ uint32) {
-		buffer.read(output)
-		lastCallback.Store(time.Now().UnixNano())
-	}}
+	callbacks := malgo.DeviceCallbacks{Data: playbackCallback(buffer, lastCallback, ticks, id)}
 	context, device, _, err := openMalgoStream(malgo.Playback, config, deviceID, callbacks)
 	if err != nil {
 		return nil, err
 	}
-	return &MalgoPlayer{context: context, device: device, buffer: buffer, bytesPerMS: config.SampleRate * config.Channels * 2 / 1000, lastCallback: lastCallback}, nil
+	return &MalgoPlayer{context: context, device: device, buffer: buffer, bytesPerMS: config.SampleRate * config.Channels * 2 / 1000, lastCallback: lastCallback, ticks: ticks, id: id}, nil
+}
+
+// playbackCallback fills the device output and counts the codec frames the
+// device consumed as device id.
+func playbackCallback(buffer *playbackBuffer, lastCallback *atomic.Int64, ticks *playoutTicks, id uint64) func(output, _ []byte, _ uint32) {
+	return func(output, _ []byte, _ uint32) {
+		consumed := buffer.read(output)
+		lastCallback.Store(time.Now().UnixNano())
+		ticks.add(id, consumed)
+	}
+}
+
+// PlayoutReady implements audio.PlayoutClock.
+func (p *MalgoPlayer) PlayoutReady() <-chan struct{} {
+	return p.ticks.ready
+}
+
+// TakePlayoutTicks implements audio.PlayoutClock.
+func (p *MalgoPlayer) TakePlayoutTicks() (int, uint64) {
+	return p.ticks.take()
 }
 
 func (p *MalgoPlayer) PlaybackStats() (time.Duration, time.Duration) {

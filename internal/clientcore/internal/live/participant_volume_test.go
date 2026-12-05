@@ -6,22 +6,6 @@ import (
 	"time"
 )
 
-func TestScalePCMParticipantVolume(t *testing.T) {
-	samples := []int16{-1000, 1000, 20000, -20000}
-	if got := scalePCM(samples, 0.5); !equalSamples(got, []int16{-500, 500, 10000, -10000}) {
-		t.Fatalf("half volume = %v", got)
-	}
-	if got := scalePCM(samples, 0); !equalSamples(got, []int16{0, 0, 0, 0}) {
-		t.Fatalf("muted = %v", got)
-	}
-	if got := scalePCM(samples, 2); !equalSamples(got, []int16{-2000, 2000, math.MaxInt16, math.MinInt16}) {
-		t.Fatalf("amplified volume = %v", got)
-	}
-	if got := scalePCM(samples, 1); &got[0] != &samples[0] {
-		t.Fatal("unity gain copied the sample buffer")
-	}
-}
-
 func TestParticipantVolumeValidationAndCleanup(t *testing.T) {
 	audio := NewAudioControlState(nil)
 	if err := audio.SetParticipantVolume(7, 1.5); err != nil {

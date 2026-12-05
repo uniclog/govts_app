@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
@@ -193,6 +192,14 @@ func DecodeLoop(
 			if !ok {
 				return nil
 			}
+			if frame.PlayoutTick {
+				select {
+				case pcmOutCh <- audio.MediaPCMFrame{PlayoutTick: true}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				continue
+			}
 
 			decoders.Prune(state)
 			if state != nil && !state.VoiceMediaAllowed(frame.SenderID, frame.Voice) {
@@ -229,7 +236,16 @@ func DecodeLoop(
 					continue
 				}
 				pcmFrame.PlaybackEpoch = epoch
-				pcmFrame.Samples = scalePCM(pcmFrame.Samples, states[0].Audio.ParticipantVolume(frame.SenderID))
+				// The volume rides on the frame and the mixer applies it to
+				// the float sum: clamping a boosted voice here clipped it
+				// before the mix limiter saw it.
+				volume := states[0].Audio.ParticipantVolume(frame.SenderID)
+				if volume == 0 {
+					continue
+				}
+				if volume != DefaultParticipantVolume {
+					pcmFrame.Gain = volume
+				}
 			}
 
 			select {
@@ -239,15 +255,4 @@ func DecodeLoop(
 			}
 		}
 	}
-}
-
-func scalePCM(samples []int16, gain float32) []int16 {
-	if gain == DefaultParticipantVolume {
-		return samples
-	}
-	result := make([]int16, len(samples))
-	for i, sample := range samples {
-		result[i] = clampInt16(int64(math.Round(float64(sample) * float64(gain))))
-	}
-	return result
 }

@@ -279,14 +279,41 @@ type SwitchablePlayer struct {
 	deviceID string
 	deafened bool
 	closed   bool
+	// ticks outlives device switches: every MalgoPlayer this player opens
+	// counts its frames there under its own id, and only the current one
+	// counts. lastID numbers the players opened so far.
+	ticks  *playoutTicks
+	lastID uint64
 }
 
 func NewSwitchablePlayer(config audio.CodecConfig, deviceID string) (*SwitchablePlayer, error) {
-	player, err := NewMalgoPlayer(config, deviceID)
+	ticks := newPlayoutTicks()
+	ticks.handOver(1)
+	player, err := newMalgoPlayer(config, deviceID, ticks, 1)
 	if err != nil {
 		return nil, err
 	}
-	return &SwitchablePlayer{config: config, player: player, deviceID: deviceID}, nil
+	return &SwitchablePlayer{config: config, player: player, deviceID: deviceID, ticks: ticks, lastID: 1}, nil
+}
+
+// PlayoutReady implements audio.PlayoutClock. While a switch leaves no device
+// open it stays quiet and the pipeline falls back to its own timer.
+func (p *SwitchablePlayer) PlayoutReady() <-chan struct{} {
+	return p.ticks.ready
+}
+
+// TakePlayoutTicks implements audio.PlayoutClock.
+func (p *SwitchablePlayer) TakePlayoutTicks() (int, uint64) {
+	return p.ticks.take()
+}
+
+// nextID numbers a player about to be opened; it counts nothing until
+// handOver makes it current.
+func (p *SwitchablePlayer) nextID() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lastID++
+	return p.lastID
 }
 
 func (p *SwitchablePlayer) Write(samples []int16) error {
@@ -338,7 +365,7 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 	config := p.config
 	p.mu.Unlock()
 
-	next, err := NewMalgoPlayer(config, deviceID)
+	next, err := newMalgoPlayer(config, deviceID, p.ticks, p.nextID())
 	if err != nil && previous != nil {
 		// Some endpoints, including Remote Desktop audio, accept only one
 		// client. Release the current stream and try the new device again.
@@ -349,9 +376,9 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 		p.mu.Unlock()
 		_ = previous.Close()
 		previous = nil
-		next, err = NewMalgoPlayer(config, deviceID)
+		next, err = newMalgoPlayer(config, deviceID, p.ticks, p.nextID())
 		if err != nil {
-			restored, restoreErr := NewMalgoPlayer(config, oldID)
+			restored, restoreErr := newMalgoPlayer(config, oldID, p.ticks, p.nextID())
 			p.mu.Lock()
 			if p.closed {
 				p.mu.Unlock()
@@ -364,6 +391,7 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 				if deafErr := restored.SetDeafened(p.deafened); deafErr != nil {
 					log.Printf("restore playback deafen: %v", deafErr)
 				}
+				p.ticks.handOver(restored.id)
 				p.player = restored
 				p.deviceID = oldID
 			}
@@ -388,7 +416,10 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 		_ = next.Close()
 		return err
 	}
+	// Hand the clock over in one step: from here the old device's frames no
+	// longer count, and frames it counted are for audio it will never play.
 	replaced := p.player
+	p.ticks.handOver(next.id)
 	p.player = next
 	p.deviceID = deviceID
 	p.mu.Unlock()
@@ -416,3 +447,4 @@ func (p *SwitchablePlayer) Close() error {
 
 var _ audio.Recorder = (*SwitchableRecorder)(nil)
 var _ audio.DeafenPlayer = (*SwitchablePlayer)(nil)
+var _ audio.PlayoutClock = (*SwitchablePlayer)(nil)
