@@ -12,9 +12,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/mediasignal"
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/screen"
 )
 
 type MediaTrustDTO struct {
@@ -40,7 +39,7 @@ func (s *Service) mediaServerIdentity() (MediaTrustDTO, error) {
 	chatContext := s.client.ChatContext()
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	identity, err := s.sdk.MediaIdentity(ctx)
+	identity, err := s.sdk.Screen().Identity(ctx)
 	if err != nil {
 		return MediaTrustDTO{}, err
 	}
@@ -52,20 +51,6 @@ func (s *Service) mediaServerIdentity() (MediaTrustDTO, error) {
 		sessionID: identity.SessionID, Fingerprint: identity.Fingerprint, Trusted: identity.Trusted, Known: identity.Known,
 		Server: identity.Server, SessionID: formatUint64(identity.SessionID), Context: chatContext, PreviousFingerprint: identity.PreviousFingerprint,
 	}, nil
-}
-
-// verifiedMediaPin checks the presented key right before publishing or
-// subscribing, including callers that bypass the frontend check.
-// connectionMu must be held.
-func (s *Service) verifiedMediaPin() (MediaTrustDTO, error) {
-	identity, err := s.mediaServerIdentity()
-	if err != nil {
-		return MediaTrustDTO{}, err
-	}
-	if !identity.Trusted {
-		return MediaTrustDTO{}, errors.New("media-key-confirmation-required")
-	}
-	return identity, nil
 }
 
 // TrustMediaServer retains first-use compatibility. Replacing an existing pin
@@ -101,78 +86,67 @@ func (s *Service) confirmMediaServerIdentity(request MediaTrustDTO) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.sdk.TrustMediaServer(ctx, sdk.MediaIdentity{
+	return s.sdk.Screen().Trust(ctx, screen.Identity{
 		Server: request.Server, SessionID: sessionID, Fingerprint: request.Fingerprint, PreviousFingerprint: request.PreviousFingerprint,
 	})
 }
 
+// The screen calls below go through the SDK, which checks the presented
+// media key against the pin right before publishing or subscribing, and
+// sends stop requests with the pinned key.
+
 func (s *Service) ScreenCapabilities() (json.RawMessage, error) {
-	sessionID, pin, err := s.mediaPin()
-	if err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	signaling, err := s.client.MediaSignaling(sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return signaling.Capabilities(ctx, pin)
+	return s.sdk.Screen().Capabilities(ctx)
 }
 
 func (s *Service) PublishScreen(offer mediasignal.SessionDescription) (clientapp.MediaPublishResult, error) {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	trust, err := s.verifiedMediaPin()
-	if err != nil {
-		return clientapp.MediaPublishResult{}, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	signaling, err := s.client.MediaSignaling(trust.sessionID)
+	id, answer, err := s.sdk.Screen().Share(ctx, screen.SessionDescription(offer))
 	if err != nil {
 		return clientapp.MediaPublishResult{}, err
 	}
-	return signaling.Publish(ctx, offer, trust.Fingerprint)
+	return clientapp.MediaPublishResult{StreamID: formatUint64(id), Answer: mediasignal.SessionDescription(answer)}, nil
 }
 
 func (s *Service) SubscribeScreen(streamID, subscriberID string, offer mediasignal.SessionDescription) (clientapp.MediaSubscribeResult, error) {
+	id, err := parseUint64(streamID, "streamId", false)
+	if err != nil {
+		return clientapp.MediaSubscribeResult{}, err
+	}
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	trust, err := s.verifiedMediaPin()
-	if err != nil {
-		return clientapp.MediaSubscribeResult{}, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	signaling, err := s.client.MediaSignaling(trust.sessionID)
+	answer, err := s.sdk.Screen().Watch(ctx, id, subscriberID, screen.SessionDescription(offer))
 	if err != nil {
 		return clientapp.MediaSubscribeResult{}, err
 	}
-	return signaling.Subscribe(ctx, streamID, subscriberID, offer, trust.Fingerprint)
+	return clientapp.MediaSubscribeResult{Answer: mediasignal.SessionDescription(answer)}, nil
 }
 
 func (s *Service) StopScreen(streamID string) error {
-	sessionID, pin, err := s.mediaPin()
+	id, err := parseUint64(streamID, "streamId", false)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.StopScreen(ctx, sessionID, streamID, pin)
+	return s.sdk.Screen().StopSharing(ctx, id)
 }
+
 func (s *Service) UnsubscribeScreen(streamID, subscriberID string) error {
-	sessionID, pin, err := s.mediaPin()
+	id, err := parseUint64(streamID, "streamId", false)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	signaling, err := s.client.MediaSignaling(sessionID)
-	if err != nil {
-		return err
-	}
-	return signaling.Unsubscribe(ctx, streamID, subscriberID, pin)
+	return s.sdk.Screen().StopWatching(ctx, id, subscriberID)
 }
 
 func (s *Service) OpenScreenWindow(streamID, ownerName string) error {
@@ -205,19 +179,4 @@ func (s *Service) OpenScreenWindow(streamID, ownerName string) error {
 	return nil
 }
 
-// mediaPin is the session and the single pinned key of the current server,
 // without asking the server, for stop requests.
-func (s *Service) mediaPin() (uint64, string, error) {
-	sessionID := s.client.Snapshot().SessionID
-	settings, _ := s.settings.Load()
-	s.settingsMu.RLock()
-	pin := clientsettings.MediaPin(settings.TrustedMediaKeys, s.serverAddress)
-	s.settingsMu.RUnlock()
-	if strings.Contains(pin, "\n") {
-		return 0, "", errors.New("media-key-confirmation-required")
-	}
-	if pin == "" {
-		return 0, "", errors.New("media-сервер ещё не подтверждён")
-	}
-	return sessionID, pin, nil
-}

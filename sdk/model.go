@@ -19,19 +19,20 @@ const (
 
 // State is a consistent view of the client at one moment.
 type State struct {
-	Status        ConnectionStatus `json:"status"`
-	Server        ServerInfo       `json:"server"`
-	Revision      uint64           `json:"revision,string"`
-	SessionID     uint64           `json:"sessionId,string"`
-	UserID        int64            `json:"userId,string"`
-	ChannelID     uint64           `json:"channelId,string"`
-	JoinLevel     uint16           `json:"joinLevel"`
-	Permissions   uint8            `json:"permissions"`
-	ChatRevision  uint64           `json:"chatRevision,string"`
-	Channels      []Channel        `json:"channels"`
-	Participants  []Participant    `json:"participants"`
-	ScreenStreams []ScreenStream   `json:"screenStreams"`
-	Audio         AudioState       `json:"audio"`
+	Status    ConnectionStatus `json:"status"`
+	Server    ServerInfo       `json:"server"`
+	Revision  uint64           `json:"revision,string"`
+	SessionID uint64           `json:"sessionId,string"`
+	UserID    int64            `json:"userId,string"`
+	ChannelID uint64           `json:"channelId,string"`
+	JoinLevel uint16           `json:"joinLevel"`
+	// Permissions is a set of admin.Permission* bits.
+	Permissions   uint8          `json:"permissions"`
+	ChatRevision  uint64         `json:"chatRevision,string"`
+	Channels      []Channel      `json:"channels"`
+	Participants  []Participant  `json:"participants"`
+	ScreenStreams []ScreenStream `json:"screenStreams"`
+	Audio         AudioState     `json:"audio"`
 }
 
 type ServerInfo struct {

@@ -369,6 +369,22 @@ func (s *State) SessionID() uint64 {
 	return s.sessionID
 }
 
+// LocalUserID is the account of the local session as the view reports it,
+// 0 while the snapshot is stale; it reads the snapshot without copying it.
+func (s *State) LocalUserID() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.syncedGeneration != s.generation {
+		return 0
+	}
+	for _, p := range s.snapshot.Participants {
+		if p.SessionID == s.sessionID {
+			return p.UserID
+		}
+	}
+	return 0
+}
+
 func (s *State) RegisterRequest(requestID uint32) <-chan ControlResponse {
 	s.mu.Lock()
 	defer s.mu.Unlock()

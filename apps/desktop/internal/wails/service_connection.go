@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
+	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/serverstatus"
 	"uniclog.io/sonoryx/sdk"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
 )
 
 type connectionState struct {

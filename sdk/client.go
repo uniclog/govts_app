@@ -20,6 +20,11 @@ import (
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/filequeue"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk/admin"
+	"uniclog.io/sonoryx/sdk/chat"
+	"uniclog.io/sonoryx/sdk/files"
+	"uniclog.io/sonoryx/sdk/internal/profile"
+	"uniclog.io/sonoryx/sdk/screen"
 )
 
 var (
@@ -75,14 +80,19 @@ type ConnectOptions struct {
 // its own after a lost session. All methods are safe for concurrent use.
 type Client struct {
 	core    *clientcore.App
-	files   *filequeue.FileQueue
-	profile *profile
+	queue   *filequeue.FileQueue
+	profile *profile.Store
 	audio   AudioDevice
 
-	mu        sync.Mutex
-	options   ConnectOptions
-	rejoin    context.CancelFunc
-	stopVisit context.CancelFunc
+	admin  *admin.Client
+	chat   *chat.Client
+	files  *files.Client
+	screen *screen.Client
+
+	mu         sync.Mutex
+	options    ConnectOptions
+	rejoin     context.CancelFunc
+	stopVisits context.CancelFunc
 	// micTest is the running TestMicrophone; Connect stops it first.
 	micTest *micTest
 }
@@ -119,12 +129,29 @@ func New(config Config) (*Client, error) {
 // dataDir.
 func newClient(dataDir string, logger *log.Logger, options clientcore.Options) *Client {
 	core := clientcore.New(options)
-	return &Client{
+	c := &Client{
 		core:    core,
-		files:   filequeue.New(core.FileTransfers(), dataDir),
-		profile: openProfile(dataDir, core, logger.Printf),
+		queue:   filequeue.New(core.FileTransfers(), dataDir),
+		profile: profile.Open(dataDir, core, logger.Printf),
+		admin:   admin.New(core),
 	}
+	c.files = files.New(core, c.queue)
+	c.chat = chat.New(core, c.files.MarkSent)
+	c.screen = screen.New(core, c.profile, c.currentServer)
+	return c
 }
+
+// Admin administers the connected server.
+func (c *Client) Admin() *admin.Client { return c.admin }
+
+// Chat sends and reads messages on the connected server.
+func (c *Client) Chat() *chat.Client { return c.chat }
+
+// Files queues uploads and downloads for the connected server.
+func (c *Client) Files() *files.Client { return c.files }
+
+// Screen signals screen sharing on the connected server.
+func (c *Client) Screen() *screen.Client { return c.screen }
 
 // ValidateServerAddress checks a server address as Connect will parse it.
 func ValidateServerAddress(server string) error {
@@ -139,8 +166,9 @@ func ValidatePassword(password string) error { return auth.ValidatePassword(pass
 // State or Subscribe for the outcome and LastError for why it ended.
 func (c *Client) Connect(options ConnectOptions) error {
 	options.Name = strings.TrimSpace(options.Name)
+	saved := c.profile.Read().DisplayName
 	if options.Name == "" {
-		options.Name = c.profile.read().DisplayName
+		options.Name = saved
 	}
 	c.stopMicTest()
 	// The server is known before the core starts, so saved volumes apply to
@@ -152,16 +180,21 @@ func (c *Client) Connect(options ConnectOptions) error {
 	c.pushVolumes()
 	err := c.core.Connect(clientcore.ConnectOptions{Name: options.Name, Server: options.Server, Password: options.Password, MinServerVersion: strings.TrimSpace(options.MinServerVersion)})
 	if err != nil {
+		// A refused Connect leaves the running connection as it was.
 		c.mu.Lock()
 		c.options = previous
 		c.mu.Unlock()
+		c.pushVolumes()
 		return err
 	}
-	if name := options.Name; name != c.profile.read().DisplayName {
-		c.profile.update(func(s *clientsettings.Settings) { s.DisplayName = name })
+	// Watchers of an earlier connection that ended on its own would act on
+	// this one.
+	c.stopWatchers()
+	if options.Name != saved {
+		c.profile.Update(func(s *clientsettings.Settings) { s.DisplayName = options.Name })
 	}
 	if !options.SkipHistory {
-		c.recordVisit(serverKey(options.Server))
+		c.recordVisits(serverKey(options.Server))
 	}
 	return nil
 }
@@ -176,12 +209,12 @@ func (c *Client) Disconnect(ctx context.Context) error {
 func (c *Client) Close(ctx context.Context) error {
 	c.stopWatchers()
 	// Running transfers stop first: they use the connection the core closes.
-	return errors.Join(c.files.Close(ctx), c.core.Close(ctx), c.profile.flush())
+	return errors.Join(c.queue.Close(ctx), c.core.Close(ctx), c.profile.Flush())
 }
 
 // FlushPreferences writes settings still waiting for their delayed save.
 // Mobile apps call it when they go to the background.
-func (c *Client) FlushPreferences() error { return c.profile.flush() }
+func (c *Client) FlushPreferences() error { return c.profile.Flush() }
 
 // Wait blocks until the current connection ends.
 func (c *Client) Wait(ctx context.Context) error { return c.core.Wait(ctx) }
@@ -262,7 +295,7 @@ func channelExists(channels []domain.Channel, id domain.ChannelID) bool {
 // stopWatchers ends the goroutines that wait for the connection.
 func (c *Client) stopWatchers() {
 	c.mu.Lock()
-	for _, stop := range []*context.CancelFunc{&c.rejoin, &c.stopVisit} {
+	for _, stop := range []*context.CancelFunc{&c.rejoin, &c.stopVisits} {
 		if *stop != nil {
 			(*stop)()
 			*stop = nil

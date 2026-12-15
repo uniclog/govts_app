@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/screen"
 )
 
 // screenTimeout bounds a signaling request: the server negotiates WebRTC
@@ -21,42 +21,42 @@ func screenContext() (context.Context, context.CancelFunc) {
 // RTCSessionDescription serializes them. Before the first screen on a
 // server, show MediaIdentity's fingerprint and call TrustMediaServer.
 
-// MediaIdentity returns sdk.MediaIdentity as JSON.
+// MediaIdentity returns screen.Identity as JSON.
 func (c *Client) MediaIdentity() (string, error) {
 	ctx, cancel := timeout()
 	defer cancel()
-	identity, err := c.sdk.MediaIdentity(ctx)
+	identity, err := c.sdk.Screen().Identity(ctx)
 	if err != nil {
 		return "", err
 	}
 	return toJSON(identity), nil
 }
 
-// TrustMediaServer pins the key of the sdk.MediaIdentity JSON the user
+// TrustMediaServer pins the key of the screen.Identity JSON the user
 // confirmed.
 func (c *Client) TrustMediaServer(identityJSON string) error {
-	var identity sdk.MediaIdentity
+	var identity screen.Identity
 	if err := json.Unmarshal([]byte(identityJSON), &identity); err != nil {
 		return err
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.TrustMediaServer(ctx, identity)
+	return c.sdk.Screen().Trust(ctx, identity)
 }
 
 // ScreenCapabilities returns the server's screen settings as JSON.
 func (c *Client) ScreenCapabilities() (string, error) {
 	ctx, cancel := timeout()
 	defer cancel()
-	data, err := c.sdk.ScreenCapabilities(ctx)
+	data, err := c.sdk.Screen().Capabilities(ctx)
 	if err != nil {
 		return "", err
 	}
 	return string(data), nil
 }
 
-func description(value string) (sdk.SessionDescription, error) {
-	var d sdk.SessionDescription
+func description(value string) (screen.SessionDescription, error) {
+	var d screen.SessionDescription
 	err := json.Unmarshal([]byte(value), &d)
 	return d, err
 }
@@ -75,7 +75,7 @@ func (c *Client) WatchScreen(streamID, subscriberID, offerJSON string) (string, 
 	}
 	ctx, cancel := screenContext()
 	defer cancel()
-	answer, err := c.sdk.WatchScreen(ctx, id, subscriberID, offer)
+	answer, err := c.sdk.Screen().Watch(ctx, id, subscriberID, offer)
 	if err != nil {
 		return "", err
 	}
@@ -89,7 +89,7 @@ func (c *Client) StopWatching(streamID, subscriberID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.StopWatching(ctx, id, subscriberID)
+	return c.sdk.Screen().StopWatching(ctx, id, subscriberID)
 }
 
 // ShareScreen publishes the screen from a send-only offer and returns
@@ -101,13 +101,13 @@ func (c *Client) ShareScreen(offerJSON string) (string, error) {
 	}
 	ctx, cancel := screenContext()
 	defer cancel()
-	id, answer, err := c.sdk.ShareScreen(ctx, offer)
+	id, answer, err := c.sdk.Screen().Share(ctx, offer)
 	if err != nil {
 		return "", err
 	}
 	return toJSON(struct {
-		StreamID uint64                 `json:"streamId,string"`
-		Answer   sdk.SessionDescription `json:"answer"`
+		StreamID uint64                    `json:"streamId,string"`
+		Answer   screen.SessionDescription `json:"answer"`
 	}{id, answer}), nil
 }
 
@@ -118,5 +118,5 @@ func (c *Client) StopSharing(streamID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.StopSharing(ctx, id)
+	return c.sdk.Screen().StopSharing(ctx, id)
 }

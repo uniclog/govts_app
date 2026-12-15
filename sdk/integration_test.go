@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"uniclog.io/sonoryx/sdk/chat"
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
 )
 
@@ -72,11 +73,11 @@ func TestClientsConnectChatAndRoam(t *testing.T) {
 		t.Fatalf("state misses server data: %+v", aliceState)
 	}
 
-	channel := ChatTarget{Kind: ChatChannel, ID: int64(aliceState.ChannelID)}
-	if _, err := alice.SendChat(ctx, channel, "hello from the SDK"); err != nil {
+	channel := chat.Target{Kind: chat.Channel, ID: int64(aliceState.ChannelID)}
+	if _, err := alice.Chat().Send(ctx, channel, "hello from the SDK"); err != nil {
 		t.Fatal(err)
 	}
-	page, err := bob.ChatHistory(ctx, channel, 0)
+	page, err := bob.Chat().History(ctx, channel, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestClientsConnectChatAndRoam(t *testing.T) {
 	if after.ChannelID != aliceState.ChannelID {
 		t.Fatalf("channel after roaming = %d, want %d", after.ChannelID, aliceState.ChannelID)
 	}
-	if _, err := alice.SendChat(ctx, channel, "still here"); err != nil {
+	if _, err := alice.Chat().Send(ctx, channel, "still here"); err != nil {
 		t.Fatalf("chat after roaming: %v", err)
 	}
 }

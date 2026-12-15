@@ -8,14 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"uniclog.io/sonoryx/sdk/chat"
+	"uniclog.io/sonoryx/sdk/files"
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
 )
 
 // waitFile polls the queue until the task reaches state.
-func waitFile(ctx context.Context, t *testing.T, client *Client, id, state string) FileTask {
+func waitFile(ctx context.Context, t *testing.T, client *Client, id, state string) files.Task {
 	t.Helper()
 	for {
-		for _, task := range client.Files() {
+		for _, task := range client.Files().List() {
 			if task.ID == id {
 				if task.State == state {
 					return task
@@ -27,7 +29,7 @@ func waitFile(ctx context.Context, t *testing.T, client *Client, id, state strin
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("transfer %s did not reach %s: %+v", id, state, client.Files())
+			t.Fatalf("transfer %s did not reach %s: %+v", id, state, client.Files().List())
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
@@ -45,9 +47,9 @@ func TestFileUploadAttachAndDownload(t *testing.T) {
 	}
 	state := waitState(ctx, t, alice, connected)
 	waitState(ctx, t, bob, connected)
-	channel := ChatTarget{Kind: ChatChannel, ID: int64(state.ChannelID)}
+	channel := chat.Target{Kind: chat.Channel, ID: int64(state.ChannelID)}
 
-	limits, err := alice.FileLimits(ctx)
+	limits, err := alice.Files().Limits(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,18 +59,18 @@ func TestFileUploadAttachAndDownload(t *testing.T) {
 
 	// Stream the file in two writes, as an app reading a content URI would.
 	content := bytes.Repeat([]byte("sonoryx sdk file "), 4096)
-	stage, err := alice.BeginUpload(ctx)
+	stage, err := alice.Files().BeginUpload(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	half := len(content) / 2
-	if err := alice.WriteUpload(stage, 0, content[:half]); err != nil {
+	if err := alice.Files().WriteUpload(stage, 0, content[:half]); err != nil {
 		t.Fatal(err)
 	}
-	if err := alice.WriteUpload(stage, int64(half), content[half:]); err != nil {
+	if err := alice.Files().WriteUpload(stage, int64(half), content[half:]); err != nil {
 		t.Fatal(err)
 	}
-	task, err := alice.FinishUpload(stage, channel, "../notes.txt")
+	task, err := alice.Files().FinishUpload(stage, channel, "../notes.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,12 +81,12 @@ func TestFileUploadAttachAndDownload(t *testing.T) {
 	if task.AttachmentID <= 0 {
 		t.Fatalf("ready task has no attachment: %+v", task)
 	}
-	if _, err := alice.SendChat(ctx, channel, "see the file", task.AttachmentID); err != nil {
+	if _, err := alice.Chat().Send(ctx, channel, "see the file", task.AttachmentID); err != nil {
 		t.Fatal(err)
 	}
 	waitFile(ctx, t, alice, task.ID, "done")
 
-	page, err := bob.ChatHistory(ctx, channel, 0)
+	page, err := bob.Chat().History(ctx, channel, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,7 @@ func TestFileUploadAttachAndDownload(t *testing.T) {
 		t.Fatalf("history = %+v", page.Messages)
 	}
 	attachment := page.Messages[0].AttachmentIDs[0]
-	meta, err := bob.FileMetadata(ctx, attachment)
+	meta, err := bob.Files().Metadata(ctx, attachment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,7 @@ func TestFileUploadAttachAndDownload(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "downloaded.txt")
-	download, err := bob.DownloadFile(ctx, attachment, path)
+	download, err := bob.Files().Download(ctx, attachment, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,10 +115,10 @@ func TestFileUploadAttachAndDownload(t *testing.T) {
 	if !bytes.Equal(got, content) {
 		t.Fatal("downloaded file differs from the upload")
 	}
-	if err := bob.ControlFile(download.ID, FileRemove); err != nil {
+	if err := bob.Files().Control(download.ID, files.Remove); err != nil {
 		t.Fatal(err)
 	}
-	if err := bob.ControlFile(download.ID, "explode"); err == nil {
+	if err := bob.Files().Control(download.ID, "explode"); err == nil {
 		t.Fatal("unknown action accepted")
 	}
 }

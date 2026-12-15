@@ -2,7 +2,6 @@ package sdk
 
 import (
 	"maps"
-	"strconv"
 
 	"uniclog.io/sonoryx/internal/clientcore"
 )
@@ -79,7 +78,3 @@ func (c *Client) stateFrom(view clientcore.ClientViewState) State {
 	}
 	return state
 }
-
-func formatID(id uint64) string { return strconv.FormatUint(id, 10) }
-
-func parseID(value string) (uint64, error) { return strconv.ParseUint(value, 10, 64) }

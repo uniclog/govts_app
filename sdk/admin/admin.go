@@ -1,23 +1,26 @@
-package sdk
+// Package admin is server administration for a Sonoryx client: accounts,
+// permissions, bans, channels, the audit log, the server password and file
+// rights. It needs the admin privilege (sdk.State.Permissions has
+// PermissionAdmin); the server password needs the owner. The server checks
+// every request and writes it to the audit log. Get it from
+// sdk.Client.Admin.
+package admin
 
 import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 
 	"uniclog.io/sonoryx/internal/auth"
+	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk/internal/wire"
 )
 
-// Server administration needs the admin privilege (State.Permissions has
-// PermissionAdmin); the server password needs the owner. The server checks
-// every request and writes it to the audit log.
-
-// Permission bits of State.Permissions and AdminAccount.Permissions.
+// Permission bits of sdk.State.Permissions and Account.Permissions.
 const (
 	PermissionKick  = protocol.PrivilegeKick
 	PermissionBan   = protocol.PrivilegeBan
@@ -26,17 +29,17 @@ const (
 	PermissionOwner = protocol.PrivilegeOwner
 )
 
-// Opus modes of AdminChannel.Application.
+// Opus modes of Channel.Application.
 const (
 	ChannelVoice = "voip"  // speech (default)
 	ChannelMusic = "audio" // music and full-band sound
 )
 
-// MaxBanReasonBytes bounds AdminSetBan's reason.
+// MaxBanReasonBytes bounds SetBan's reason.
 const MaxBanReasonBytes = protocol.MaxAdminReasonBytes
 
-// AdminAccount is an account registered on the server.
-type AdminAccount struct {
+// Account is an account registered on the server.
+type Account struct {
 	ID   uint64 `json:"id,string"`
 	Name string `json:"name"`
 	// Fingerprint is the first 8 bytes of the account key, in hex.
@@ -50,15 +53,15 @@ type AdminAccount struct {
 	BanReason   string `json:"banReason,omitempty"`
 }
 
-// AdminAccountPage is one page of accounts; Next is the cursor of the
+// AccountPage is one page of accounts; Next is the cursor of the
 // following page, 0 at the end.
-type AdminAccountPage struct {
-	Accounts []AdminAccount `json:"accounts"`
-	Next     uint64         `json:"next,string"`
+type AccountPage struct {
+	Accounts []Account `json:"accounts"`
+	Next     uint64    `json:"next,string"`
 }
 
-// AdminAuditEntry is one administrative action.
-type AdminAuditEntry struct {
+// AuditEntry is one administrative action.
+type AuditEntry struct {
 	ID           uint64 `json:"id,string"`
 	HappenedAtMS int64  `json:"happenedAtMs"`
 	Actor        string `json:"actor"`
@@ -67,18 +70,17 @@ type AdminAuditEntry struct {
 	Detail       string `json:"detail"`
 }
 
-// AdminAuditPage is one page of the audit log, newest first; Next is the
+// AuditPage is one page of the audit log, newest first; Next is the
 // cursor of older entries, 0 at the end.
-type AdminAuditPage struct {
-	Entries []AdminAuditEntry `json:"entries"`
-	Next    uint64            `json:"next,string"`
+type AuditPage struct {
+	Entries []AuditEntry `json:"entries"`
+	Next    uint64       `json:"next,string"`
 }
 
-// AdminChannel holds the editable settings of a channel. ParentID 0 puts it
+// Channel holds the editable settings of a channel. ParentID 0 puts it
 // at the top level. Bitrate is in bit/s (6000..472000, 0 = 24000);
-// Application is ChannelVoice or
-// ChannelMusic.
-type AdminChannel struct {
+// Application is ChannelVoice or ChannelMusic.
+type Channel struct {
 	ParentID     uint64 `json:"parentId,string"`
 	Name         string `json:"name"`
 	Topic        string `json:"topic"`
@@ -90,10 +92,17 @@ type AdminChannel struct {
 	Application  string `json:"application"`
 }
 
-var errBadAdminResponse = errors.New("invalid server response")
+var errBadResponse = errors.New("invalid server response")
 
-func adminAccountFrom(a protocol.AdminAccount) AdminAccount {
-	return AdminAccount{
+// Client sends administration requests over the connection of an
+// sdk.Client.
+type Client struct{ core *clientcore.App }
+
+// New is for package sdk.
+func New(core *clientcore.App) *Client { return &Client{core: core} }
+
+func accountFrom(a protocol.AdminAccount) Account {
+	return Account{
 		ID: a.ID, Name: a.Name, Fingerprint: hex.EncodeToString(a.Fingerprint[:]), JoinLevel: a.JoinLevel,
 		Permissions: a.Permissions &^ protocol.PrivilegeOwner,
 		Owner:       a.Flags&protocol.AdminAccountOwner != 0,
@@ -103,82 +112,82 @@ func adminAccountFrom(a protocol.AdminAccount) AdminAccount {
 	}
 }
 
-func (c *Client) administerAccount(ctx context.Context, request protocol.AdminRequest) (AdminAccount, error) {
+func (c *Client) account(ctx context.Context, request protocol.AdminRequest) (Account, error) {
 	response, err := c.core.Administer(ctx, request)
 	if err != nil {
-		return AdminAccount{}, err
+		return Account{}, err
 	}
 	if len(response.Accounts) != 1 {
-		return AdminAccount{}, errBadAdminResponse
+		return Account{}, errBadResponse
 	}
-	return adminAccountFrom(response.Accounts[0]), nil
+	return accountFrom(response.Accounts[0]), nil
 }
 
-// AdminAccounts returns the accounts after the account ID cursor (0 for the
+// Accounts returns the accounts after the account ID cursor (0 for the
 // first page).
-func (c *Client) AdminAccounts(ctx context.Context, cursor uint64) (AdminAccountPage, error) {
+func (c *Client) Accounts(ctx context.Context, cursor uint64) (AccountPage, error) {
 	response, err := c.core.Administer(ctx, protocol.AdminRequest{Operation: protocol.AdminAccounts, Cursor: cursor})
 	if err != nil {
-		return AdminAccountPage{}, err
+		return AccountPage{}, err
 	}
-	page := AdminAccountPage{Accounts: make([]AdminAccount, 0, len(response.Accounts)), Next: response.Next}
+	page := AccountPage{Accounts: make([]Account, 0, len(response.Accounts)), Next: response.Next}
 	for _, account := range response.Accounts {
-		page.Accounts = append(page.Accounts, adminAccountFrom(account))
+		page.Accounts = append(page.Accounts, accountFrom(account))
 	}
 	return page, nil
 }
 
-// AdminSetPermission grants or revokes one of PermissionKick, PermissionBan,
+// SetPermission grants or revokes one of PermissionKick, PermissionBan,
 // PermissionDrag or PermissionAdmin.
-func (c *Client) AdminSetPermission(ctx context.Context, accountID uint64, permission uint8, enabled bool) (AdminAccount, error) {
+func (c *Client) SetPermission(ctx context.Context, accountID uint64, permission uint8, enabled bool) (Account, error) {
 	switch permission {
 	case PermissionKick, PermissionBan, PermissionDrag, PermissionAdmin:
 	default:
-		return AdminAccount{}, errors.New("unknown permission")
+		return Account{}, errors.New("unknown permission")
 	}
-	return c.administerAccount(ctx, protocol.AdminRequest{Operation: protocol.AdminSetPermission, TargetID: accountID, Permission: permission, Enabled: enabled})
+	return c.account(ctx, protocol.AdminRequest{Operation: protocol.AdminSetPermission, TargetID: accountID, Permission: permission, Enabled: enabled})
 }
 
-// AdminSetJoinLevel sets the level that decides which channels the account
-// may join (see AdminChannel.MinJoinLevel).
-func (c *Client) AdminSetJoinLevel(ctx context.Context, accountID uint64, level uint16) (AdminAccount, error) {
-	return c.administerAccount(ctx, protocol.AdminRequest{Operation: protocol.AdminSetJoinLevel, TargetID: accountID, Level: level})
+// SetJoinLevel sets the level that decides which channels the account
+// may join (see Channel.MinJoinLevel).
+func (c *Client) SetJoinLevel(ctx context.Context, accountID uint64, level uint16) (Account, error) {
+	return c.account(ctx, protocol.AdminRequest{Operation: protocol.AdminSetJoinLevel, TargetID: accountID, Level: level})
 }
 
-// AdminSetBan bans the account (with a reason of at most MaxBanReasonBytes)
+// SetBan bans the account (with a reason of at most MaxBanReasonBytes)
 // or lifts its ban.
-func (c *Client) AdminSetBan(ctx context.Context, accountID uint64, banned bool, reason string) (AdminAccount, error) {
+func (c *Client) SetBan(ctx context.Context, accountID uint64, banned bool, reason string) (Account, error) {
 	if !banned {
 		reason = ""
 	}
 	if len(reason) > MaxBanReasonBytes {
-		return AdminAccount{}, errors.New("ban reason is too long")
+		return Account{}, errors.New("ban reason is too long")
 	}
-	return c.administerAccount(ctx, protocol.AdminRequest{Operation: protocol.AdminSetBan, TargetID: accountID, Enabled: banned, Reason: reason})
+	return c.account(ctx, protocol.AdminRequest{Operation: protocol.AdminSetBan, TargetID: accountID, Enabled: banned, Reason: reason})
 }
 
-// AdminDeleteAccount forgets an account and disconnects it; its key
+// DeleteAccount forgets an account and disconnects it; its key
 // registers a new account on the next connection.
-func (c *Client) AdminDeleteAccount(ctx context.Context, accountID uint64) error {
+func (c *Client) DeleteAccount(ctx context.Context, accountID uint64) error {
 	_, err := c.core.Administer(ctx, protocol.AdminRequest{Operation: protocol.AdminDeleteAccount, TargetID: accountID})
 	return err
 }
 
-// AdminAudit returns audit entries older than the entry ID cursor (0 for the
+// Audit returns audit entries older than the entry ID cursor (0 for the
 // newest).
-func (c *Client) AdminAudit(ctx context.Context, cursor uint64) (AdminAuditPage, error) {
+func (c *Client) Audit(ctx context.Context, cursor uint64) (AuditPage, error) {
 	response, err := c.core.Administer(ctx, protocol.AdminRequest{Operation: protocol.AdminAudit, Cursor: cursor})
 	if err != nil {
-		return AdminAuditPage{}, err
+		return AuditPage{}, err
 	}
-	page := AdminAuditPage{Entries: make([]AdminAuditEntry, 0, len(response.Audit)), Next: response.Next}
+	page := AuditPage{Entries: make([]AuditEntry, 0, len(response.Audit)), Next: response.Next}
 	for _, e := range response.Audit {
-		page.Entries = append(page.Entries, AdminAuditEntry{ID: e.ID, HappenedAtMS: e.HappenedAtMS, Actor: e.Actor, Action: e.Action, TargetUserID: e.TargetUserID, Detail: e.Detail})
+		page.Entries = append(page.Entries, AuditEntry{ID: e.ID, HappenedAtMS: e.HappenedAtMS, Actor: e.Actor, Action: e.Action, TargetUserID: e.TargetUserID, Detail: e.Detail})
 	}
 	return page, nil
 }
 
-func adminChannelToWire(input AdminChannel) (protocol.AdminChannel, error) {
+func channelToWire(input Channel) (protocol.AdminChannel, error) {
 	channel := protocol.AdminChannel{
 		ParentID: input.ParentID, Position: input.Position, MaxUsers: input.MaxUsers, MinJoinLevel: input.MinJoinLevel,
 		Bitrate: input.Bitrate, Name: strings.TrimSpace(input.Name), Topic: input.Topic, Description: input.Description,
@@ -200,9 +209,9 @@ func adminChannelToWire(input AdminChannel) (protocol.AdminChannel, error) {
 	return channel, nil
 }
 
-// AdminCreateChannel creates a channel and returns its ID.
-func (c *Client) AdminCreateChannel(ctx context.Context, input AdminChannel) (uint64, error) {
-	channel, err := adminChannelToWire(input)
+// CreateChannel creates a channel and returns its ID.
+func (c *Client) CreateChannel(ctx context.Context, input Channel) (uint64, error) {
+	channel, err := channelToWire(input)
 	if err != nil {
 		return 0, err
 	}
@@ -211,15 +220,15 @@ func (c *Client) AdminCreateChannel(ctx context.Context, input AdminChannel) (ui
 		return 0, err
 	}
 	if response.Next == 0 {
-		return 0, errBadAdminResponse
+		return 0, errBadResponse
 	}
 	return response.Next, nil
 }
 
-// AdminUpdateChannel replaces the settings of a channel, including its
+// UpdateChannel replaces the settings of a channel, including its
 // parent and position.
-func (c *Client) AdminUpdateChannel(ctx context.Context, channelID uint64, input AdminChannel) error {
-	channel, err := adminChannelToWire(input)
+func (c *Client) UpdateChannel(ctx context.Context, channelID uint64, input Channel) error {
+	channel, err := channelToWire(input)
 	if err != nil {
 		return err
 	}
@@ -227,29 +236,29 @@ func (c *Client) AdminUpdateChannel(ctx context.Context, channelID uint64, input
 	return err
 }
 
-// AdminSetChannelJoinLevel changes only the join level of a channel.
-func (c *Client) AdminSetChannelJoinLevel(ctx context.Context, channelID uint64, level uint16) error {
+// SetChannelJoinLevel changes only the join level of a channel.
+func (c *Client) SetChannelJoinLevel(ctx context.Context, channelID uint64, level uint16) error {
 	_, err := c.core.Administer(ctx, protocol.AdminRequest{Operation: protocol.AdminSetChannelJoinLevel, TargetID: channelID, Level: level})
 	return err
 }
 
-// AdminDeleteChannel removes a channel without subchannels; the server moves
+// DeleteChannel removes a channel without subchannels; the server moves
 // its members to the default channel.
-func (c *Client) AdminDeleteChannel(ctx context.Context, channelID uint64) error {
+func (c *Client) DeleteChannel(ctx context.Context, channelID uint64) error {
 	_, err := c.core.Administer(ctx, protocol.AdminRequest{Operation: protocol.AdminDeleteChannel, TargetID: channelID})
 	return err
 }
 
-// AdminServerPassword reports whether the server asks for a password. Owner
+// ServerPassword reports whether the server asks for a password. Owner
 // only; the password itself is never returned.
-func (c *Client) AdminServerPassword(ctx context.Context) (bool, error) {
+func (c *Client) ServerPassword(ctx context.Context) (bool, error) {
 	response, err := c.core.Administer(ctx, protocol.AdminRequest{Operation: protocol.AdminServerPassword})
 	return response.Next == 1, err
 }
 
-// AdminSetServerPassword sets the server password, or clears it with "".
+// SetServerPassword sets the server password, or clears it with "".
 // Owner only. The current session stays connected.
-func (c *Client) AdminSetServerPassword(ctx context.Context, password string) error {
+func (c *Client) SetServerPassword(ctx context.Context, password string) error {
 	if err := auth.ValidatePassword(password); err != nil {
 		return err
 	}
@@ -260,13 +269,13 @@ func (c *Client) AdminSetServerPassword(ctx context.Context, password string) er
 // FileRights returns the file permissions of an account (upload, delete and
 // so on, as the server names them).
 func (c *Client) FileRights(ctx context.Context, accountID uint64) (map[string]bool, error) {
-	return c.core.FileTransfers().FileAccountRights(ctx, c.ChatContext(), strconv.FormatUint(accountID, 10))
+	return c.core.FileTransfers().FileAccountRights(ctx, c.core.AccountChatContext(), wire.FormatID(accountID))
 }
 
-// FileAdmin reads (input nil: GET, paged by cursor) or changes (POST input)
+// FileSettings reads (input nil: GET, paged by cursor) or changes (POST input)
 // the server's file settings and per-account file rights. The JSON follows
 // the server's /files/v1/admin endpoint.
-func (c *Client) FileAdmin(ctx context.Context, cursor uint64, input json.RawMessage) (json.RawMessage, error) {
+func (c *Client) FileSettings(ctx context.Context, cursor uint64, input json.RawMessage) (json.RawMessage, error) {
 	method, page := "GET", ""
 	var body any
 	if input != nil {
@@ -276,9 +285,9 @@ func (c *Client) FileAdmin(ctx context.Context, cursor uint64, input json.RawMes
 		}
 		body = input
 	} else if cursor != 0 {
-		page = strconv.FormatUint(cursor, 10)
+		page = wire.FormatID(cursor)
 	}
-	out, err := c.core.FileTransfers().FileAdmin(ctx, c.ChatContext(), method, page, body)
+	out, err := c.core.FileTransfers().FileAdmin(ctx, c.core.AccountChatContext(), method, page, body)
 	if err != nil || out == nil {
 		return nil, err
 	}

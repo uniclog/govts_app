@@ -3,16 +3,13 @@ package sdk
 import (
 	"context"
 	"errors"
-	"maps"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/soundprefs"
+	"uniclog.io/sonoryx/sdk/internal/profile"
 )
 
 // Preferences are the user's settings the SDK keeps in DataDir/settings.json
@@ -62,164 +59,15 @@ type RecentServer struct {
 	Current       bool   `json:"current"`
 }
 
-const (
-	profileSaveDelay = 400 * time.Millisecond
-	maxAliasRunes    = 64
-	visitTimeout     = time.Minute
-)
+const maxAliasRunes = 64
 
 // ErrUnknownServer: the address is not in the server history.
 var ErrUnknownServer = errors.New("server is not in the history")
 
-// profile is the saved settings file. It keeps fields it does not manage
-// (window, hotkeys, devices) as it read them.
-type profile struct {
-	mu    sync.Mutex
-	store *clientsettings.Store
-	data  clientsettings.Settings
-	timer *time.Timer
-	// loadErr is why the file could not be read at start, until a save.
-	loadErr error
-	// saveMu orders writes so a late timer cannot overwrite a newer flush.
-	saveMu sync.Mutex
-}
+// saveAudio records the core's audio settings after a setter.
+func (c *Client) saveAudio() { c.profile.SaveAudio() }
 
-func defaultSettings() clientsettings.Settings {
-	return clientsettings.Settings{
-		VoiceUplinkReserveKiB: 128, RNNoiseEnabled: true, RNNoiseSensitivity: 1, MicrophoneGain: 1,
-		SoundVolume: soundprefs.DefaultSoundVolume, MuteOnAway: true, HotkeyNotifications: true,
-		RememberParticipantVolumes: true,
-	}
-}
-
-// openProfile loads the settings and applies them to the core. A missing
-// file starts from the defaults; a damaged one is replaced on the next save.
-func openProfile(dir string, core *clientcore.App, logf func(string, ...any)) *profile {
-	p := &profile{store: clientsettings.NewStore(filepath.Join(dir, "settings.json"))}
-	data, err := p.store.Load()
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			logf("load settings failed, using defaults: %v", err)
-		}
-		p.loadErr = err
-		p.data = defaultSettings()
-		applyAnnouncements(core, nil, "")
-		return p
-	}
-	p.data = data
-	var restore []error
-	restore = append(restore,
-		core.SetVoiceReserveKiB(data.VoiceUplinkReserveKiB),
-		core.SetVADMode(data.VADMode),
-		core.SetVADSensitivity(data.VADSensitivity),
-		core.SetRNNoiseSensitivity(data.RNNoiseSensitivity),
-		core.SetMicrophoneGain(data.MicrophoneGain),
-		core.SetSoundPack(data.SoundPack),
-		core.SetSoundVolume(data.SoundVolume),
-		core.SetDeafened(data.Deafened),
-		applyAnnouncements(core, data.Announcements, data.Locale),
-	)
-	core.SetRNNoiseEnabled(data.RNNoiseEnabled)
-	core.SetVADEnabled(data.VADEnabled)
-	core.SetMuteOnAway(data.MuteOnAway)
-	core.SetDeafenOnAway(data.DeafenOnAway)
-	core.SetSoundCues(data.SoundCues)
-	if err := errors.Join(restore...); err != nil {
-		logf("restore settings: %v", err)
-	}
-	return p
-}
-
-func applyAnnouncements(core *clientcore.App, saved *clientsettings.Announcements, locale string) error {
-	value := soundprefs.DefaultAnnouncements()
-	language := ""
-	if saved != nil {
-		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away, Returned: saved.Returned, Voice: saved.Voice}
-		language = saved.Language
-	}
-	value.Language = soundprefs.SpokenLanguage(language, locale)
-	return core.SetAnnouncements(value)
-}
-
-// update changes the saved data under the lock and schedules a write.
-func (p *profile) update(change func(*clientsettings.Settings)) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	change(&p.data)
-	if p.timer != nil {
-		p.timer.Stop()
-	}
-	p.timer = time.AfterFunc(profileSaveDelay, func() { _ = p.flush() })
-}
-
-func (p *profile) read() clientsettings.Settings {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	data := p.data
-	data.RecentServers = append([]clientsettings.RecentServer(nil), p.data.RecentServers...)
-	return data
-}
-
-// flush writes pending changes now.
-func (p *profile) flush() error {
-	p.saveMu.Lock()
-	defer p.saveMu.Unlock()
-	p.mu.Lock()
-	if p.timer != nil {
-		p.timer.Stop()
-		p.timer = nil
-	}
-	data := p.data
-	data.ParticipantVolumes = cloneVolumes(p.data.ParticipantVolumes)
-	p.mu.Unlock()
-	if err := p.store.Save(data); err != nil {
-		return err
-	}
-	// The file exists and is valid now, whatever happened at start.
-	p.mu.Lock()
-	p.loadErr = nil
-	p.mu.Unlock()
-	return nil
-}
-
-func cloneVolumes(source map[string]map[string]float32) map[string]map[string]float32 {
-	result := make(map[string]map[string]float32, len(source))
-	for account, volumes := range source {
-		result[account] = maps.Clone(volumes)
-	}
-	return result
-}
-
-// saveAudio records the core's current audio settings.
-func (c *Client) saveAudio() {
-	view := c.core.Snapshot()
-	deafened := c.core.SavedDeafened()
-	reserve := c.core.VoiceReserveKiB()
-	announcements := c.core.Announcements()
-	c.profile.update(func(s *clientsettings.Settings) {
-		s.VoiceUplinkReserveKiB = reserve
-		s.Deafened = deafened
-		s.RNNoiseEnabled = view.RNNoiseEnabled
-		s.RNNoiseSensitivity = view.RNNoiseSensitivity
-		s.MicrophoneGain = view.MicrophoneGain
-		s.VADEnabled = view.VADEnabled
-		s.VADMode = view.VADMode
-		s.VADSensitivity = view.VADSensitivity
-		s.SoundPack = view.SoundPack
-		s.SoundVolume = view.SoundVolume
-		s.MuteOnAway = view.MuteOnAway
-		s.DeafenOnAway = view.DeafenOnAway
-		s.SoundCues = soundprefs.NormalizeSoundCues(view.SoundCues)
-		language := ""
-		if s.Announcements != nil {
-			language = s.Announcements.Language
-		}
-		s.Announcements = &clientsettings.Announcements{Join: announcements.Join, Leave: announcements.Leave, Away: announcements.Away, Returned: announcements.Returned, Voice: announcements.Voice, Language: language}
-	})
-}
-
-// saved applies err-free changes: it saves the audio settings after a
-// setter succeeded.
+// saved saves the audio settings after a setter succeeded.
 func (c *Client) saved(err error) error {
 	if err == nil {
 		c.saveAudio()
@@ -229,7 +77,7 @@ func (c *Client) saved(err error) error {
 
 // Preferences returns the saved settings as the client applies them.
 func (c *Client) Preferences() Preferences {
-	data := c.profile.read()
+	data := c.profile.Read()
 	view := c.core.Snapshot()
 	announcements := c.core.Announcements()
 	language := ""
@@ -257,7 +105,7 @@ func (c *Client) SetDisplayName(name string) error {
 	if name == "" {
 		return errors.New("display name is required")
 	}
-	c.profile.update(func(s *clientsettings.Settings) { s.DisplayName = name })
+	c.profile.Update(func(s *clientsettings.Settings) { s.DisplayName = name })
 	return nil
 }
 
@@ -269,7 +117,7 @@ func (c *Client) SetLocale(locale string) error {
 		return errors.New("locale must be 2 to 8 lowercase letters")
 	}
 	var language string
-	c.profile.update(func(s *clientsettings.Settings) {
+	c.profile.Update(func(s *clientsettings.Settings) {
 		s.Locale = normalized
 		if s.Announcements != nil {
 			language = s.Announcements.Language
@@ -291,17 +139,13 @@ func (c *Client) SetAnnouncements(value Announcements) error {
 			return errors.New("unknown announcement language")
 		}
 	}
-	locale := c.profile.read().Locale
-	err := c.core.SetAnnouncements(soundprefs.Announcements{
-		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned,
-		Voice: value.Voice, Language: soundprefs.SpokenLanguage(language, locale),
-	})
-	if err != nil {
+	saved := &clientsettings.Announcements{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
+	if err := profile.ApplyAnnouncements(c.core, saved, c.profile.Read().Locale); err != nil {
 		return err
 	}
-	c.profile.update(func(s *clientsettings.Settings) {
-		s.Announcements = &clientsettings.Announcements{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
-	})
+	// SaveAudio keeps the saved language choice and records the rest as
+	// the core applied it.
+	c.profile.Update(func(s *clientsettings.Settings) { s.Announcements = saved })
 	c.saveAudio()
 	return nil
 }
@@ -309,7 +153,7 @@ func (c *Client) SetAnnouncements(value Announcements) error {
 // SetRememberVolumes turns saving of participant volumes on or off. Off
 // keeps the saved values but stops applying them.
 func (c *Client) SetRememberVolumes(remember bool) {
-	c.profile.update(func(s *clientsettings.Settings) { s.RememberParticipantVolumes = remember })
+	c.profile.Update(func(s *clientsettings.Settings) { s.RememberParticipantVolumes = remember })
 	c.pushVolumes()
 }
 
@@ -324,7 +168,7 @@ func (c *Client) currentServer() string {
 
 // pushVolumes gives the core the saved volumes of the current server.
 func (c *Client) pushVolumes() {
-	data := c.profile.read()
+	data := c.profile.Read()
 	volumes := map[int64]map[int64]float32{}
 	if data.RememberParticipantVolumes {
 		volumes = clientsettings.ServerVolumes(data.ParticipantVolumes, c.currentServer())
@@ -339,11 +183,12 @@ func (c *Client) saveVolume(sessionID uint64, value float32) {
 	for _, p := range view.Participants {
 		if p.SessionID == sessionID {
 			remote = p.UserID
+			break
 		}
 	}
 	server := c.currentServer()
 	saved := false
-	c.profile.update(func(s *clientsettings.Settings) {
+	c.profile.Update(func(s *clientsettings.Settings) {
 		if !s.RememberParticipantVolumes {
 			return
 		}
@@ -355,28 +200,27 @@ func (c *Client) saveVolume(sessionID uint64, value float32) {
 	}
 }
 
-// recordVisit adds the server to the history once the connection works.
-func (c *Client) recordVisit(server string) {
-	ctx, cancel := context.WithTimeout(context.Background(), visitTimeout)
+// recordVisits adds the server to the history each time a session to it
+// starts working, until the connection ends (Disconnect, Close or the next
+// Connect stop it).
+func (c *Client) recordVisits(server string) {
+	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
-	if c.stopVisit != nil {
-		c.stopVisit()
-	}
-	c.stopVisit = cancel
+	c.stopVisits = cancel
 	c.mu.Unlock()
 	changes, unsubscribe := c.core.Subscribe(ctx)
 	go func() {
-		defer cancel()
 		defer unsubscribe()
+		var recorded uint64
 		for range changes {
 			view := c.core.Snapshot()
-			if view.ConnectionStatus != clientcore.ConnectionConnected || !view.SnapshotFresh {
+			if view.ConnectionStatus != clientcore.ConnectionConnected || !view.SnapshotFresh || view.SessionID == recorded {
 				continue
 			}
-			c.profile.update(func(s *clientsettings.Settings) {
+			recorded = view.SessionID
+			c.profile.Update(func(s *clientsettings.Settings) {
 				s.RecentServers = clientsettings.VisitServer(s.RecentServers, server, view.ServerInfo.Version, time.Now())
 			})
-			return
 		}
 	}()
 }
@@ -384,10 +228,10 @@ func (c *Client) recordVisit(server string) {
 // Servers returns the server history. Current marks the server of a working
 // connection.
 func (c *Client) Servers() []RecentServer {
-	list := c.profile.read().RecentServers
+	list := c.profile.Read().RecentServers
 	clientsettings.SortServers(list)
 	current := ""
-	if c.core.Snapshot().ConnectionStatus == clientcore.ConnectionConnected {
+	if c.core.ConnectedSession() != 0 {
 		current = c.currentServer()
 	}
 	result := make([]RecentServer, 0, len(list))
@@ -401,7 +245,7 @@ func (c *Client) Servers() []RecentServer {
 func (c *Client) changeServer(address string, change func(*[]clientsettings.RecentServer, int)) error {
 	address = serverKey(address)
 	found := false
-	c.profile.update(func(s *clientsettings.Settings) {
+	c.profile.Update(func(s *clientsettings.Settings) {
 		for i := range s.RecentServers {
 			if s.RecentServers[i].Address == address {
 				found = true
@@ -436,39 +280,4 @@ func (c *Client) DeleteServer(address string) error {
 	return c.changeServer(address, func(list *[]clientsettings.RecentServer, i int) {
 		*list = append((*list)[:i], (*list)[i+1:]...)
 	})
-}
-
-// hostStore is the settings access of sdkhost: whole snapshots, deep-copied
-// so the host and the SDK share no maps.
-type hostStore struct{ p *profile }
-
-func cloneSettings(s clientsettings.Settings) clientsettings.Settings {
-	s.RecentServers = append([]clientsettings.RecentServer(nil), s.RecentServers...)
-	s.ParticipantVolumes = cloneVolumes(s.ParticipantVolumes)
-	s.TrustedMediaKeys = maps.Clone(s.TrustedMediaKeys)
-	s.Hotkeys = maps.Clone(s.Hotkeys)
-	s.SoundCues = maps.Clone(s.SoundCues)
-	if s.Announcements != nil {
-		announcements := *s.Announcements
-		s.Announcements = &announcements
-	}
-	return s
-}
-
-func (h hostStore) Load() (clientsettings.Settings, error) {
-	h.p.mu.Lock()
-	defer h.p.mu.Unlock()
-	if h.p.loadErr != nil {
-		return clientsettings.Settings{}, h.p.loadErr
-	}
-	return cloneSettings(h.p.data), nil
-}
-
-// Update changes the settings in place and writes them at once: the host
-// sets only its own fields, so it never overwrites what the SDK saved.
-func (h hostStore) Update(change func(*clientsettings.Settings)) error {
-	h.p.mu.Lock()
-	change(&h.p.data)
-	h.p.mu.Unlock()
-	return h.p.flush()
 }

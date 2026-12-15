@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 
 	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk/internal/profile"
 )
 
 func init() { sdkhost.Register(openHosted) }
@@ -33,5 +35,10 @@ func openHosted(config sdkhost.Config) (*sdkhost.Host, error) {
 		IdentityPath:      filepath.Join(config.DataDir, "client.seed"),
 		PinsPath:          filepath.Join(config.DataDir, "voice-pins.json"),
 	})
-	return &sdkhost.Host{Client: client, Core: client.core, Files: client.files, Settings: hostStore{client.profile}, SaveAudio: client.saveAudio}, nil
+	return &sdkhost.Host{Client: client, Core: client.core, Files: client.queue, Settings: hostStore{client.profile}, SaveAudio: client.saveAudio}, nil
 }
+
+// hostStore writes the host's own fields at once.
+type hostStore struct{ *profile.Store }
+
+func (s hostStore) Update(change func(*clientsettings.Settings)) error { return s.UpdateNow(change) }

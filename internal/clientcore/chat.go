@@ -21,7 +21,7 @@ func (a *App) ChatRequest(ctx context.Context, expectedContext string, request p
 	a.mu.Lock()
 	conn := a.currentConn
 	session := a.chatSession
-	currentContext := a.chatContextLocked() + "|" + strconv.FormatInt(a.state.SnapshotView().UserID, 10)
+	currentContext := a.accountContextLocked()
 	if conn == nil || session == nil || session.ctx.Err() != nil || a.state.ConnectionStatus() != voiceclient.ConnectionConnected {
 		a.mu.Unlock()
 		return domain.ChatPage{}, ErrNotConnected
@@ -55,6 +55,19 @@ func (a *App) ChatContext() string {
 
 func (a *App) chatContextLocked() string {
 	return a.serverEndpoint.String() + "|" + a.chatServerIdentity + "|" + a.chatClientIdentity
+}
+
+// AccountChatContext is ChatContext with the local account: it changes
+// whenever chat history or file transfers from before would belong
+// elsewhere. ChatRequest compares the expected context against it.
+func (a *App) AccountChatContext() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.accountContextLocked()
+}
+
+func (a *App) accountContextLocked() string {
+	return a.chatContextLocked() + "|" + strconv.FormatInt(a.state.LocalUserID(), 10)
 }
 
 // Keep a control request from racing with socket rebinding after disconnect.

@@ -7,7 +7,7 @@ import (
 	voiceclient "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/admin"
 )
 
 func TestViewDTOExposesLevelsToAdministratorsOnly(t *testing.T) {
@@ -36,9 +36,9 @@ func TestViewDTOExposesLevelsToAdministratorsOnly(t *testing.T) {
 }
 
 func TestAdminAccountDTOFlags(t *testing.T) {
-	dto := adminAccountDTO(sdk.AdminAccount{
+	dto := adminAccountDTO(admin.Account{
 		ID: 7, Fingerprint: "abcd000000000000", JoinLevel: 3, Name: "alice", BanReason: "spam",
-		Permissions: sdk.PermissionBan | sdk.PermissionAdmin, Banned: true, Online: true,
+		Permissions: admin.PermissionBan | admin.PermissionAdmin, Banned: true, Online: true,
 	})
 	if dto.ID != "7" || dto.Fingerprint != "abcd000000000000" || dto.Kick || !dto.Ban || dto.Drag || !dto.Admin ||
 		dto.Owner || !dto.Banned || !dto.Online || dto.BanReason != "spam" || dto.JoinLevel != 3 {
@@ -82,11 +82,11 @@ func TestAdminChannelConversion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := sdk.AdminChannel{ParentID: 4, Name: "room", Topic: "t", Position: 2, MaxUsers: 9, MinJoinLevel: 3, Bitrate: 64_000, Application: sdk.ChannelMusic}
+	want := admin.Channel{ParentID: 4, Name: "room", Topic: "t", Position: 2, MaxUsers: 9, MinJoinLevel: 3, Bitrate: 64_000, Application: admin.ChannelMusic}
 	if channel != want {
 		t.Fatalf("channel = %+v, want %+v", channel, want)
 	}
-	if root, err := adminChannel(AdminChannelDTO{Name: "top", Application: "voip"}); err != nil || root.ParentID != 0 || root.Application != sdk.ChannelVoice {
+	if root, err := adminChannel(AdminChannelDTO{Name: "top", Application: "voip"}); err != nil || root.ParentID != 0 || root.Application != admin.ChannelVoice {
 		t.Fatalf("root channel = %+v, %v", root, err)
 	}
 	for name, input := range map[string]AdminChannelDTO{

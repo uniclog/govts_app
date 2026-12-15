@@ -6,14 +6,14 @@ import (
 	"sync"
 	"time"
 
-	"uniclog.io/sonoryx/internal/filequeue"
 	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
-	"uniclog.io/sonoryx/internal/serverstatus"
-	"uniclog.io/sonoryx/internal/clientsettings"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/internal/filequeue"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/internal/serverstatus"
 )
 
 const operationTimeout = 10 * time.Second
@@ -136,7 +136,7 @@ func (s *Service) Snapshot() ClientViewDTO {
 	defer s.connectionMu.Unlock()
 	dto := viewDTO(s.client.Snapshot(), s.client.LastError())
 	dto.ServerIdentityChange = s.client.ServerIdentityChange()
-	dto.ChatContext = s.client.ChatContext() + "|" + dto.UserID
+	dto.ChatContext = s.client.AccountChatContext()
 	dto.Announcements = s.announcementsDTO(s.client.Announcements())
 	return dto
 }

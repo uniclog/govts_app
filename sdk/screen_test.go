@@ -9,12 +9,12 @@ import (
 
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
-
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
+	"uniclog.io/sonoryx/sdk/screen"
 )
 
 // peerOffer builds a gathered WebRTC offer with one video transceiver.
-func peerOffer(ctx context.Context, t *testing.T, direction webrtc.RTPTransceiverDirection) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, SessionDescription) {
+func peerOffer(ctx context.Context, t *testing.T, direction webrtc.RTPTransceiverDirection) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, screen.SessionDescription) {
 	var track *webrtc.TrackLocalStaticRTP
 	t.Helper()
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
@@ -47,10 +47,10 @@ func peerOffer(ctx context.Context, t *testing.T, direction webrtc.RTPTransceive
 		t.Fatal(ctx.Err())
 	}
 	local := pc.LocalDescription()
-	return pc, track, SessionDescription{Type: local.Type.String(), SDP: local.SDP}
+	return pc, track, screen.SessionDescription{Type: local.Type.String(), SDP: local.SDP}
 }
 
-func applyAnswer(t *testing.T, pc *webrtc.PeerConnection, answer SessionDescription) {
+func applyAnswer(t *testing.T, pc *webrtc.PeerConnection, answer screen.SessionDescription) {
 	t.Helper()
 	if answer.Type != "answer" || answer.SDP == "" {
 		t.Fatalf("answer = %+v", answer)
@@ -62,20 +62,20 @@ func applyAnswer(t *testing.T, pc *webrtc.PeerConnection, answer SessionDescript
 
 func trustMedia(ctx context.Context, t *testing.T, client *Client) {
 	t.Helper()
-	identity, err := client.MediaIdentity(ctx)
+	identity, err := client.Screen().Identity(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if identity.Known || identity.Trusted || identity.Fingerprint == "" {
 		t.Fatalf("first identity = %+v", identity)
 	}
-	if _, _, err := client.ShareScreen(ctx, SessionDescription{Type: "offer", SDP: "v=0"}); err == nil {
+	if _, _, err := client.Screen().Share(ctx, screen.SessionDescription{Type: "offer", SDP: "v=0"}); err == nil {
 		t.Fatal("screen published before the key was trusted")
 	}
-	if err := client.TrustMediaServer(ctx, identity); err != nil {
+	if err := client.Screen().Trust(ctx, identity); err != nil {
 		t.Fatal(err)
 	}
-	identity, err = client.MediaIdentity(ctx)
+	identity, err = client.Screen().Identity(ctx)
 	if err != nil || !identity.Trusted || !identity.Known {
 		t.Fatalf("identity after trust = %+v, %v", identity, err)
 	}
@@ -93,16 +93,16 @@ func TestScreenShareAndWatch(t *testing.T) {
 		waitState(ctx, t, client, connected)
 	}
 	trustMedia(ctx, t, alice)
-	if identity, err := alice.MediaIdentity(ctx); err != nil || identity.Fingerprint != server.MediaFingerprint {
+	if identity, err := alice.Screen().Identity(ctx); err != nil || identity.Fingerprint != server.MediaFingerprint {
 		t.Fatalf("pinned %q, server presents %q (%v)", identity.Fingerprint, server.MediaFingerprint, err)
 	}
 	trustMedia(ctx, t, bob)
-	if _, err := alice.ScreenCapabilities(ctx); err != nil {
+	if _, err := alice.Screen().Capabilities(ctx); err != nil {
 		t.Fatal(err)
 	}
 
 	publisher, track, offer := peerOffer(ctx, t, webrtc.RTPTransceiverDirectionSendonly)
-	streamID, answer, err := alice.ShareScreen(ctx, offer)
+	streamID, answer, err := alice.Screen().Share(ctx, offer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,15 +121,15 @@ func TestScreenShareAndWatch(t *testing.T) {
 	_, _ = rand.Read(id[:])
 	subscriber := hex.EncodeToString(id[:])
 	viewer, _, offer := peerOffer(ctx, t, webrtc.RTPTransceiverDirectionRecvonly)
-	answer, err = bob.WatchScreen(ctx, streamID, subscriber, offer)
+	answer, err = bob.Screen().Watch(ctx, streamID, subscriber, offer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	applyAnswer(t, viewer, answer)
-	if err := bob.StopWatching(ctx, streamID, subscriber); err != nil {
+	if err := bob.Screen().StopWatching(ctx, streamID, subscriber); err != nil {
 		t.Fatal(err)
 	}
-	if err := alice.StopSharing(ctx, streamID); err != nil {
+	if err := alice.Screen().StopSharing(ctx, streamID); err != nil {
 		t.Fatal(err)
 	}
 	waitState(ctx, t, bob, func(s State) bool { return len(s.ScreenStreams) == 0 })

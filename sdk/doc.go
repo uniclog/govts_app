@@ -6,12 +6,17 @@
 // program on Linux, macOS or Windows — share one implementation of the
 // protocol.
 //
-// Besides voice and chat a [Client] offers file transfers (Files,
-// UploadFile, DownloadFile), saved preferences and the server history
-// (Preferences, Servers), screen sharing signaling for an app-side WebRTC
-// peer (MediaIdentity, ShareScreen, WatchScreen), server administration
-// (Admin*), a microphone test and sound previews; [QueryServer] reads a
-// server's public status without connecting.
+// A [Client] connects, reports [State] and events, applies audio settings
+// and keeps the preferences and the server history (Preferences, Servers).
+// The feature areas live in their own packages and hang off the client:
+//
+//   - Client.Chat ([sdk/chat]): messages, history, reactions, pins.
+//   - Client.Files ([sdk/files]): the upload and download queue, previews.
+//   - Client.Screen ([sdk/screen]): screen sharing signaling for an
+//     app-side WebRTC peer, with the media server's key pinned.
+//   - Client.Admin ([sdk/admin]): accounts, channels, the audit log.
+//
+// [QueryServer] reads a server's public status without connecting.
 //
 // The platform supplies three things:
 //

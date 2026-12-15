@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/files"
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
+	"uniclog.io/sonoryx/sdk/screen"
 )
 
 func waitFor(t *testing.T, what string, check func() bool) {
@@ -34,7 +36,7 @@ func decode[T any](t *testing.T, data string) T {
 func TestMobileFeatures(t *testing.T) {
 	server := sdktest.Start(t)
 	dir := t.TempDir()
-	listener := &filesListener{files: make(chan []sdk.FileTask, 256)}
+	listener := &filesListener{files: make(chan []files.Task, 256)}
 	client, err := NewClient(dir, &fakeDevice{}, nil, listener)
 	if err != nil {
 		t.Fatal(err)
@@ -85,9 +87,9 @@ func TestMobileFeatures(t *testing.T) {
 	if err := client.WriteUpload(stage, 0, content); err != nil {
 		t.Fatal(err)
 	}
-	task := decode[sdk.FileTask](t, must(client.FinishUpload(stage, "channel", jsonID(state.ChannelID), "note.txt")))
+	task := decode[files.Task](t, must(client.FinishUpload(stage, "channel", jsonID(state.ChannelID), "note.txt")))
 	waitFor(t, "upload not ready", func() bool {
-		for _, f := range decode[[]sdk.FileTask](t, client.Files()) {
+		for _, f := range decode[[]files.Task](t, client.Files()) {
 			if f.ID == task.ID && f.State == "ready" {
 				task = f
 				return true
@@ -100,9 +102,9 @@ func TestMobileFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := filepath.Join(dir, "down.txt")
-	download := decode[sdk.FileTask](t, must(client.DownloadFile(attachment, target)))
+	download := decode[files.Task](t, must(client.DownloadFile(attachment, target)))
 	waitFor(t, "download not done", func() bool {
-		for _, f := range decode[[]sdk.FileTask](t, client.Files()) {
+		for _, f := range decode[[]files.Task](t, client.Files()) {
 			if f.ID == download.ID && f.State == "done" {
 				return true
 			}
@@ -116,7 +118,7 @@ func TestMobileFeatures(t *testing.T) {
 
 	// Screens: pin the media key, then the server answers capabilities.
 	identity := must(client.MediaIdentity())
-	if decode[sdk.MediaIdentity](t, identity).Fingerprint != server.MediaFingerprint {
+	if decode[screen.Identity](t, identity).Fingerprint != server.MediaFingerprint {
 		t.Fatalf("identity = %s", identity)
 	}
 	if err := client.TrustMediaServer(identity); err != nil {
@@ -145,11 +147,11 @@ func must[T any](value T, err error) T {
 // filesListener records OnFilesChanged; the other callbacks are dropped.
 type filesListener struct {
 	recordingListener
-	files chan []sdk.FileTask
+	files chan []files.Task
 }
 
 func (l *filesListener) OnFilesChanged(tasksJSON string) {
-	var tasks []sdk.FileTask
+	var tasks []files.Task
 	if json.Unmarshal([]byte(tasksJSON), &tasks) == nil {
 		select {
 		case l.files <- tasks:

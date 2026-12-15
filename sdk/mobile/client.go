@@ -5,7 +5,8 @@
 //	gomobile bind -target=ios -o Sonoryx.xcframework ./sdk/mobile
 //
 // The API uses only types gomobile can bind. Structured data travels as JSON
-// in the shapes of package sdk (State, ChatPage, Event, …); 64-bit IDs are
+// in the shapes of package sdk and its feature packages (sdk.State,
+// chat.Page, files.Task, …); 64-bit IDs are
 // decimal strings, because session IDs use the whole unsigned range.
 package sonoryx
 
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/chat"
 )
 
 // operationTimeout bounds a request to the server made from the app.
@@ -53,7 +55,7 @@ type Listener interface {
 	// connection waits until TrustServerKey or Disconnect.
 	OnServerKeyChanged(changeJSON string)
 	// OnFilesChanged receives the transfers of this server and account,
-	// []sdk.FileTask, as JSON after one is added, advances, finishes or is
+	// []files.Task, as JSON after one is added, advances, finishes or is
 	// removed; at most every 200 ms.
 	OnFilesChanged(tasksJSON string)
 }
@@ -106,13 +108,13 @@ func (c *Client) listen(ctx context.Context, listener Listener) {
 	states, stopStates := c.sdk.Subscribe(ctx)
 	events, stopEvents := c.sdk.SubscribeEvents(ctx)
 	members, stopMembers := c.sdk.SubscribeMembers(ctx)
-	files, stopFiles := c.sdk.SubscribeFiles(ctx)
+	files, stopFiles := c.sdk.Files().Subscribe(ctx)
 	c.wg.Add(4)
 	go func() {
 		defer c.wg.Done()
 		defer stopFiles()
 		for range files {
-			listener.OnFilesChanged(toJSON(c.sdk.Files()))
+			listener.OnFilesChanged(toJSON(c.sdk.Files().List()))
 			select {
 			case <-ctx.Done():
 				return
@@ -341,19 +343,19 @@ func (c *Client) SetDeafenOnAway(value bool)            { c.sdk.SetDeafenOnAway(
 func (c *Client) SetVoiceReserveKiB(value int) error    { return c.sdk.SetVoiceReserveKiB(value) }
 
 // ChatContext identifies server and account for a chat cache; see
-// sdk.ChatRequest.Context.
-func (c *Client) ChatContext() string { return c.sdk.ChatContext() }
+// chat.Request.Context.
+func (c *Client) ChatContext() string { return c.sdk.Chat().Context() }
 
-// Chat performs an sdk.ChatRequest given as JSON and returns the sdk.ChatPage
+// Chat performs an chat.Request given as JSON and returns the chat.Page
 // as JSON.
 func (c *Client) Chat(requestJSON string) (string, error) {
-	var request sdk.ChatRequest
+	var request chat.Request
 	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
 		return "", err
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	page, err := c.sdk.Chat(ctx, request)
+	page, err := c.sdk.Chat().Do(ctx, request)
 	if err != nil {
 		return "", err
 	}
@@ -361,7 +363,7 @@ func (c *Client) Chat(requestJSON string) (string, error) {
 }
 
 // SendChat sends text to a channel ("channel") or a user ("direct") and
-// returns the sdk.ChatPage as JSON.
+// returns the chat.Page as JSON.
 func (c *Client) SendChat(kind, targetID, text string) (string, error) {
 	id, err := strconv.ParseInt(targetID, 10, 64)
 	if err != nil {
@@ -369,7 +371,7 @@ func (c *Client) SendChat(kind, targetID, text string) (string, error) {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	page, err := c.sdk.SendChat(ctx, sdk.ChatTarget{Kind: sdk.ChatKind(kind), ID: id}, text)
+	page, err := c.sdk.Chat().Send(ctx, chat.Target{Kind: chat.Kind(kind), ID: id}, text)
 	if err != nil {
 		return "", err
 	}
@@ -377,4 +379,4 @@ func (c *Client) SendChat(kind, targetID, text string) (string, error) {
 }
 
 // MessageReceived plays the incoming message cue.
-func (c *Client) MessageReceived() { c.sdk.MessageReceived() }
+func (c *Client) MessageReceived() { c.sdk.Chat().MessageReceived() }

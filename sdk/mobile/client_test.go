@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/chat"
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
 )
 
@@ -217,7 +218,7 @@ func TestMobileClientConnectsAndChats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var page sdk.ChatPage
+	var page chat.Page
 	if err := json.Unmarshal([]byte(pageJSON), &page); err != nil {
 		t.Fatal(err)
 	}

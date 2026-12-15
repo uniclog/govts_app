@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"github.com/wailsapp/wails/v3/pkg/application"
 	"strconv"
 	"strings"
 	"time"
-	"uniclog.io/sonoryx/internal/filequeue"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
 	"uniclog.io/sonoryx/internal/fileops"
+	"uniclog.io/sonoryx/internal/filequeue"
 )
 
 // Wails' Windows file dialog returns an internal sentinel with this message.

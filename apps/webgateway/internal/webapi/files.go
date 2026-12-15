@@ -15,7 +15,7 @@ import (
 )
 
 func fileContext(core *clientcore.App) string {
-	return core.ChatContext() + "|" + signed(core.Snapshot().UserID)
+	return core.AccountChatContext()
 }
 
 func validAttachmentID(id string) bool {

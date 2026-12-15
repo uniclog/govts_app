@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strconv"
 
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/admin"
 )
 
 // Administration. Pages take a cursor ("" for the first page) and return
@@ -26,12 +26,12 @@ func (c *Client) AdminAccounts(cursor string) (string, error) {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	page, err := c.sdk.AdminAccounts(ctx, after)
+	page, err := c.sdk.Admin().Accounts(ctx, after)
 	return jsonOrError(page, err)
 }
 
 // AdminSetPermission grants or revokes 1 (kick), 2 (ban), 4 (drag) or 8
-// (admin) and returns the sdk.AdminAccount as JSON.
+// (admin) and returns the admin.Account as JSON.
 func (c *Client) AdminSetPermission(accountID string, permission int, enabled bool) (string, error) {
 	id, err := parseID(accountID)
 	if err != nil {
@@ -42,7 +42,7 @@ func (c *Client) AdminSetPermission(accountID string, permission int, enabled bo
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	account, err := c.sdk.AdminSetPermission(ctx, id, uint8(permission), enabled)
+	account, err := c.sdk.Admin().SetPermission(ctx, id, uint8(permission), enabled)
 	return jsonOrError(account, err)
 }
 
@@ -56,7 +56,7 @@ func (c *Client) AdminSetJoinLevel(accountID string, level int) (string, error) 
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	account, err := c.sdk.AdminSetJoinLevel(ctx, id, uint16(level))
+	account, err := c.sdk.Admin().SetJoinLevel(ctx, id, uint16(level))
 	return jsonOrError(account, err)
 }
 
@@ -67,7 +67,7 @@ func (c *Client) AdminSetBan(accountID string, banned bool, reason string) (stri
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	account, err := c.sdk.AdminSetBan(ctx, id, banned, reason)
+	account, err := c.sdk.Admin().SetBan(ctx, id, banned, reason)
 	return jsonOrError(account, err)
 }
 
@@ -78,7 +78,7 @@ func (c *Client) AdminDeleteAccount(accountID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.AdminDeleteAccount(ctx, id)
+	return c.sdk.Admin().DeleteAccount(ctx, id)
 }
 
 func (c *Client) AdminAudit(cursor string) (string, error) {
@@ -88,17 +88,17 @@ func (c *Client) AdminAudit(cursor string) (string, error) {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	page, err := c.sdk.AdminAudit(ctx, before)
+	page, err := c.sdk.Admin().Audit(ctx, before)
 	return jsonOrError(page, err)
 }
 
-func adminChannel(value string) (sdk.AdminChannel, error) {
-	var channel sdk.AdminChannel
+func adminChannel(value string) (admin.Channel, error) {
+	var channel admin.Channel
 	err := json.Unmarshal([]byte(value), &channel)
 	return channel, err
 }
 
-// AdminCreateChannel takes sdk.AdminChannel as JSON and returns the new
+// AdminCreateChannel takes admin.Channel as JSON and returns the new
 // channel ID.
 func (c *Client) AdminCreateChannel(channelJSON string) (string, error) {
 	channel, err := adminChannel(channelJSON)
@@ -107,7 +107,7 @@ func (c *Client) AdminCreateChannel(channelJSON string) (string, error) {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	id, err := c.sdk.AdminCreateChannel(ctx, channel)
+	id, err := c.sdk.Admin().CreateChannel(ctx, channel)
 	if err != nil {
 		return "", err
 	}
@@ -125,7 +125,7 @@ func (c *Client) AdminUpdateChannel(channelID, channelJSON string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.AdminUpdateChannel(ctx, id, channel)
+	return c.sdk.Admin().UpdateChannel(ctx, id, channel)
 }
 
 func (c *Client) AdminSetChannelJoinLevel(channelID string, level int) error {
@@ -138,7 +138,7 @@ func (c *Client) AdminSetChannelJoinLevel(channelID string, level int) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.AdminSetChannelJoinLevel(ctx, id, uint16(level))
+	return c.sdk.Admin().SetChannelJoinLevel(ctx, id, uint16(level))
 }
 
 func (c *Client) AdminDeleteChannel(channelID string) error {
@@ -148,21 +148,21 @@ func (c *Client) AdminDeleteChannel(channelID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.AdminDeleteChannel(ctx, id)
+	return c.sdk.Admin().DeleteChannel(ctx, id)
 }
 
 // AdminServerPassword reports whether the server asks for a password.
 func (c *Client) AdminServerPassword() (bool, error) {
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.AdminServerPassword(ctx)
+	return c.sdk.Admin().ServerPassword(ctx)
 }
 
 // AdminSetServerPassword sets the server password, or clears it with "".
 func (c *Client) AdminSetServerPassword(password string) error {
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.AdminSetServerPassword(ctx, password)
+	return c.sdk.Admin().SetServerPassword(ctx, password)
 }
 
 // FileRights returns an account's file permissions as a JSON object.
@@ -173,7 +173,7 @@ func (c *Client) FileRights(accountID string) (string, error) {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	rights, err := c.sdk.FileRights(ctx, id)
+	rights, err := c.sdk.Admin().FileRights(ctx, id)
 	return jsonOrError(rights, err)
 }
 
@@ -190,7 +190,7 @@ func (c *Client) FileAdmin(cursor, inputJSON string) (string, error) {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	out, err := c.sdk.FileAdmin(ctx, page, input)
+	out, err := c.sdk.Admin().FileSettings(ctx, page, input)
 	if err != nil {
 		return "", err
 	}

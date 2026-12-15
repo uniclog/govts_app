@@ -13,7 +13,7 @@
 | Сервер | `apps/server/`, `apps/server/internal/server/`, `apps/server/internal/voice/` | Запуск, конфигурация, сессии, каналы, доставка голосовых пакетов и событий |
 | Идентичность и права | `internal/identity/`, `internal/auth/`, `apps/server/internal/persist/` | Ключи Ed25519, защищённое рукопожатие, SQLite-учётные записи и права |
 | Клиентское ядро | `internal/clientcore/`, `internal/clientcore/internal/live/` | Жизненный цикл соединения, reconnect, состояние, UDP-запросы и обработка звука |
-| Клиентский SDK | `sdk/`, `sdk/mobile/` | Публичный Go-API поверх ядра без внутренних типов: подключение, звук, чат, файлы, настройки и история серверов, сигнализация экрана, администрирование, предпрослушивание, статус сервера (`sdk.Client`, модели, `AudioDevice`, `IdentityStore`, `NullAudio`, `NetworkChanged`) и фасад для `gomobile bind` (Android `.aar`, iOS `.xcframework`) с JSON-моделями и колбэком `Listener` |
+| Клиентский SDK | `sdk/`, `sdk/{chat,files,screen,admin}/`, `sdk/mobile/` | Публичный Go-API поверх ядра без внутренних типов: `sdk.Client` (подключение, звук, настройки и история серверов, предпрослушивание, статус сервера, модели, `AudioDevice`, `IdentityStore`, `NullAudio`, `NetworkChanged`), разделы в своих пакетах через `Client.Chat()`, `Files()`, `Screen()`, `Admin()` и фасад для `gomobile bind` (Android `.aar`, iOS `.xcframework`) с JSON-моделями и колбэком `Listener` |
 | Звук | `internal/audio/`, `apps/desktop/internal/nativeaudio/` | Общие PCM, Opus, RNNoise, VAD и voice gate. Десктопный адаптер открывает устройства malgo и захватывает звук через WASAPI |
 | Озвучка | `internal/voiceprompts/`, `assets/voiceprompts/` | Голосовые фразы входа, выхода, «Отошёл» и «Вернулся»: декодирование и кэш клипов; сами клипы лежат в ресурсах |
 | Ресурсы | `assets/`, `assets/desktop/` | Бинарные ресурсы, встроенные в программы через `go:embed`, отдельно от кода: голосовые клипы (`assets.VoicePrompts`); логотип и иконки трея десктопа (`assets/desktop`: `Logo`, `TrayIconDark`, `TrayIconLight`) — отдельный пакет, чтобы шлюз и сервер их не несли. Фронтенд десктопа импортирует тот же `logo.png` |
@@ -28,7 +28,9 @@
 
 Фасад `internal/clientcore` доступен приложениям внутри репозитория; внешним
 клиентам — через публичный пакет `sdk` (зависимости: `sdk/mobile` → `sdk` →
-`internal/*`). `sdk/internal/sdktest` запускает сервер в процессе для тестов SDK.
+`sdk/{chat,files,screen,admin}` → `sdk/internal/{profile,wire}` → `internal/*`).
+`sdk/internal/profile` хранит `settings.json`, `sdk/internal/wire` — общие
+преобразования, `sdk/internal/sdktest` запускает сервер в процессе для тестов SDK.
 RNNoise требует cgo: без него (`CGO_ENABLED=0` или тег `nornnoise`)
 `internal/audio/rnnoise` собирается заглушкой, а ядро и SDK собираются под
 android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`). Пакеты
@@ -47,7 +49,7 @@ android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`).
   SDK (`internal/sdkhost`): `sdk.Client` владеет `settings.json`, файловой
   очередью и закрытием, а десктоп получает ядро для нативного звука, горячих
   клавиш и окон и пишет свои поля настроек через `sdkhost.SettingsStore`.
-  Имя, язык, озвучка, история серверов, громкости, media-pin, админка и
+  Имя, язык, озвучка, история серверов, громкости, media-pin, экран, админка и
   подключение идут через методы `sdk.Client` (`wailsui.Attach`). Файлы
   `assets_development.go` и `assets_production.go` выбирают способ
   доставки frontend; production-сборка встраивает собранные ресурсы.

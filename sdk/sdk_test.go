@@ -63,30 +63,6 @@ func TestNewRequiresDataDirAndAudio(t *testing.T) {
 	}
 }
 
-func TestChatRequestValidation(t *testing.T) {
-	id, err := NewChatClientID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	valid := ChatRequest{Operation: ChatSend, Target: ChatTarget{Kind: ChatChannel, ID: 1}, ClientID: id, Text: "hi"}
-	if _, err := chatRequestToWire(valid); err != nil {
-		t.Fatal(err)
-	}
-	for name, request := range map[string]ChatRequest{
-		"operation": {Operation: "shout", Target: valid.Target},
-		"kind":      {Operation: ChatHistory, Target: ChatTarget{Kind: "group", ID: 1}},
-		"client id": {Operation: ChatSend, Target: valid.Target, ClientID: "zz", Text: "hi"},
-		"cursor":    {Operation: ChatHistory, Target: valid.Target, Cursor: -1},
-	} {
-		if _, err := chatRequestToWire(request); err == nil {
-			t.Errorf("%s: invalid request accepted", name)
-		}
-	}
-	if _, err := chatRequestToWire(ChatRequest{Operation: ChatDialogs}); err != nil {
-		t.Fatalf("dialogs need no target: %v", err)
-	}
-}
-
 func TestNullAudioPacesAndUnblocks(t *testing.T) {
 	format := DefaultAudioFormat()
 	if format.SampleRate != 48000 || format.Channels != 1 || format.SamplesPerFrame != 960 {
