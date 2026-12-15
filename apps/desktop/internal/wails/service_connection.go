@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"uniclog.io/sonoryx/apps/desktop/internal/serverstatus"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/serverstatus"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
 )
 

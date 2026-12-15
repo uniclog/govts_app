@@ -9,7 +9,7 @@ import (
 func TestEventLogIsBoundedAndReturnsTail(t *testing.T) {
 	log := newEventLog()
 	for index := 0; index < EventLogCapacity+5; index++ {
-		log.append("server", fmt.Sprintf("event-%d", index), 0)
+		log.append("server", EventServerNotice, fmt.Sprintf("event-%d", index), 0)
 	}
 	events := log.after(0)
 	if len(events) != EventLogCapacity {
@@ -31,7 +31,7 @@ func TestEventLogSubscriptionCoalesces(t *testing.T) {
 	defer unsubscribe()
 	<-changes
 	for index := 0; index < 10; index++ {
-		log.append("server", "changed", 0)
+		log.append("server", EventServerNotice, "changed", 0)
 	}
 	if len(changes) != 1 {
 		t.Fatalf("pending changes = %d, want 1", len(changes))
@@ -41,7 +41,7 @@ func TestEventLogSubscriptionCoalesces(t *testing.T) {
 
 func TestEventLogClearRemovesEntriesAndPreservesSequence(t *testing.T) {
 	log := newEventLog()
-	log.append("server", "old event", 0)
+	log.append("server", EventServerNotice, "old event", 0)
 	oldSequence := log.after(0)[0].Sequence
 
 	log.clear()
@@ -49,7 +49,7 @@ func TestEventLogClearRemovesEntriesAndPreservesSequence(t *testing.T) {
 		t.Fatalf("events after clear = %#v, want none", events)
 	}
 
-	log.append("connection", "new session", 0)
+	log.append("connection", EventConnected, "new session", 0)
 	events := log.after(0)
 	if len(events) != 1 || events[0].Message != "new session" {
 		t.Fatalf("events after new append = %#v", events)
@@ -70,8 +70,25 @@ func TestNoticeKind(t *testing.T) {
 		{"snapshot refreshed", "server"},
 	}
 	for _, test := range tests {
-		if got := noticeKind(test.line); got != test.want {
+		if got, _ := noticeKind(test.line); got != test.want {
 			t.Errorf("noticeKind(%q) = %q, want %q", test.line, got, test.want)
 		}
+	}
+}
+
+func TestEventCarriesCodeAndParams(t *testing.T) {
+	log := newEventLog()
+	log.append("reconnect", EventConnectionLost, "Соединение потеряно", 0, "error", "timeout", "delay_ms", "2000")
+	event := log.after(0)[0]
+	if event.Code != EventConnectionLost || event.Params["error"] != "timeout" || event.Params["delay_ms"] != "2000" {
+		t.Fatalf("event = %#v", event)
+	}
+	writer := eventWriter{log: log}
+	if _, err := writer.Write([]byte("+ Alice connected (Lobby)\n")); err != nil {
+		t.Fatal(err)
+	}
+	notice := log.after(event.Sequence)[0]
+	if notice.Code != EventParticipantNotice || notice.Params["text"] != "+ Alice connected (Lobby)" {
+		t.Fatalf("notice = %#v", notice)
 	}
 }

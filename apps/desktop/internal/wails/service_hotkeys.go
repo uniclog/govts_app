@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
 )
 
 // Error codes; the interface translates them through its errors catalog.

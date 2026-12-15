@@ -3,7 +3,7 @@ package wailsui
 import (
 	"strings"
 
-	clientsettings "uniclog.io/sonoryx/apps/desktop/internal/settings"
+	clientsettings "uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/soundprefs"
 )
 

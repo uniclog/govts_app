@@ -91,3 +91,28 @@ tasks:
     deps: [version:prepare]
     cmds:
       - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} dev -config ./build/config.generated.yml -port {{.VITE_PORT}}
+
+  sdk:check:
+    desc: Build the client SDK for every platform without cgo and run its tests
+    env:
+      CGO_ENABLED: '0'
+    cmds:
+      - GOOS=android GOARCH=arm64 go build ./internal/... ./sdk/...
+      - GOOS=ios GOARCH=arm64 go build ./internal/... ./sdk/...
+      - GOOS=linux GOARCH=amd64 go build ./internal/... ./sdk/...
+      - GOOS=darwin GOARCH=arm64 go build ./internal/... ./sdk/...
+      - GOOS=windows GOARCH=amd64 go build ./internal/... ./sdk/...
+      - go test ./sdk/...
+
+  # gomobile needs the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_HOME)
+  # or Xcode, and golang.org/x/mobile/bind in go.mod (go get once).
+  sdk:android:
+    desc: Build the Android library (sonoryx.aar) from sdk/mobile
+    cmds:
+      - go run golang.org/x/mobile/cmd/gomobile@{{.GOMOBILE_VERSION | default "latest"}} bind -target=android -androidapi 26 -javapkg io.uniclog -o bin/sdk/sonoryx.aar ./sdk/mobile
+
+  sdk:ios:
+    desc: Build the iOS framework (Sonoryx.xcframework) from sdk/mobile
+    platforms: [darwin]
+    cmds:
+      - go run golang.org/x/mobile/cmd/gomobile@{{.GOMOBILE_VERSION | default "latest"}} bind -target=ios -o bin/sdk/Sonoryx.xcframework ./sdk/mobile

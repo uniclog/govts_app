@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
 )
 

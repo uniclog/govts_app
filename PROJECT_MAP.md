@@ -13,11 +13,12 @@
 | Сервер | `apps/server/`, `apps/server/internal/server/`, `apps/server/internal/voice/` | Запуск, конфигурация, сессии, каналы, доставка голосовых пакетов и событий |
 | Идентичность и права | `internal/identity/`, `internal/auth/`, `apps/server/internal/persist/` | Ключи Ed25519, защищённое рукопожатие, SQLite-учётные записи и права |
 | Клиентское ядро | `internal/clientcore/`, `internal/clientcore/internal/live/` | Жизненный цикл соединения, reconnect, состояние, UDP-запросы и обработка звука |
+| Клиентский SDK | `sdk/`, `sdk/mobile/` | Публичный Go-API поверх ядра без внутренних типов: подключение, звук, чат, файлы, настройки и история серверов, сигнализация экрана, администрирование, предпрослушивание, статус сервера (`sdk.Client`, модели, `AudioDevice`, `IdentityStore`, `NullAudio`, `NetworkChanged`) и фасад для `gomobile bind` (Android `.aar`, iOS `.xcframework`) с JSON-моделями и колбэком `Listener` |
 | Звук | `internal/audio/`, `apps/desktop/internal/nativeaudio/` | Общие PCM, Opus, RNNoise, VAD и voice gate. Десктопный адаптер открывает устройства malgo и захватывает звук через WASAPI |
 | Озвучка | `internal/voiceprompts/`, `assets/voiceprompts/` | Голосовые фразы входа, выхода, «Отошёл» и «Вернулся»: декодирование и кэш клипов; сами клипы лежат в ресурсах |
 | Ресурсы | `assets/`, `assets/desktop/` | Бинарные ресурсы, встроенные в программы через `go:embed`, отдельно от кода: голосовые клипы (`assets.VoicePrompts`); логотип и иконки трея десктопа (`assets/desktop`: `Logo`, `TrayIconDark`, `TrayIconLight`) — отдельный пакет, чтобы шлюз и сервер их не несли. Фронтенд десктопа импортирует тот же `logo.png` |
 | Экран | `apps/server/internal/media/`, `internal/mediasignal/`, `internal/clientcore/internal/screensignal/` | HTTPS signaling, WebRTC/SFU, учет потоков и подписок |
-| Файлы | `apps/desktop/internal/filequeue/`, `internal/clientcore/internal/fileclient/`, `apps/server/internal/filetransfer/` | Локальная очередь и staging, файловый HTTPS, серверное хранилище вложений |
+| Файлы | `internal/filequeue/`, `internal/clientcore/internal/fileclient/`, `apps/server/internal/filetransfer/` | Локальная очередь и staging, файловый HTTPS, серверное хранилище вложений |
 | Desktop UI | `apps/desktop/`, `apps/desktop/internal/wails/`, `apps/desktop/internal/desktopwindow/`, `apps/desktop/frontend/` | Wails 3, сервис для React/TypeScript, настройки и окна |
 | Веб-шлюз | `apps/webgateway/`, `apps/webgateway/internal/` | HTTPS, веб-сессии, WebSocket и адаптер WebRTC/Opus ↔ PCM поверх фасада `clientcore` |
 | Веб-клиент | `apps/web/`, `contracts/web/` | React-интерфейс для каналов, чатов, звука, демонстрации и администрирования на стилях и текстах десктопа (`apps/desktop/frontend/src/*.css`, `locales/`), OpenAPI и схема WebSocket |
@@ -25,7 +26,12 @@
 | Обновления клиента | `apps/desktop/internal/clientupdate/`, `internal/updatemanifest/`, `cmd/update-sign/` | Подписанные GitHub Releases, загрузка, перезапуск и восстановление EXE |
 | Общий контракт | `internal/domain/`, `internal/protocol/`, `internal/transport/udp/` | Модели состояния, бинарный UDP-протокол, граница сокета и кодека |
 
-Фасад `internal/clientcore` доступен приложениям внутри репозитория. Пакеты
+Фасад `internal/clientcore` доступен приложениям внутри репозитория; внешним
+клиентам — через публичный пакет `sdk` (зависимости: `sdk/mobile` → `sdk` →
+`internal/*`). `sdk/internal/sdktest` запускает сервер в процессе для тестов SDK.
+RNNoise требует cgo: без него (`CGO_ENABLED=0` или тег `nornnoise`)
+`internal/audio/rnnoise` собирается заглушкой, а ядро и SDK собираются под
+android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`). Пакеты
 `apps/server/internal/`, `apps/desktop/internal/` и `apps/webgateway/internal/`
 принадлежат своим приложениям.
 `live`, `fileclient` и `screensignal` находятся в `internal/clientcore/internal/`
@@ -149,7 +155,7 @@ snapshot, события, media credentials, модерацию и чат. По�
 - `internal/clientcore/files.go` связывает файловый доступ с активной UDP-сессией.
   `internal/clientcore/internal/fileclient/` выполняет HTTPS-запросы, проверяет
   отпечаток TLS и управляет бюджетом запросов и повторами.
-- `apps/desktop/internal/filequeue/` хранит задачи в `Sonoryx/file-queue.json`
+- `internal/filequeue/` хранит задачи в `Sonoryx/file-queue.json`
   и обрабатывает временные файлы в `Sonoryx/file-staging`. Очередь загружается
   при первом использовании. Задача привязана к контексту сервера и аккаунта.
 - `apps/server/internal/server/files.go` запускает файловый HTTPS.
@@ -207,7 +213,7 @@ React screenMedia / ScreenViews
 - `internal/clientcore/media.go` выдаёт доступ на время конкретной голосовой
   сессии. Клиент из `internal/clientcore/internal/screensignal/` выполняет HTTPS
   и проверяет отпечаток. Подтверждение ключа обрабатывает `service_media.go` в
-  Wails-адаптере, pin хранится в `apps/desktop/internal/settings/`.
+  Wails-адаптере, pin хранится в `internal/clientsettings/`.
 
 По умолчанию сервер слушает голосовой UDP-порт `9000`, HTTPS signaling на
 `9002` и использует UDP `20000–20100` для WebRTC. Флаги
@@ -223,7 +229,7 @@ WebRTC требуется корректный `-media-advertised-ip`.
   `model.ts` — преобразования состояния. Дерево каналов выделено в
   `features/channels/`, настройки и предпрослушивание UI — в `features/settings/`.
 - `features/connection/` — подключение, статус и статистика соединения;
-  `apps/desktop/internal/serverstatus/` — UDP-опрос и кэш статусов.
+  `internal/serverstatus/` — UDP-опрос и кэш статусов.
   `features/participants/` — строка участника;
   `features/screen/` — демонстрация и просмотр экрана. Стили — в
   `src/*.css`.
@@ -233,7 +239,7 @@ WebRTC требуется корректный `-media-advertised-ip`.
   `apps/desktop/frontend/bindings/uniclog.io/sonoryx/`. Их следует
   пересоздавать после изменения публичных методов или DTO Wails-сервиса,
   а не редактировать вручную.
-- `apps/desktop/internal/settings/store.go` сохраняет версионированные настройки
+- `internal/clientsettings/store.go` сохраняет версионированные настройки
   в каталоге конфигурации пользователя `Sonoryx/settings.json`: имя,
   аудиоустройства, параметры шумоподавления/VAD, тему, звуковой пак и
   громкость сигналов, выключение микрофона при «Отошёл» и доверенные

@@ -1,23 +1,22 @@
+//go:build cgo && !nornnoise
+
 package rnnoise
 
 import (
-	"errors"
 	"fmt"
-	"math"
 
 	lib "github.com/MarcosTypeAP/go-rnnoise"
-
-	"uniclog.io/sonoryx/internal/audio"
 )
 
+// Available reports whether this build carries the RNNoise model. Builds
+// without cgo, or with the nornnoise tag, pass audio through unchanged.
+const Available = true
+
+// Both conversions fail to compile if the C library changes its frame size.
 const (
-	SampleRate = 48000
-	FrameSize  = lib.FrameSize
+	_ = uint(lib.FrameSize - FrameSize)
+	_ = uint(FrameSize - lib.FrameSize)
 )
-
-var ErrClosed = errors.New("RNNoise processor is closed")
-
-var _ audio.PCMFilter = (*Processor)(nil)
 
 // Processor applies the built-in RNNoise model to one mono 48 kHz PCM stream.
 // It must be used sequentially because the model keeps history between frames.
@@ -26,11 +25,6 @@ type Processor struct {
 	frame      []float32
 	settings   Settings
 	needsReset bool
-}
-
-type Settings interface {
-	RNNoiseEnabled() bool
-	RNNoiseSensitivity() float32
 }
 
 func New(settings ...Settings) (*Processor, error) {
@@ -77,7 +71,6 @@ func (p *Processor) Process(samples []int16) error {
 	if len(samples)%FrameSize != 0 {
 		return fmt.Errorf("RNNoise requires blocks divisible by %d samples, got %d", FrameSize, len(samples))
 	}
-
 	for offset := 0; offset < len(samples); offset += FrameSize {
 		for i := range FrameSize {
 			p.frame[i] = float32(samples[offset+i])
@@ -99,17 +92,4 @@ func (p *Processor) Close() error {
 	p.state = nil
 	p.frame = nil
 	return nil
-}
-
-func pcm16(sample float32) int16 {
-	if math.IsNaN(float64(sample)) {
-		return 0
-	}
-	if sample > math.MaxInt16 {
-		return math.MaxInt16
-	}
-	if sample < math.MinInt16 {
-		return math.MinInt16
-	}
-	return int16(math.Round(float64(sample)))
 }

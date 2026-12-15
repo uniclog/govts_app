@@ -11,7 +11,7 @@ import (
 	"uniclog.io/sonoryx/internal/soundprefs"
 
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
 )
 
 type preferences struct {

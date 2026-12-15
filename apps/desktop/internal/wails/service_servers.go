@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/apps/desktop/internal/serverstatus"
+	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/serverstatus"
 )
 
 type RecentServerDTO struct {

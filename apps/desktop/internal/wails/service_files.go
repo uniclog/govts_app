@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"uniclog.io/sonoryx/apps/desktop/internal/filequeue"
+	"uniclog.io/sonoryx/internal/filequeue"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
 	"uniclog.io/sonoryx/internal/fileops"

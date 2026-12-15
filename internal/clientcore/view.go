@@ -15,6 +15,8 @@ const (
 	ConnectionDisconnected     = client.ConnectionDisconnected
 	ConnectionReconnecting     = client.ConnectionReconnecting
 	DefaultParticipantVolume   = client.DefaultParticipantVolume
+	MaxParticipantVolume       = client.MaxParticipantVolume
+	MaxMicrophoneGain          = client.MaxMicrophoneGain
 	NotificationMicMuted       = client.NotificationMicMuted
 	NotificationMicUnmuted     = client.NotificationMicUnmuted
 	NotificationSpeakerMuted   = client.NotificationSpeakerMuted

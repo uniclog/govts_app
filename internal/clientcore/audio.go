@@ -29,5 +29,5 @@ func (a *App) AudioConnectionState() (active, connected, captureAvailable bool) 
 func (a *App) SetMonitor(write func([]int16)) { a.state.Audio.SetMonitor(write) }
 
 func (a *App) LogAudioDeviceChange() {
-	a.events.append("audio", "Аудиоустройство изменено", 0)
+	a.events.append("audio", EventAudioDevice, "Аудиоустройство изменено", 0)
 }

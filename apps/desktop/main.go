@@ -18,7 +18,7 @@ import (
 	"uniclog.io/sonoryx/apps/desktop/internal/apppopup"
 	"uniclog.io/sonoryx/apps/desktop/internal/clientupdate"
 	"uniclog.io/sonoryx/apps/desktop/internal/desktopwindow"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	wailsui "uniclog.io/sonoryx/apps/desktop/internal/wails"
 	desktopassets "uniclog.io/sonoryx/assets/desktop"
 	"uniclog.io/sonoryx/internal/audio"
