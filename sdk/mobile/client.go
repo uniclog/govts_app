@@ -27,6 +27,10 @@ const operationTimeout = 10 * time.Second
 // speaking indicators change every frame, the UI needs far fewer updates.
 const stateInterval = 50 * time.Millisecond
 
+// filesInterval is the shortest time between two OnFilesChanged calls: a
+// transfer reports every chunk.
+const filesInterval = 200 * time.Millisecond
+
 // KeyStore keeps the client's 32-byte Ed25519 seed, for example wrapped by
 // the Android Keystore or in the iOS Keychain. LoadSeed returns null (or an
 // empty array) when there is none yet.
@@ -48,6 +52,10 @@ type Listener interface {
 	// OnServerKeyChanged receives sdk.ServerKeyChange as JSON. The
 	// connection waits until TrustServerKey or Disconnect.
 	OnServerKeyChanged(changeJSON string)
+	// OnFilesChanged receives the transfers of this server and account,
+	// []sdk.FileTask, as JSON after one is added, advances, finishes or is
+	// removed; at most every 200 ms.
+	OnFilesChanged(tasksJSON string)
 }
 
 // Client is a connection to one server at a time.
@@ -98,7 +106,20 @@ func (c *Client) listen(ctx context.Context, listener Listener) {
 	states, stopStates := c.sdk.Subscribe(ctx)
 	events, stopEvents := c.sdk.SubscribeEvents(ctx)
 	members, stopMembers := c.sdk.SubscribeMembers(ctx)
-	c.wg.Add(3)
+	files, stopFiles := c.sdk.SubscribeFiles(ctx)
+	c.wg.Add(4)
+	go func() {
+		defer c.wg.Done()
+		defer stopFiles()
+		for range files {
+			listener.OnFilesChanged(toJSON(c.sdk.Files()))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(filesInterval):
+			}
+		}
+	}()
 	go func() {
 		defer c.wg.Done()
 		defer stopStates()

@@ -27,6 +27,9 @@ func SoundCues() []string { return append([]string(nil), soundprefs.ButtonCues..
 
 var errPreviewBusy = errors.New("the microphone is in use by the voice session")
 
+// errNoDevice: a hosted client plays previews through its own audio.
+var errNoDevice = errors.New("this client has no SDK audio device")
+
 type micTest struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -37,6 +40,9 @@ type micTest struct {
 // State.Audio.Transmitting for the gate. It fails while a session holds the
 // microphone; Connect and a new TestMicrophone end it.
 func (c *Client) TestMicrophone(ctx context.Context) error {
+	if c.audio == nil {
+		return errNoDevice
+	}
 	c.stopMicTest()
 	if active, _, _ := c.core.AudioConnectionState(); active {
 		return errPreviewBusy
@@ -96,6 +102,9 @@ func (c *Client) PreviewAnnouncements(ctx context.Context) error {
 func (c *Client) playPreview(ctx context.Context, volume float32, inSession func(context.Context) bool, render func() [][]int16, pause time.Duration) error {
 	if volume <= 0 || inSession(ctx) {
 		return nil
+	}
+	if c.audio == nil {
+		return errNoDevice
 	}
 	format := DefaultAudioFormat()
 	player, err := c.audio.OpenPlayer(format)

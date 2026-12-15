@@ -102,19 +102,25 @@ func New(config Config) (*Client, error) {
 		config.Logger = log.New(io.Discard, "", 0)
 	}
 	store := config.Identity
-	core := clientcore.New(clientcore.Options{
+	client := newClient(config.DataDir, config.Logger, clientcore.Options{
 		Audio:    coreAudio{device: config.Audio},
 		Logger:   config.Logger,
 		PinsPath: filepath.Join(config.DataDir, "voice-pins.json"),
 		Identity: func() (ed25519.PrivateKey, error) { return loadIdentity(store) },
 	})
-	client := &Client{
-		core:    core,
-		files:   filequeue.New(core.FileTransfers(), config.DataDir),
-		profile: openProfile(config.DataDir, core, config.Logger.Printf),
-		audio:   config.Audio,
-	}
+	client.audio = config.Audio
 	return client, nil
+}
+
+// newClient builds a client on a core with options; the caller has made
+// dataDir.
+func newClient(dataDir string, logger *log.Logger, options clientcore.Options) *Client {
+	core := clientcore.New(options)
+	return &Client{
+		core:    core,
+		files:   filequeue.New(core.FileTransfers(), dataDir),
+		profile: openProfile(dataDir, core, logger.Printf),
+	}
 }
 
 // ValidateServerAddress checks a server address as Connect will parse it.

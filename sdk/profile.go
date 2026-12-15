@@ -6,8 +6,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,7 +64,6 @@ type RecentServer struct {
 
 const (
 	profileSaveDelay = 400 * time.Millisecond
-	maxRecentServers = 30
 	maxAliasRunes    = 64
 	visitTimeout     = time.Minute
 )
@@ -80,6 +77,8 @@ type profile struct {
 	store *clientsettings.Store
 	data  clientsettings.Settings
 	timer *time.Timer
+	// loadErr is why the file could not be read at start, until a save.
+	loadErr error
 	// saveMu orders writes so a late timer cannot overwrite a newer flush.
 	saveMu sync.Mutex
 }
@@ -101,6 +100,7 @@ func openProfile(dir string, core *clientcore.App, logf func(string, ...any)) *p
 		if !errors.Is(err, os.ErrNotExist) {
 			logf("load settings failed, using defaults: %v", err)
 		}
+		p.loadErr = err
 		p.data = defaultSettings()
 		applyAnnouncements(core, nil, "")
 		return p
@@ -129,16 +129,6 @@ func openProfile(dir string, core *clientcore.App, logf func(string, ...any)) *p
 	return p
 }
 
-// spokenLanguage resolves an empty choice to the interface language, or to
-// Russian when that language has no phrases.
-func spokenLanguage(choice, locale string) string {
-	if choice != "" {
-		return choice
-	}
-	language, _ := soundprefs.NormalizeAnnounceLanguage(locale)
-	return language
-}
-
 func applyAnnouncements(core *clientcore.App, saved *clientsettings.Announcements, locale string) error {
 	value := soundprefs.DefaultAnnouncements()
 	language := ""
@@ -146,7 +136,7 @@ func applyAnnouncements(core *clientcore.App, saved *clientsettings.Announcement
 		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away, Returned: saved.Returned, Voice: saved.Voice}
 		language = saved.Language
 	}
-	value.Language = spokenLanguage(language, locale)
+	value.Language = soundprefs.SpokenLanguage(language, locale)
 	return core.SetAnnouncements(value)
 }
 
@@ -279,7 +269,7 @@ func (c *Client) SetLocale(locale string) error {
 	})
 	if language == "" {
 		value := c.core.Announcements()
-		value.Language = spokenLanguage("", normalized)
+		value.Language = soundprefs.SpokenLanguage("", normalized)
 		return c.core.SetAnnouncements(value)
 	}
 	return nil
@@ -296,7 +286,7 @@ func (c *Client) SetAnnouncements(value Announcements) error {
 	locale := c.profile.read().Locale
 	err := c.core.SetAnnouncements(soundprefs.Announcements{
 		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned,
-		Voice: value.Voice, Language: spokenLanguage(language, locale),
+		Voice: value.Voice, Language: soundprefs.SpokenLanguage(language, locale),
 	})
 	if err != nil {
 		return err
@@ -315,14 +305,8 @@ func (c *Client) SetRememberVolumes(remember bool) {
 	c.pushVolumes()
 }
 
-// serverKey is how the profile names a server: its normalized endpoint.
-func serverKey(server string) string {
-	server = strings.TrimSpace(server)
-	if endpoint, err := clientcore.ParseServerEndpoint(server); err == nil {
-		return endpoint.String()
-	}
-	return server
-}
+// serverKey is how the profile names a server: its canonical endpoint.
+func serverKey(server string) string { return clientsettings.ServerKey(server) }
 
 func (c *Client) currentServer() string {
 	c.mu.Lock()
@@ -332,26 +316,12 @@ func (c *Client) currentServer() string {
 
 // pushVolumes gives the core the saved volumes of the current server.
 func (c *Client) pushVolumes() {
-	server := c.currentServer()
 	data := c.profile.read()
-	result := make(map[int64]map[int64]float32)
+	volumes := map[int64]map[int64]float32{}
 	if data.RememberParticipantVolumes {
-		prefix := server + "|"
-		for account, volumes := range data.ParticipantVolumes {
-			local, err := strconv.ParseInt(strings.TrimPrefix(account, prefix), 10, 64)
-			if !strings.HasPrefix(account, prefix) || err != nil {
-				continue
-			}
-			remote := make(map[int64]float32, len(volumes))
-			for user, value := range volumes {
-				if id, err := strconv.ParseInt(user, 10, 64); err == nil {
-					remote[id] = value
-				}
-			}
-			result[local] = remote
-		}
+		volumes = clientsettings.ServerVolumes(data.ParticipantVolumes, c.currentServer())
 	}
-	c.core.SetSavedParticipantVolumes(result)
+	c.core.SetSavedParticipantVolumes(volumes)
 }
 
 // saveVolume remembers a volume for the participant's account.
@@ -366,27 +336,10 @@ func (c *Client) saveVolume(sessionID uint64, value float32) {
 	server := c.currentServer()
 	saved := false
 	c.profile.update(func(s *clientsettings.Settings) {
-		if !s.RememberParticipantVolumes || view.UserID == 0 || remote == 0 {
+		if !s.RememberParticipantVolumes {
 			return
 		}
-		account := server + "|" + strconv.FormatInt(view.UserID, 10)
-		user := strconv.FormatInt(remote, 10)
-		if s.ParticipantVolumes == nil {
-			s.ParticipantVolumes = make(map[string]map[string]float32)
-		}
-		volumes := s.ParticipantVolumes[account]
-		if value == clientcore.DefaultParticipantVolume {
-			delete(volumes, user)
-			if len(volumes) == 0 {
-				delete(s.ParticipantVolumes, account)
-			}
-		} else {
-			if volumes == nil {
-				volumes = make(map[string]float32)
-				s.ParticipantVolumes[account] = volumes
-			}
-			volumes[user] = value
-		}
+		s.ParticipantVolumes = clientsettings.SetParticipantVolume(s.ParticipantVolumes, server, view.UserID, remote, value, value == clientcore.DefaultParticipantVolume)
 		saved = true
 	})
 	if saved {
@@ -413,55 +366,18 @@ func (c *Client) recordVisit(server string) {
 				continue
 			}
 			c.profile.update(func(s *clientsettings.Settings) {
-				s.RecentServers = visit(s.RecentServers, server, view.ServerInfo.Version)
+				s.RecentServers = clientsettings.VisitServer(s.RecentServers, server, view.ServerInfo.Version, time.Now())
 			})
 			return
 		}
 	}()
 }
 
-func visit(list []clientsettings.RecentServer, address, version string) []clientsettings.RecentServer {
-	index := -1
-	for i := range list {
-		if list[i].Address == address {
-			index = i
-		}
-	}
-	if index < 0 {
-		list = append(list, clientsettings.RecentServer{Address: address})
-		index = len(list) - 1
-	}
-	list[index].LastVisited = time.Now().UnixMilli()
-	list[index].Version = version
-	sortServers(list)
-	unpinned := 0
-	kept := list[:0]
-	for _, server := range list {
-		if !server.Favorite {
-			unpinned++
-			if unpinned > maxRecentServers {
-				continue
-			}
-		}
-		kept = append(kept, server)
-	}
-	return kept
-}
-
-func sortServers(list []clientsettings.RecentServer) {
-	sort.SliceStable(list, func(i, j int) bool {
-		if list[i].Favorite != list[j].Favorite {
-			return list[i].Favorite
-		}
-		return list[i].LastVisited > list[j].LastVisited
-	})
-}
-
 // Servers returns the server history. Current marks the server of a working
 // connection.
 func (c *Client) Servers() []RecentServer {
 	list := c.profile.read().RecentServers
-	sortServers(list)
+	clientsettings.SortServers(list)
 	current := ""
 	if c.core.Snapshot().ConnectionStatus == clientcore.ConnectionConnected {
 		current = c.currentServer()
@@ -512,4 +428,43 @@ func (c *Client) DeleteServer(address string) error {
 	return c.changeServer(address, func(list *[]clientsettings.RecentServer, i int) {
 		*list = append((*list)[:i], (*list)[i+1:]...)
 	})
+}
+
+// hostStore is the settings access of sdkhost: whole snapshots, deep-copied
+// so the host and the SDK share no maps.
+type hostStore struct{ p *profile }
+
+func cloneSettings(s clientsettings.Settings) clientsettings.Settings {
+	s.RecentServers = append([]clientsettings.RecentServer(nil), s.RecentServers...)
+	s.ParticipantVolumes = cloneVolumes(s.ParticipantVolumes)
+	s.TrustedMediaKeys = maps.Clone(s.TrustedMediaKeys)
+	s.Hotkeys = maps.Clone(s.Hotkeys)
+	s.SoundCues = maps.Clone(s.SoundCues)
+	if s.Announcements != nil {
+		announcements := *s.Announcements
+		s.Announcements = &announcements
+	}
+	return s
+}
+
+func (h hostStore) Load() (clientsettings.Settings, error) {
+	h.p.mu.Lock()
+	defer h.p.mu.Unlock()
+	if h.p.loadErr != nil {
+		return clientsettings.Settings{}, h.p.loadErr
+	}
+	return cloneSettings(h.p.data), nil
+}
+
+func (h hostStore) Save(data clientsettings.Settings) error {
+	h.p.mu.Lock()
+	h.p.data = cloneSettings(data)
+	h.p.mu.Unlock()
+	if err := h.p.flush(); err != nil {
+		return err
+	}
+	h.p.mu.Lock()
+	h.p.loadErr = nil
+	h.p.mu.Unlock()
+	return nil
 }

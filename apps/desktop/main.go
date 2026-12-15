@@ -22,7 +22,8 @@ import (
 	wailsui "uniclog.io/sonoryx/apps/desktop/internal/wails"
 	desktopassets "uniclog.io/sonoryx/assets/desktop"
 	"uniclog.io/sonoryx/internal/audio"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/internal/logging"
 )
 
@@ -61,13 +62,23 @@ func main() {
 	}
 
 	desktopAudio := nativeaudio.NewController(log.Default())
-	client := clientapp.New(clientapp.Options{Logger: log.Default(), Audio: desktopAudio, OnConnectionEnded: desktopAudio.SyncPreview})
+	// The SDK owns the client, settings.json and the file queue; the desktop
+	// keeps the core for native audio, hotkeys and windows.
+	host, err := sdkhost.Open(sdkhost.Config{
+		DataDir: filepath.Join(configDir, "Sonoryx"), Audio: desktopAudio,
+		OnConnectionEnded: desktopAudio.SyncPreview, Logger: log.Default(),
+	})
+	if err != nil {
+		log.Fatalf("create client: %v", err)
+	}
+	sdkClient := host.Client.(*sdk.Client)
+	client := host.Core
 	desktopAudio.AttachPipeline(client)
 	service := wailsui.NewService(client)
 	wailsui.ConfigureAudio(service, desktopAudio)
-	wailsui.ConfigureFileQueue(service, filepath.Join(configDir, "Sonoryx"))
+	wailsui.UseFileQueue(service, host.Files)
 	updates := clientupdate.New(filepath.Join(configDir, "Sonoryx"), func() bool { return string(client.Snapshot().ConnectionStatus) == "connected" })
-	if err := wailsui.EnableDefaultSettings(service); err != nil {
+	if err := wailsui.EnableSettings(service, host.Settings); err != nil {
 		log.Printf("load settings: %v", err)
 	}
 	var window desktopwindow.Controller
@@ -144,10 +155,8 @@ func main() {
 			desktopAudio.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if err := wailsui.CloseFileQueue(service, ctx); err != nil {
-				log.Printf("close file queue: %v", err)
-			}
-			if err := client.Close(ctx); err != nil {
+			// Stops transfers, closes the core and writes pending settings.
+			if err := sdkClient.Close(ctx); err != nil {
 				log.Printf("close client: %v", err)
 			}
 		})

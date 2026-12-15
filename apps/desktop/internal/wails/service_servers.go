@@ -2,7 +2,6 @@ package wailsui
 
 import (
 	"errors"
-	"sort"
 	"strings"
 	"time"
 
@@ -39,39 +38,7 @@ func (s *Service) recordServerVisit(view ClientViewDTO) {
 		return
 	}
 	s.recordedVisit = visit
-	index := -1
-	for i := range s.recentServers {
-		if s.recentServers[i].Address == address {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
-		s.recentServers = append(s.recentServers, clientsettings.RecentServer{Address: address})
-		index = len(s.recentServers) - 1
-	}
-	s.recentServers[index].LastVisited = time.Now().UnixMilli()
-	s.recentServers[index].Version = view.Server.Version
-	sort.SliceStable(s.recentServers, func(i, j int) bool {
-		left, right := s.recentServers[i], s.recentServers[j]
-		if left.Favorite != right.Favorite {
-			return left.Favorite
-		}
-		return left.LastVisited > right.LastVisited
-	})
-	// Keep favorites and the thirty most recently visited unpinned servers.
-	unpinned := 0
-	kept := s.recentServers[:0]
-	for _, server := range s.recentServers {
-		if !server.Favorite {
-			unpinned++
-			if unpinned > 30 {
-				continue
-			}
-		}
-		kept = append(kept, server)
-	}
-	s.recentServers = kept
+	s.recentServers = clientsettings.VisitServer(s.recentServers, address, view.Server.Version, time.Now())
 	s.settingsMu.Unlock()
 	_ = s.saveSettings()
 }
@@ -84,7 +51,9 @@ func (s *Service) RecentServers() []RecentServerDTO {
 	defer s.settingsMu.RUnlock()
 	endpoint, _ := clientapp.ParseServerEndpoint(s.serverAddress)
 	result := make([]RecentServerDTO, 0, len(s.recentServers))
-	for _, server := range s.recentServers {
+	servers := append([]clientsettings.RecentServer(nil), s.recentServers...)
+	clientsettings.SortServers(servers)
+	for _, server := range servers {
 		address, err := clientapp.ParseServerEndpoint(server.Address)
 		status := serverstatus.Status{Status: "unknown"}
 		if s.serverStatus != nil {
@@ -110,12 +79,6 @@ func (s *Service) RecentServers() []RecentServerDTO {
 		}
 		result = append(result, RecentServerDTO{RecentServer: server, Current: current, Status: status})
 	}
-	sort.SliceStable(result, func(i, j int) bool {
-		if result[i].Favorite != result[j].Favorite {
-			return result[i].Favorite
-		}
-		return result[i].LastVisited > result[j].LastVisited
-	})
 	return result
 }
 
@@ -200,7 +163,9 @@ func (s *Service) ReconnectServer(address string) error {
 	name := s.displayName
 	skipHistory := s.skipServerHistory
 	found := false
-	for _, server := range s.recentServers {
+	servers := append([]clientsettings.RecentServer(nil), s.recentServers...)
+	clientsettings.SortServers(servers)
+	for _, server := range servers {
 		if server.Address == endpoint.String() {
 			found = true
 			break

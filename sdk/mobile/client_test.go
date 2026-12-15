@@ -176,6 +176,7 @@ func (l *recordingListener) OnEvent(eventJSON string) {
 
 func (l *recordingListener) OnMemberJoined(string)     {}
 func (l *recordingListener) OnServerKeyChanged(string) {}
+func (l *recordingListener) OnFilesChanged(string)     {}
 
 func TestMobileClientConnectsAndChats(t *testing.T) {
 	server := sdktest.StartServer(t)

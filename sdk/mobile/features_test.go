@@ -34,7 +34,8 @@ func decode[T any](t *testing.T, data string) T {
 func TestMobileFeatures(t *testing.T) {
 	server := sdktest.Start(t)
 	dir := t.TempDir()
-	client, err := NewClient(dir, &fakeDevice{}, nil, nil)
+	listener := &filesListener{files: make(chan []sdk.FileTask, 256)}
+	client, err := NewClient(dir, &fakeDevice{}, nil, listener)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +109,7 @@ func TestMobileFeatures(t *testing.T) {
 		}
 		return false
 	})
+	listener.waitDone(t, download.ID)
 	if got, err := os.ReadFile(target); err != nil || string(got) != string(content) {
 		t.Fatalf("downloaded %q, %v", got, err)
 	}
@@ -138,4 +140,37 @@ func must[T any](value T, err error) T {
 		panic(err)
 	}
 	return value
+}
+
+// filesListener records OnFilesChanged; the other callbacks are dropped.
+type filesListener struct {
+	recordingListener
+	files chan []sdk.FileTask
+}
+
+func (l *filesListener) OnFilesChanged(tasksJSON string) {
+	var tasks []sdk.FileTask
+	if json.Unmarshal([]byte(tasksJSON), &tasks) == nil {
+		select {
+		case l.files <- tasks:
+		default:
+		}
+	}
+}
+
+func (l *filesListener) waitDone(t *testing.T, id string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case tasks := <-l.files:
+			for _, task := range tasks {
+				if task.ID == id && task.State == "done" {
+					return
+				}
+			}
+		case <-deadline:
+			t.Fatal("OnFilesChanged never reported the finished download")
+		}
+	}
 }

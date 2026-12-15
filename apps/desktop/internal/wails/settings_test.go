@@ -1,12 +1,15 @@
 package wailsui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"uniclog.io/sonoryx/internal/clientsettings"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
 )
 
 func TestServicePersistsAndRestoresAudioSettings(t *testing.T) {
@@ -75,5 +78,41 @@ func TestSettingsCanRecoverAfterMalformedFile(t *testing.T) {
 	}
 	if _, err := clientsettings.NewStore(path).Load(); err != nil {
 		t.Fatalf("saved replacement settings: %v", err)
+	}
+}
+
+// The app keeps settings in the SDK's copy of settings.json (sdkhost): a
+// desktop-only field and an audio setting survive a restart through it.
+func TestServiceSettingsThroughSDKHost(t *testing.T) {
+	dir := t.TempDir()
+	open := func() (*sdkhost.Host, *Service) {
+		host, err := sdkhost.Open(sdkhost.Config{DataDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := NewService(host.Core)
+		UseFileQueue(service, host.Files)
+		if err := EnableSettings(service, host.Settings); err != nil {
+			t.Fatal(err)
+		}
+		return host, service
+	}
+	host, first := open()
+	if err := first.SetTheme(clientsettings.ThemeLight); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.SetVADMode("level"); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Client.(*sdk.Client).Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	host, second := open()
+	defer host.Client.(*sdk.Client).Close(context.Background())
+	if second.Theme() != clientsettings.ThemeLight || host.Core.Snapshot().VADMode != "level" {
+		t.Fatalf("theme %q, VAD mode %q", second.Theme(), host.Core.Snapshot().VADMode)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
 	}
 }

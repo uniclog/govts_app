@@ -309,11 +309,3 @@ func (store *Store) Save(settings Settings) error {
 	}
 	return nil
 }
-
-func DefaultPath() (string, error) {
-	configPath, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve application data directory: %w", err)
-	}
-	return filepath.Join(configPath, "Sonoryx", "settings.json"), nil
-}

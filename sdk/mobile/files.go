@@ -8,10 +8,9 @@ import (
 	"uniclog.io/sonoryx/sdk"
 )
 
-// Files run in the background and survive reconnects. Poll Files for
-// progress; a task's state is queued, running, paused, retrying, ready
-// (upload done, send its attachmentId), attached, done, failed or
-// cancelled.
+// Files run in the background and survive reconnects. Listener.OnFilesChanged
+// reports their progress (or poll Files); task states are as in
+// sdk.FileTask.State.
 
 func parseInt(value string) (int64, error) {
 	id, err := strconv.ParseInt(value, 10, 64)

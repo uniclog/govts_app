@@ -14,8 +14,16 @@ import (
 	"uniclog.io/sonoryx/internal/clientsettings"
 )
 
+// settingsStore reads and writes settings.json. In the app it is the SDK's
+// copy (sdkhost.SettingsStore), so the SDK and the desktop share one file;
+// tests use a clientsettings.Store directly.
+type settingsStore interface {
+	Load() (clientsettings.Settings, error)
+	Save(clientsettings.Settings) error
+}
+
 type preferences struct {
-	settings                   *clientsettings.Store
+	settings                   settingsStore
 	settingsMu                 sync.RWMutex
 	settingsSaveMu             sync.Mutex // Orders snapshots as well as writes.
 	displayName                string
@@ -30,7 +38,14 @@ type preferences struct {
 }
 
 func (s *Service) enableSettings(path string) error {
-	store := clientsettings.NewStore(path)
+	return s.useSettings(clientsettings.NewStore(path))
+}
+
+// EnableSettings loads the settings from store, applies them and saves
+// later changes there.
+func EnableSettings(s *Service, store settingsStore) error { return s.useSettings(store) }
+
+func (s *Service) useSettings(store settingsStore) error {
 	s.settings = store
 	s.settingsMu.Lock()
 	s.rememberParticipantVolumes = true
@@ -189,14 +204,6 @@ func (s *Service) setDisplayName(value string) error {
 	s.displayName = strings.TrimSpace(value)
 	s.settingsMu.Unlock()
 	return s.saveSettings()
-}
-
-func EnableDefaultSettings(service *Service) error {
-	path, err := clientsettings.DefaultPath()
-	if err != nil {
-		return err
-	}
-	return service.enableSettings(path)
 }
 
 func (s *Service) SavedDisplayName() string {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
 	"strings"
 
 	"uniclog.io/sonoryx/internal/clientsettings"
@@ -52,24 +51,6 @@ func fromWire(d mediasignal.SessionDescription) SessionDescription {
 	return SessionDescription{Type: d.Type, SDP: d.SDP}
 }
 
-// pinnedMediaKey is the saved fingerprint of server. Old entries under other
-// spellings of the same address count too; disagreeing ones yield a value no
-// key matches, so the user confirms again.
-func pinnedMediaKey(saved map[string]string, server string) string {
-	unique := map[string]struct{}{}
-	for address, fingerprint := range saved {
-		if fingerprint != "" && serverKey(address) == server {
-			unique[fingerprint] = struct{}{}
-		}
-	}
-	list := make([]string, 0, len(unique))
-	for fingerprint := range unique {
-		list = append(list, fingerprint)
-	}
-	sort.Strings(list)
-	return strings.Join(list, "\n")
-}
-
 // mediaState is the session and pin the identity check binds to.
 func (c *Client) mediaState() (MediaIdentity, error) {
 	view := c.core.Snapshot()
@@ -77,7 +58,7 @@ func (c *Client) mediaState() (MediaIdentity, error) {
 		return MediaIdentity{}, errMediaExpired
 	}
 	server := c.currentServer()
-	return MediaIdentity{Server: server, SessionID: view.SessionID, PreviousFingerprint: pinnedMediaKey(c.profile.read().TrustedMediaKeys, server)}, nil
+	return MediaIdentity{Server: server, SessionID: view.SessionID, PreviousFingerprint: clientsettings.MediaPin(c.profile.read().TrustedMediaKeys, server)}, nil
 }
 
 func sameMediaState(a, b MediaIdentity) bool {
@@ -125,15 +106,7 @@ func (c *Client) TrustMediaServer(ctx context.Context, identity MediaIdentity) e
 	}
 	if !c.core.WithCurrentSession(actual.SessionID, func() {
 		c.profile.update(func(s *clientsettings.Settings) {
-			if s.TrustedMediaKeys == nil {
-				s.TrustedMediaKeys = make(map[string]string)
-			}
-			for address := range s.TrustedMediaKeys {
-				if serverKey(address) == actual.Server {
-					delete(s.TrustedMediaKeys, address)
-				}
-			}
-			s.TrustedMediaKeys[actual.Server] = actual.Fingerprint
+			s.TrustedMediaKeys = clientsettings.SetMediaPin(s.TrustedMediaKeys, actual.Server, actual.Fingerprint)
 		})
 	}) {
 		return errMediaExpired

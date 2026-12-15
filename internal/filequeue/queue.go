@@ -67,6 +67,9 @@ type FileQueue struct {
 	wake      chan struct{}
 	done      chan struct{}
 	workers   sync.WaitGroup
+	// watchers get a signal after each change of the task list.
+	watchers    map[int]chan struct{}
+	nextWatcher int
 }
 
 func New(transfers Transfers, profileDir string) *FileQueue {
@@ -130,6 +133,8 @@ func (q *FileQueue) cleanupOrphanStages() {
 	}
 }
 func (q *FileQueue) saveLocked() error {
+	// A failed save may roll a task back; a spurious signal only costs a List.
+	defer q.notifyLocked()
 	if q.path == "" {
 		return errors.New("file queue storage unavailable")
 	}
@@ -414,6 +419,7 @@ func (q *FileQueue) run(ctx context.Context) {
 			t.State = "running"
 			q.workers.Add(1)
 			go q.execute(runCtx, cancel, t)
+			q.notifyLocked()
 		}
 		q.mu.Unlock()
 	}
@@ -471,6 +477,7 @@ func (q *FileQueue) Close(ctx context.Context) error {
 	if !q.stopped {
 		q.stopped = true
 		q.cancel()
+		q.closeWatchersLocked()
 	}
 	started := q.started
 	q.mu.Unlock()
@@ -745,4 +752,47 @@ func (r *cancelReader) Read(b []byte) (int, error) {
 		return 0, err
 	}
 	return r.reader.Read(b)
+}
+
+// Subscribe returns a channel that receives a signal after the task list
+// changes: a task added, started, advanced, finished or removed. Signals
+// coalesce; read the list with List. The channel closes with the queue.
+func (q *FileQueue) Subscribe() (<-chan struct{}, func()) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ch := make(chan struct{}, 1)
+	if q.stopped {
+		close(ch)
+		return ch, func() {}
+	}
+	if q.watchers == nil {
+		q.watchers = make(map[int]chan struct{})
+	}
+	id := q.nextWatcher
+	q.nextWatcher++
+	q.watchers[id] = ch
+	return ch, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if watcher, ok := q.watchers[id]; ok {
+			delete(q.watchers, id)
+			close(watcher)
+		}
+	}
+}
+
+func (q *FileQueue) notifyLocked() {
+	for _, ch := range q.watchers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (q *FileQueue) closeWatchersLocked() {
+	for id, ch := range q.watchers {
+		delete(q.watchers, id)
+		close(ch)
+	}
 }

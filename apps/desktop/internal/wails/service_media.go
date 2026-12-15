@@ -12,6 +12,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/mediasignal"
 )
 
@@ -120,15 +121,7 @@ func (s *Service) confirmMediaServerIdentity(request MediaTrustDTO) error {
 		s.settingsMu.Lock()
 		defer s.settingsMu.Unlock()
 		previousPins = cloneStringMap(s.trustedMediaKeys)
-		if s.trustedMediaKeys == nil {
-			s.trustedMediaKeys = make(map[string]string)
-		}
-		for address := range s.trustedMediaKeys {
-			if mediaTrustServerKey(address) == request.Server {
-				delete(s.trustedMediaKeys, address)
-			}
-		}
-		s.trustedMediaKeys[request.Server] = actual.Fingerprint
+		s.trustedMediaKeys = clientsettings.SetMediaPin(s.trustedMediaKeys, request.Server, actual.Fingerprint)
 	}) {
 		return errors.New("media-key-confirmation-expired")
 	}

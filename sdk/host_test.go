@@ -1,0 +1,84 @@
+package sdk
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/sdkhost"
+)
+
+func openTestHost(t *testing.T, dir string) *sdkhost.Host {
+	t.Helper()
+	host, err := sdkhost.Open(sdkhost.Config{DataDir: dir, Audio: coreAudio{device: NullAudio{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host
+}
+
+func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
+	dir := t.TempDir()
+	host := openTestHost(t, dir)
+	client, ok := host.Client.(*Client)
+	if !ok || host.Core == nil || host.Files == nil || client.core != host.Core {
+		t.Fatalf("host = %+v", host)
+	}
+	if _, err := host.Settings.Load(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh load error = %v", err)
+	}
+	saved := clientsettings.Settings{
+		DisplayName: "Desk", Theme: "light", Locale: "en", Hotkeys: map[string]string{"mute": "Ctrl+M"},
+		MicrophoneGain: 1.25, RNNoiseEnabled: true, RNNoiseSensitivity: 1, SoundVolume: 0.5, VoiceUplinkReserveKiB: 128,
+	}
+	// A host applies values to the core and then saves them, as the desktop does.
+	if err := host.Core.SetMicrophoneGain(1.25); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Settings.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	// The saved maps belong to the caller: changing them later changes nothing.
+	saved.Hotkeys["mute"] = "Ctrl+X"
+	loaded, err := host.Settings.Load()
+	if err != nil || loaded.Hotkeys["mute"] != "Ctrl+M" {
+		t.Fatalf("load = %+v, %v", loaded, err)
+	}
+	// SDK setters keep the host's fields.
+	if err := client.SetVADMode(VADModeLevel); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := openTestHost(t, dir)
+	defer reopened.Client.(*Client).Close(context.Background())
+	loaded, err = reopened.Settings.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Theme != "light" || loaded.Hotkeys["mute"] != "Ctrl+M" || loaded.DisplayName != "Desk" || loaded.VADMode != VADModeLevel {
+		t.Fatalf("after restart = %+v", loaded)
+	}
+	if got := reopened.Core.Snapshot().MicrophoneGain; got != 1.25 {
+		t.Fatalf("restored gain = %v", got)
+	}
+	if err := reopened.Client.(*Client).TestMicrophone(context.Background()); err == nil {
+		t.Fatal("hosted client ran the SDK microphone test without a device")
+	}
+}
+
+func TestHostReportsDamagedSettings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/settings.json", []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := openTestHost(t, dir)
+	defer host.Client.(*Client).Close(context.Background())
+	if _, err := host.Settings.Load(); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("damaged load error = %v", err)
+	}
+}

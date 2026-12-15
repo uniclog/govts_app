@@ -188,13 +188,7 @@ func (s *Service) FileStageCancel(id string) error {
 	return s.files.StageCancel(id)
 }
 
-func ConfigureFileQueue(s *Service, profileDir string) {
-	s.files = filequeue.New(s.client.FileTransfers(), profileDir)
-}
+// UseFileQueue gives the service the client's transfer queue; the SDK
+// client that owns it also closes it.
+func UseFileQueue(s *Service, queue *filequeue.FileQueue) { s.files = queue }
 
-func CloseFileQueue(s *Service, ctx context.Context) error {
-	if s.files == nil {
-		return nil
-	}
-	return s.files.Close(ctx)
-}

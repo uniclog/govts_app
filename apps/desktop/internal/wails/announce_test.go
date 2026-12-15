@@ -77,8 +77,8 @@ func TestSpokenLanguage(t *testing.T) {
 	for _, c := range []struct{ choice, locale, want string }{
 		{"", "en", "en"}, {"", "ky", "ky"}, {"", "de", "ru"}, {"", "", "ru"}, {"ky", "en", "ky"},
 	} {
-		if got := spokenLanguage(c.choice, c.locale); got != c.want {
-			t.Fatalf("spokenLanguage(%q, %q) = %q, want %q", c.choice, c.locale, got, c.want)
+		if got := soundprefs.SpokenLanguage(c.choice, c.locale); got != c.want {
+			t.Fatalf("soundprefs.SpokenLanguage(%q, %q) = %q, want %q", c.choice, c.locale, got, c.want)
 		}
 	}
 }

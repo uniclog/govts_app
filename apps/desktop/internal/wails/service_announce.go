@@ -34,7 +34,7 @@ func (s *Service) SetAnnouncements(value AnnouncementsDTO) error {
 	s.settingsMu.RUnlock()
 	err := s.client.SetAnnouncements(soundprefs.Announcements{
 		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned,
-		Voice: value.Voice, Language: spokenLanguage(language, locale),
+		Voice: value.Voice, Language: soundprefs.SpokenLanguage(language, locale),
 	})
 	if err != nil {
 		return &validationError{Field: "announcements", Message: err.Error()}
@@ -52,16 +52,6 @@ func (s *Service) PresencePopup(title, body string) {
 	s.showGroupedPopup(PopupGroupPresence, title, body)
 }
 
-// spokenLanguage resolves an empty choice to the interface language, or to
-// Russian when the interface language has no phrases.
-func spokenLanguage(choice, locale string) string {
-	if choice != "" {
-		return choice
-	}
-	language, _ := soundprefs.NormalizeAnnounceLanguage(locale)
-	return language
-}
-
 // restoreAnnouncements applies saved settings, or the defaults in the
 // interface language. The caller does not hold settingsMu.
 func (s *Service) restoreAnnouncements(saved *clientsettings.Announcements) error {
@@ -73,7 +63,7 @@ func (s *Service) restoreAnnouncements(saved *clientsettings.Announcements) erro
 	}
 	s.settingsMu.Lock()
 	s.announceLanguage = language
-	value.Language = spokenLanguage(language, s.locale)
+	value.Language = soundprefs.SpokenLanguage(language, s.locale)
 	s.settingsMu.Unlock()
 	return s.client.SetAnnouncements(value)
 }
@@ -88,7 +78,7 @@ func (s *Service) followLocale() {
 		return
 	}
 	value := s.client.Announcements()
-	value.Language = spokenLanguage("", locale)
+	value.Language = soundprefs.SpokenLanguage("", locale)
 	_ = s.client.SetAnnouncements(value)
 }
 

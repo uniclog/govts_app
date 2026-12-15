@@ -24,6 +24,7 @@ import (
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/internal/serveraddr"
 	"uniclog.io/sonoryx/internal/soundprefs"
 	"uniclog.io/sonoryx/internal/transport/udp"
 )
@@ -731,16 +732,7 @@ func (a *App) SetVADSensitivity(value float32) error {
 	return a.state.Audio.SetVADSensitivity(value)
 }
 
-func ParseServerEndpoint(server string) (netip.AddrPort, error) {
-	if ip, err := netip.ParseAddr(server); err == nil {
-		return netip.AddrPortFrom(ip, 9000), nil
-	}
-	endpoint, err := netip.ParseAddrPort(server)
-	if err != nil || endpoint.Port() == 0 {
-		return netip.AddrPort{}, fmt.Errorf("invalid server address %q: use IP or IP:port with port 1..65535 (IPv6: [IP]:port)", server)
-	}
-	return endpoint, nil
-}
+func ParseServerEndpoint(server string) (netip.AddrPort, error) { return serveraddr.Parse(server) }
 
 // loadClientIdentity loads or creates the client key and resolves the server
 // pin store. Unset paths default to the Sonoryx user config directory; an

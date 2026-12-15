@@ -101,9 +101,22 @@ func fileTasksFrom(list []filequeue.FileTask) []FileTask {
 	return result
 }
 
-// Files lists the transfers of the current server and account. Poll it
-// while transfers run; tasks of other servers wait until you return there.
+// Files lists the transfers of the current server and account. Read it after
+// each SubscribeFiles signal; tasks of other servers wait until you return
+// there.
 func (c *Client) Files() []FileTask { return fileTasksFrom(c.files.List(c.ChatContext())) }
+
+// SubscribeFiles signals when a transfer is added, advances, finishes or is
+// removed; read Files after each. Signals coalesce. The channel closes when
+// ctx ends, stop is called or the client closes.
+func (c *Client) SubscribeFiles(ctx context.Context) (<-chan struct{}, func()) {
+	changes, unsubscribe := c.files.Subscribe()
+	stop := context.AfterFunc(ctx, unsubscribe)
+	return changes, func() {
+		stop()
+		unsubscribe()
+	}
+}
 
 // UploadFile queues a file for target. When its task is ready, send a
 // message with its AttachmentID; SendChat and Chat then mark it done.

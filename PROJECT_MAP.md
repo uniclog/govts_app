@@ -24,7 +24,7 @@
 | Веб-клиент | `apps/web/`, `contracts/web/` | React-интерфейс для каналов, чатов, звука, демонстрации и администрирования на стилях и текстах десктопа (`apps/desktop/frontend/src/*.css`, `locales/`), OpenAPI и схема WebSocket |
 | Общий интерфейс | `shared-ui/` | Палитры, шрифты и расчёт ширины панелей для десктопного и веб-клиента |
 | Обновления клиента | `apps/desktop/internal/clientupdate/`, `internal/updatemanifest/`, `cmd/update-sign/` | Подписанные GitHub Releases, загрузка, перезапуск и восстановление EXE |
-| Общий контракт | `internal/domain/`, `internal/protocol/`, `internal/transport/udp/` | Модели состояния, бинарный UDP-протокол, граница сокета и кодека |
+| Общий контракт | `internal/domain/`, `internal/protocol/`, `internal/transport/udp/`, `internal/serveraddr/` | Модели состояния, бинарный UDP-протокол, граница сокета и кодека, разбор и канонический ключ адреса сервера |
 
 Фасад `internal/clientcore` доступен приложениям внутри репозитория; внешним
 клиентам — через публичный пакет `sdk` (зависимости: `sdk/mobile` → `sdk` →
@@ -43,7 +43,10 @@ android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`).
   в `apps/server/internal/server/runtime.go`. Пакет управляет UDP, SQLite, консолью,
   файловым HTTPS и медиа. `deploy.go` в этом пакете согласует активацию развёртывания.
   Версия сервера берётся из `apps.server` в `version/version.json` через `internal/appversion/`.
-- `apps/desktop/main.go` запускает Wails-приложение. Файлы
+- `apps/desktop/main.go` запускает Wails-приложение. Клиент создаётся через
+  SDK (`internal/sdkhost`): `sdk.Client` владеет `settings.json`, файловой
+  очередью и закрытием, а десктоп получает ядро для нативного звука, горячих
+  клавиш и окон и пишет свои поля настроек через `sdkhost.SettingsStore`. Файлы
   `assets_development.go` и `assets_production.go` выбирают способ
   доставки frontend; production-сборка встраивает собранные ресурсы.
   Окно и трей принадлежат `apps/desktop/internal/desktopwindow/`.
@@ -244,7 +247,9 @@ WebRTC требуется корректный `-media-advertised-ip`.
   аудиоустройства, параметры шумоподавления/VAD, тему, звуковой пак и
   громкость сигналов, выключение микрофона при «Отошёл» и доверенные
   media-ключи. Идентификаторы паков задаёт `clientsettings`, синтез сигналов —
-  `internal/clientcore/internal/live/sounds.go`. Адрес сервера UI хранит в browser localStorage. Отдельный
+  `internal/clientcore/internal/live/sounds.go`. Правила истории серверов,
+  громкостей участников и media-pin общие для десктопа и SDK
+  (`internal/clientsettings/shared.go`). Адрес сервера UI хранит в browser localStorage. Отдельный
   `Sonoryx/client.seed` хранит приватный seed пользователя, а
   `Sonoryx/voice-pins.json` — доверенные голосовые серверы (TOFU).
   `legacy.go` при запуске копирует эти три файла из старого профиля `Govts/`,

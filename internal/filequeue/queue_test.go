@@ -73,3 +73,46 @@ func TestAttachmentCompletionRetriesFailedLocalCheckpoint(t *testing.T) {
 		t.Fatal("completion was not persisted", err)
 	}
 }
+
+func TestSubscribeSignalsChangesAndClosesWithQueue(t *testing.T) {
+	q := New(nil, t.TempDir())
+	q.List("ctx")
+	changes, unsubscribe := q.Subscribe()
+	q.mu.Lock()
+	q.tasks = []FileTask{{ID: "one", Context: "ctx", State: "paused"}}
+	q.mu.Unlock()
+	if err := q.Control("ctx", "one", "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changes:
+	default:
+		t.Fatal("no signal after a change")
+	}
+	// Signals coalesce: two changes leave at most one pending signal.
+	_ = q.Control("ctx", "one", "remove")
+	_ = q.Control("ctx", "one", "remove")
+	<-changes
+	select {
+	case <-changes:
+		t.Fatal("signals did not coalesce")
+	default:
+	}
+
+	other, _ := q.Subscribe()
+	unsubscribe()
+	unsubscribe()
+	if _, open := <-changes; open {
+		t.Fatal("unsubscribed channel still open")
+	}
+	if err := q.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for range other {
+	}
+	if late, _ := q.Subscribe(); late != nil {
+		if _, open := <-late; open {
+			t.Fatal("subscription after Close is open")
+		}
+	}
+}

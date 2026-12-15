@@ -52,3 +52,14 @@ func NormalizeAnnounceLanguage(value string) (string, bool) {
 		return DefaultAnnounceLanguage, false
 	}
 }
+
+// SpokenLanguage is the language phrases are spoken in: the saved choice, or
+// with an empty choice the interface locale, or Russian when the locale has
+// no phrases.
+func SpokenLanguage(choice, locale string) string {
+	if choice != "" {
+		return choice
+	}
+	language, _ := NormalizeAnnounceLanguage(locale)
+	return language
+}

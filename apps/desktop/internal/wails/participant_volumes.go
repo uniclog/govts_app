@@ -1,11 +1,10 @@
 package wailsui
 
 import (
-	"strconv"
-	"strings"
 	"time"
 
 	client "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/clientsettings"
 )
 
 // A slider commits several values per second, so the settings file is written
@@ -17,28 +16,10 @@ const participantVolumeSaveDelay = 400 * time.Millisecond
 func (s *Service) savedVolumesForServer(server string) map[int64]map[int64]float32 {
 	s.settingsMu.RLock()
 	defer s.settingsMu.RUnlock()
-	result := make(map[int64]map[int64]float32)
 	if !s.rememberParticipantVolumes {
-		return result
+		return make(map[int64]map[int64]float32)
 	}
-	prefix := mediaTrustServerKey(server) + "|"
-	for account, volumes := range s.participantVolumes {
-		if !strings.HasPrefix(account, prefix) {
-			continue
-		}
-		local, err := strconv.ParseInt(strings.TrimPrefix(account, prefix), 10, 64)
-		if err != nil {
-			continue
-		}
-		remote := make(map[int64]float32, len(volumes))
-		for userID, value := range volumes {
-			if id, err := strconv.ParseInt(userID, 10, 64); err == nil {
-				remote[id] = value
-			}
-		}
-		result[local] = remote
-	}
-	return result
+	return clientsettings.ServerVolumes(s.participantVolumes, server)
 }
 
 func (s *Service) pushParticipantVolumes(server string) {
@@ -71,24 +52,7 @@ func (s *Service) recordParticipantVolume(localUser, remoteUser int64, value flo
 	if !s.rememberParticipantVolumes || localUser == 0 || remoteUser == 0 {
 		return
 	}
-	account := mediaTrustServerKey(s.serverAddress) + "|" + strconv.FormatInt(localUser, 10)
-	userID := strconv.FormatInt(remoteUser, 10)
-	if s.participantVolumes == nil {
-		s.participantVolumes = make(map[string]map[string]float32)
-	}
-	saved := s.participantVolumes[account]
-	if value == client.DefaultParticipantVolume {
-		delete(saved, userID)
-		if len(saved) == 0 {
-			delete(s.participantVolumes, account)
-		}
-	} else {
-		if saved == nil {
-			saved = make(map[string]float32)
-			s.participantVolumes[account] = saved
-		}
-		saved[userID] = value
-	}
+	s.participantVolumes = clientsettings.SetParticipantVolume(s.participantVolumes, s.serverAddress, localUser, remoteUser, value, value == client.DefaultParticipantVolume)
 	if s.participantVolumeSave != nil {
 		s.participantVolumeSave.Stop()
 	}
