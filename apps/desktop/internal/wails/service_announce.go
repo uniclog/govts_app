@@ -3,8 +3,8 @@ package wailsui
 import (
 	"strings"
 
-	clientsettings "uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/soundprefs"
+	"uniclog.io/sonoryx/sdk"
 )
 
 // AnnouncementsDTO are the spoken join, leave, away and return settings.
@@ -29,20 +29,13 @@ func (s *Service) SetAnnouncements(value AnnouncementsDTO) error {
 			return &validationError{Field: "language", Message: "неизвестный язык озвучки"}
 		}
 	}
-	s.settingsMu.RLock()
-	locale := s.locale
-	s.settingsMu.RUnlock()
-	err := s.client.SetAnnouncements(soundprefs.Announcements{
-		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned,
-		Voice: value.Voice, Language: soundprefs.SpokenLanguage(language, locale),
+	err := s.sdk.SetAnnouncements(sdk.Announcements{
+		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language,
 	})
 	if err != nil {
 		return &validationError{Field: "announcements", Message: err.Error()}
 	}
-	s.settingsMu.Lock()
-	s.announceLanguage = language
-	s.settingsMu.Unlock()
-	return s.saveSettings()
+	return nil
 }
 
 // PresencePopup shows a participant's arrival in the message popup while the
@@ -52,45 +45,13 @@ func (s *Service) PresencePopup(title, body string) {
 	s.showGroupedPopup(PopupGroupPresence, title, body)
 }
 
-// restoreAnnouncements applies saved settings, or the defaults in the
-// interface language. The caller does not hold settingsMu.
-func (s *Service) restoreAnnouncements(saved *clientsettings.Announcements) error {
-	value := soundprefs.DefaultAnnouncements()
-	language := ""
-	if saved != nil {
-		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away, Returned: saved.Returned, Voice: saved.Voice}
-		language = saved.Language
-	}
-	s.settingsMu.Lock()
-	s.announceLanguage = language
-	value.Language = soundprefs.SpokenLanguage(language, s.locale)
-	s.settingsMu.Unlock()
-	return s.client.SetAnnouncements(value)
-}
-
-// followLocale keeps an automatic announcement language in step with the
-// interface. The caller does not hold settingsMu.
-func (s *Service) followLocale() {
-	s.settingsMu.RLock()
-	language, locale := s.announceLanguage, s.locale
-	s.settingsMu.RUnlock()
-	if language != "" {
-		return
-	}
-	value := s.client.Announcements()
-	value.Language = soundprefs.SpokenLanguage("", locale)
-	_ = s.client.SetAnnouncements(value)
-}
-
+// announcementsDTO is the applied value with the saved language choice.
 func (s *Service) announcementsDTO(value soundprefs.Announcements) AnnouncementsDTO {
-	s.settingsMu.RLock()
-	language := s.announceLanguage
-	s.settingsMu.RUnlock()
+	language := ""
+	if s.sdk != nil {
+		language = s.sdk.Preferences().Announcements.Language
+	}
 	return AnnouncementsDTO{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
-}
-
-func (s *Service) savedAnnouncements(value soundprefs.Announcements, language string) *clientsettings.Announcements {
-	return &clientsettings.Announcements{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
 }
 
 // PreviewAnnouncements speaks every phrase in the selected voice and language.

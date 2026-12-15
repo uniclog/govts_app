@@ -5,16 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/soundprefs"
 )
 
 func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "Sonoryx", "settings.json")
-	first := NewService(clientapp.New(clientapp.Options{}))
-	if err := first.enableSettings(path); err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	first := newHostedService(t, dir)
 	if got := first.Snapshot().Announcements; !got.Join || !got.Leave || !got.Away || !got.Returned || got.Language != "" {
 		t.Fatalf("defaults = %+v", got)
 	}
@@ -27,11 +23,9 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	if got := first.client.Announcements().Language; got != "en" {
 		t.Fatalf("automatic language did not follow the interface: %q", got)
 	}
+	closeHostedService(t, first)
 
-	second := NewService(clientapp.New(clientapp.Options{}))
-	if err := second.enableSettings(path); err != nil {
-		t.Fatal(err)
-	}
+	second := newHostedService(t, dir)
 	want := soundprefs.Announcements{Join: true, Away: true, Voice: "male", Language: "en"}
 	if got := second.client.Announcements(); got != want {
 		t.Fatalf("restored = %+v, want %+v", got, want)
@@ -52,14 +46,11 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 }
 
 func TestSavedAnnouncementsRepairUnknownValues(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"version":1,"vadMode":"hybrid","vadSensitivity":0.5,"announcements":{"join":false,"leave":true,"volume":2,"voice":"robot","language":"de"}}`), 0o600); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"version":1,"vadMode":"hybrid","vadSensitivity":0.5,"announcements":{"join":false,"leave":true,"volume":2,"voice":"robot","language":"de"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := NewService(clientapp.New(clientapp.Options{}))
-	if err := s.enableSettings(path); err != nil {
-		t.Fatal(err)
-	}
+	s := newHostedService(t, dir)
 	want := soundprefs.Announcements{Leave: true, Voice: "female", Language: "ru"}
 	if got := s.client.Announcements(); got != want {
 		t.Fatalf("restored = %+v, want %+v", got, want)
@@ -67,18 +58,8 @@ func TestSavedAnnouncementsRepairUnknownValues(t *testing.T) {
 }
 
 func TestSetAnnouncementsRejectsUnknownLanguage(t *testing.T) {
-	s := NewService(clientapp.New(clientapp.Options{}))
+	s := newHostedService(t, t.TempDir())
 	if err := s.SetAnnouncements(AnnouncementsDTO{Voice: "female", Language: "de"}); err == nil {
 		t.Fatal("unknown language accepted")
-	}
-}
-
-func TestSpokenLanguage(t *testing.T) {
-	for _, c := range []struct{ choice, locale, want string }{
-		{"", "en", "en"}, {"", "ky", "ky"}, {"", "de", "ru"}, {"", "", "ru"}, {"ky", "en", "ky"},
-	} {
-		if got := soundprefs.SpokenLanguage(c.choice, c.locale); got != c.want {
-			t.Fatalf("soundprefs.SpokenLanguage(%q, %q) = %q, want %q", c.choice, c.locale, got, c.want)
-		}
 	}
 }

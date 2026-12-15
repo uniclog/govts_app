@@ -30,11 +30,11 @@ type Config struct {
 
 // SettingsStore reads and writes settings.json through the client's own
 // copy, so the SDK and the host never overwrite each other. Load returns an
-// error matching os.ErrNotExist when there was no file at start; Save writes
-// at once.
+// error matching os.ErrNotExist when there was no file at start. Update
+// changes fields in place under the client's lock and writes at once.
 type SettingsStore interface {
 	Load() (clientsettings.Settings, error)
-	Save(clientsettings.Settings) error
+	Update(change func(*clientsettings.Settings)) error
 }
 
 // Host is a hosted client.
@@ -44,6 +44,9 @@ type Host struct {
 	Core     *clientcore.App
 	Files    *filequeue.FileQueue
 	Settings SettingsStore
+	// SaveAudio records the core's audio settings (gain, VAD, sounds,
+	// deafen, announcements) after the host changed them on the core.
+	SaveAudio func()
 }
 
 var open func(Config) (*Host, error)

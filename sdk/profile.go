@@ -68,7 +68,8 @@ const (
 	visitTimeout     = time.Minute
 )
 
-var errUnknownServer = errors.New("server is not in the history")
+// ErrUnknownServer: the address is not in the server history.
+var ErrUnknownServer = errors.New("server is not in the history")
 
 // profile is the saved settings file. It keeps fields it does not manage
 // (window, hotkeys, devices) as it read them.
@@ -171,7 +172,14 @@ func (p *profile) flush() error {
 	data := p.data
 	data.ParticipantVolumes = cloneVolumes(p.data.ParticipantVolumes)
 	p.mu.Unlock()
-	return p.store.Save(data)
+	if err := p.store.Save(data); err != nil {
+		return err
+	}
+	// The file exists and is valid now, whatever happened at start.
+	p.mu.Lock()
+	p.loadErr = nil
+	p.mu.Unlock()
+	return nil
 }
 
 func cloneVolumes(source map[string]map[string]float32) map[string]map[string]float32 {
@@ -403,7 +411,7 @@ func (c *Client) changeServer(address string, change func(*[]clientsettings.Rece
 		}
 	})
 	if !found {
-		return errUnknownServer
+		return ErrUnknownServer
 	}
 	return nil
 }
@@ -456,15 +464,11 @@ func (h hostStore) Load() (clientsettings.Settings, error) {
 	return cloneSettings(h.p.data), nil
 }
 
-func (h hostStore) Save(data clientsettings.Settings) error {
+// Update changes the settings in place and writes them at once: the host
+// sets only its own fields, so it never overwrites what the SDK saved.
+func (h hostStore) Update(change func(*clientsettings.Settings)) error {
 	h.p.mu.Lock()
-	h.p.data = cloneSettings(data)
+	change(&h.p.data)
 	h.p.mu.Unlock()
-	if err := h.p.flush(); err != nil {
-		return err
-	}
-	h.p.mu.Lock()
-	h.p.loadErr = nil
-	h.p.mu.Unlock()
-	return nil
+	return h.p.flush()
 }

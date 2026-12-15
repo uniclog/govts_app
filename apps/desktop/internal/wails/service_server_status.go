@@ -34,14 +34,15 @@ func (s *Service) RefreshServerStatuses() error {
 
 func (s *Service) statusTargets() ([]netip.AddrPort, netip.AddrPort) {
 	view := s.client.Snapshot()
-	s.settingsMu.RLock()
-	defer s.settingsMu.RUnlock()
 	var current netip.AddrPort
 	if connectionStatus(view.ConnectionStatus) == "connected" && view.SnapshotFresh {
+		s.settingsMu.RLock()
 		current, _ = clientapp.ParseServerEndpoint(s.serverAddress)
+		s.settingsMu.RUnlock()
 	}
-	addresses := make([]netip.AddrPort, 0, len(s.recentServers))
-	for _, server := range s.recentServers {
+	servers := s.sdk.Servers()
+	addresses := make([]netip.AddrPort, 0, len(servers))
+	for _, server := range servers {
 		address, err := clientapp.ParseServerEndpoint(server.Address)
 		if err == nil {
 			addresses = append(addresses, address)

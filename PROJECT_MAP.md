@@ -46,7 +46,9 @@ android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`).
 - `apps/desktop/main.go` запускает Wails-приложение. Клиент создаётся через
   SDK (`internal/sdkhost`): `sdk.Client` владеет `settings.json`, файловой
   очередью и закрытием, а десктоп получает ядро для нативного звука, горячих
-  клавиш и окон и пишет свои поля настроек через `sdkhost.SettingsStore`. Файлы
+  клавиш и окон и пишет свои поля настроек через `sdkhost.SettingsStore`.
+  Имя, язык, озвучка, история серверов, громкости, media-pin, админка и
+  подключение идут через методы `sdk.Client` (`wailsui.Attach`). Файлы
   `assets_development.go` и `assets_production.go` выбирают способ
   доставки frontend; production-сборка встраивает собранные ресурсы.
   Окно и трей принадлежат `apps/desktop/internal/desktopwindow/`.

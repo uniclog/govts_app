@@ -187,8 +187,3 @@ func (s *Service) FileStageFinish(expected, kind, targetID, id, name string) (fi
 func (s *Service) FileStageCancel(id string) error {
 	return s.files.StageCancel(id)
 }
-
-// UseFileQueue gives the service the client's transfer queue; the SDK
-// client that owns it also closes it.
-func UseFileQueue(s *Service, queue *filequeue.FileQueue) { s.files = queue }
-

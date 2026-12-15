@@ -33,5 +33,5 @@ func openHosted(config sdkhost.Config) (*sdkhost.Host, error) {
 		IdentityPath:      filepath.Join(config.DataDir, "client.seed"),
 		PinsPath:          filepath.Join(config.DataDir, "voice-pins.json"),
 	})
-	return &sdkhost.Host{Client: client, Core: client.core, Files: client.files, Settings: hostStore{client.profile}}, nil
+	return &sdkhost.Host{Client: client, Core: client.core, Files: client.files, Settings: hostStore{client.profile}, SaveAudio: client.saveAudio}, nil
 }

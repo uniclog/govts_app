@@ -7,6 +7,7 @@ import (
 	voiceclient "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk"
 )
 
 func TestViewDTOExposesLevelsToAdministratorsOnly(t *testing.T) {
@@ -35,10 +36,9 @@ func TestViewDTOExposesLevelsToAdministratorsOnly(t *testing.T) {
 }
 
 func TestAdminAccountDTOFlags(t *testing.T) {
-	dto := adminAccountDTO(protocol.AdminAccount{
-		ID: 7, Fingerprint: [8]byte{0xab, 0xcd}, JoinLevel: 3, Name: "alice", BanReason: "spam",
-		Permissions: protocol.PrivilegeBan | protocol.PrivilegeAdmin,
-		Flags:       protocol.AdminAccountBanned | protocol.AdminAccountOnline,
+	dto := adminAccountDTO(sdk.AdminAccount{
+		ID: 7, Fingerprint: "abcd000000000000", JoinLevel: 3, Name: "alice", BanReason: "spam",
+		Permissions: sdk.PermissionBan | sdk.PermissionAdmin, Banned: true, Online: true,
 	})
 	if dto.ID != "7" || dto.Fingerprint != "abcd000000000000" || dto.Kick || !dto.Ban || dto.Drag || !dto.Admin ||
 		dto.Owner || !dto.Banned || !dto.Online || dto.BanReason != "spam" || dto.JoinLevel != 3 {
@@ -77,16 +77,16 @@ func TestAdminServiceRejectsInvalidInputBeforeSending(t *testing.T) {
 	}
 }
 
-func TestAdminChannelRequestConversion(t *testing.T) {
-	channel, err := adminChannelRequest(AdminChannelDTO{ParentID: "4", Name: "  room ", Topic: "t", Position: 2, MaxUsers: 9, MinJoinLevel: 3, Bitrate: 64_000, Application: "audio"})
+func TestAdminChannelConversion(t *testing.T) {
+	channel, err := adminChannel(AdminChannelDTO{ParentID: "4", Name: "  room ", Topic: "t", Position: 2, MaxUsers: 9, MinJoinLevel: 3, Bitrate: 64_000, Application: "audio"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := protocol.AdminChannel{ParentID: 4, Name: "room", Topic: "t", Position: 2, MaxUsers: 9, MinJoinLevel: 3, Bitrate: 64_000, Application: uint8(domain.OpusApplicationAudio)}
+	want := sdk.AdminChannel{ParentID: 4, Name: "room", Topic: "t", Position: 2, MaxUsers: 9, MinJoinLevel: 3, Bitrate: 64_000, Application: sdk.ChannelMusic}
 	if channel != want {
 		t.Fatalf("channel = %+v, want %+v", channel, want)
 	}
-	if root, err := adminChannelRequest(AdminChannelDTO{Name: "top", Application: "voip"}); err != nil || root.ParentID != 0 || root.Application != uint8(domain.OpusApplicationVoIP) {
+	if root, err := adminChannel(AdminChannelDTO{Name: "top", Application: "voip"}); err != nil || root.ParentID != 0 || root.Application != sdk.ChannelVoice {
 		t.Fatalf("root channel = %+v, %v", root, err)
 	}
 	for name, input := range map[string]AdminChannelDTO{
@@ -96,7 +96,7 @@ func TestAdminChannelRequestConversion(t *testing.T) {
 		"unknown mode":     {Name: "x", Application: "music"},
 		"malformed parent": {Name: "x", ParentID: "-1", Application: "voip"},
 	} {
-		if _, err := adminChannelRequest(input); err == nil {
+		if _, err := adminChannel(input); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}

@@ -76,9 +76,9 @@ func main() {
 	desktopAudio.AttachPipeline(client)
 	service := wailsui.NewService(client)
 	wailsui.ConfigureAudio(service, desktopAudio)
-	wailsui.UseFileQueue(service, host.Files)
 	updates := clientupdate.New(filepath.Join(configDir, "Sonoryx"), func() bool { return string(client.Snapshot().ConnectionStatus) == "connected" })
-	if err := wailsui.EnableSettings(service, host.Settings); err != nil {
+	// After ConfigureAudio: the saved audio devices go to the controller.
+	if err := wailsui.Attach(service, host); err != nil {
 		log.Printf("load settings: %v", err)
 	}
 	var window desktopwindow.Controller
@@ -139,7 +139,6 @@ func main() {
 	shutdown := func() {
 		shutdownOnce.Do(func() {
 			window.Close()
-			wailsui.FlushParticipantVolumes(service)
 			wailsui.StopHotkeys(service)
 			popupLifecycle.Lock()
 			popupStopped = true

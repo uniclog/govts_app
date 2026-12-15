@@ -29,22 +29,29 @@ func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
 	if _, err := host.Settings.Load(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fresh load error = %v", err)
 	}
-	saved := clientsettings.Settings{
-		DisplayName: "Desk", Theme: "light", Locale: "en", Hotkeys: map[string]string{"mute": "Ctrl+M"},
-		MicrophoneGain: 1.25, RNNoiseEnabled: true, RNNoiseSensitivity: 1, SoundVolume: 0.5, VoiceUplinkReserveKiB: 128,
-	}
-	// A host applies values to the core and then saves them, as the desktop does.
+	// A host changes the core, records it with SaveAudio and writes only its
+	// own fields, as the desktop does.
 	if err := host.Core.SetMicrophoneGain(1.25); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.Settings.Save(saved); err != nil {
+	host.SaveAudio()
+	if err := client.SetDisplayName("Desk"); err != nil {
 		t.Fatal(err)
 	}
-	// The saved maps belong to the caller: changing them later changes nothing.
-	saved.Hotkeys["mute"] = "Ctrl+X"
+	if err := host.Settings.Update(func(s *clientsettings.Settings) {
+		s.Theme = "light"
+		s.Hotkeys = map[string]string{"mute": "Ctrl+M"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Load hands out copies: changing them changes nothing saved.
 	loaded, err := host.Settings.Load()
-	if err != nil || loaded.Hotkeys["mute"] != "Ctrl+M" {
+	if err != nil || loaded.Hotkeys["mute"] != "Ctrl+M" || loaded.MicrophoneGain != 1.25 {
 		t.Fatalf("load = %+v, %v", loaded, err)
+	}
+	loaded.Hotkeys["mute"] = "Ctrl+X"
+	if again, _ := host.Settings.Load(); again.Hotkeys["mute"] != "Ctrl+M" {
+		t.Fatal("Load shared its map with the caller")
 	}
 	// SDK setters keep the host's fields.
 	if err := client.SetVADMode(VADModeLevel); err != nil {

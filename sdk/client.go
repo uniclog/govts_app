@@ -66,6 +66,9 @@ type ConnectOptions struct {
 	Password string
 	// SkipHistory keeps the server out of the server history.
 	SkipHistory bool
+	// MinServerVersion refuses servers older than this version ("1.2.3");
+	// empty accepts any.
+	MinServerVersion string
 }
 
 // Client is a connection to one Sonoryx server at a time. It reconnects on
@@ -147,7 +150,7 @@ func (c *Client) Connect(options ConnectOptions) error {
 	c.options = options
 	c.mu.Unlock()
 	c.pushVolumes()
-	err := c.core.Connect(clientcore.ConnectOptions{Name: options.Name, Server: options.Server, Password: options.Password})
+	err := c.core.Connect(clientcore.ConnectOptions{Name: options.Name, Server: options.Server, Password: options.Password, MinServerVersion: strings.TrimSpace(options.MinServerVersion)})
 	if err != nil {
 		c.mu.Lock()
 		c.options = previous

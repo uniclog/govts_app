@@ -84,11 +84,7 @@ func (s *Service) SetParticipantVolume(sessionID string, value float32) error {
 	if err != nil {
 		return err
 	}
-	if err := s.client.SetParticipantVolume(id, value); err != nil {
-		return err
-	}
-	s.saveParticipantVolume(id, value)
-	return nil
+	return s.sdk.SetParticipantVolume(id, value)
 }
 
 func (s *Service) JoinChannel(channelID string) error {
@@ -142,7 +138,6 @@ func (s *Service) Snapshot() ClientViewDTO {
 	dto.ServerIdentityChange = s.client.ServerIdentityChange()
 	dto.ChatContext = s.client.ChatContext() + "|" + dto.UserID
 	dto.Announcements = s.announcementsDTO(s.client.Announcements())
-	s.recordServerVisit(dto)
 	return dto
 }
 
