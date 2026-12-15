@@ -10,9 +10,6 @@ import (
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
-	"uniclog.io/sonoryx/internal/domain"
-	"uniclog.io/sonoryx/internal/filequeue"
-	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/serverstatus"
 )
 
@@ -27,7 +24,6 @@ func (e *validationError) Error() string { return e.Field + ": " + e.Message }
 
 type Service struct {
 	audio  *nativeaudio.Controller
-	files  *filequeue.FileQueue
 	client *clientapp.App
 	preferences
 	connectionState
@@ -94,7 +90,7 @@ func (s *Service) JoinChannel(channelID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.JoinChannel(ctx, domain.ChannelID(id))
+	return s.sdk.JoinChannel(ctx, id)
 }
 
 func (s *Service) Kick(sessionID string) error {
@@ -104,7 +100,7 @@ func (s *Service) Kick(sessionID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.Moderate(ctx, protocol.PacketKick, id, 0)
+	return s.sdk.Kick(ctx, id)
 }
 
 func (s *Service) Ban(sessionID string) error {
@@ -114,7 +110,7 @@ func (s *Service) Ban(sessionID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.Moderate(ctx, protocol.PacketBan, id, 0)
+	return s.sdk.Ban(ctx, id)
 }
 
 func (s *Service) Drag(sessionID, channelID string) error {
@@ -128,7 +124,7 @@ func (s *Service) Drag(sessionID, channelID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.Moderate(ctx, protocol.PacketDrag, id, domain.ChannelID(channel))
+	return s.sdk.Move(ctx, id, channel)
 }
 
 func (s *Service) Snapshot() ClientViewDTO {

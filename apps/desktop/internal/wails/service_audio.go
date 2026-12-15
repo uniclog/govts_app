@@ -10,41 +10,29 @@ import (
 	voiceclient "uniclog.io/sonoryx/internal/clientcore"
 )
 
-func (s *Service) SetSoundPack(id string) error {
-	if err := s.client.SetSoundPack(id); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
+// The audio setters below go through the SDK, which applies them to the core
+// and saves them in settings.json.
 
-func (s *Service) SetSoundVolume(value float32) error {
-	if err := s.client.SetSoundVolume(value); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
+func (s *Service) SetSoundPack(id string) error { return s.sdk.SetSoundPack(id) }
+
+func (s *Service) SetSoundVolume(value float32) error { return s.sdk.SetSoundVolume(value) }
 
 func (s *Service) SetMuteOnAway(value bool) error {
-	s.client.SetMuteOnAway(value)
-	return s.saveSettings()
+	s.sdk.SetMuteOnAway(value)
+	return nil
 }
 
 func (s *Service) SetDeafenOnAway(value bool) error {
-	s.client.SetDeafenOnAway(value)
-	return s.saveSettings()
+	s.sdk.SetDeafenOnAway(value)
+	return nil
 }
 
-func (s *Service) SetSoundCue(id string, enabled bool) error {
-	if err := s.client.SetSoundCue(id, enabled); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
+func (s *Service) SetSoundCue(id string, enabled bool) error { return s.sdk.SetSoundCue(id, enabled) }
 
 func (s *Service) SetAway(away bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.SetAway(ctx, away)
+	return s.sdk.SetAway(ctx, away)
 }
 
 func (s *Service) Wake(sessionID string) error {
@@ -54,14 +42,14 @@ func (s *Service) Wake(sessionID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.Wake(ctx, id)
+	return s.sdk.Wake(ctx, id)
 }
 
 // MessageReceived plays the cue for a message the chat store found. While the
 // main window is minimised, in the tray or without focus, the hotkey popup
 // window shows title and body as well.
 func (s *Service) MessageReceived(title, body string) {
-	s.client.MessageReceived()
+	s.sdk.Chat().MessageReceived()
 	s.showMessagePopup(title, body)
 }
 
@@ -132,7 +120,7 @@ func (s *Service) toggleMuted() (changed, muted bool) {
 
 func (s *Service) applyMuted(value bool) {
 	before, _ := s.client.AudioSwitches()
-	if err := s.client.SetMuted(value); err != nil {
+	if err := s.sdk.SetMuted(value); err != nil {
 		log.Printf("set muted failed: value=%t error=%v", value, err)
 		return
 	}
@@ -174,54 +162,32 @@ func (s *Service) applyDeafened(value bool) error {
 			time.Sleep(lead)
 		}
 	}
-	if err := s.client.SetDeafened(value); err != nil {
+	if err := s.sdk.SetDeafened(value); err != nil {
 		return err
 	}
 	if before != value && !value {
 		s.client.PlayCue(voiceclient.NotificationSpeakerUnmuted)
 	}
-	return s.saveSettings()
+	return nil
 }
 
 func (s *Service) SetRNNoiseEnabled(value bool) error {
-	s.client.SetRNNoiseEnabled(value)
-	return s.saveSettings()
+	s.sdk.SetNoiseSuppression(value)
+	return nil
 }
 
-func (s *Service) SetRNNoiseSensitivity(value float32) error {
-	if err := s.client.SetRNNoiseSensitivity(value); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
+func (s *Service) SetRNNoiseSensitivity(value float32) error { return s.sdk.SetNoiseStrength(value) }
 
-func (s *Service) SetMicrophoneGain(value float32) error {
-	if err := s.client.SetMicrophoneGain(value); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
+func (s *Service) SetMicrophoneGain(value float32) error { return s.sdk.SetMicrophoneGain(value) }
 
 func (s *Service) SetVADEnabled(value bool) error {
-	s.client.SetVADEnabled(value)
-	return s.saveSettings()
+	s.sdk.SetVADEnabled(value)
+	return nil
 }
 
-func (s *Service) SetVADMode(value string) error {
-	if err := s.client.SetVADMode(value); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
+func (s *Service) SetVADMode(value string) error { return s.sdk.SetVADMode(value) }
 
-func (s *Service) SetVADSensitivity(value float32) error {
-	if err := s.client.SetVADSensitivity(value); err != nil {
-		return err
-	}
-	return s.saveSettings()
-}
-
-// SetMicrophonePreview runs the microphone pipeline for the settings meter
+func (s *Service) SetVADSensitivity(value float32) error { return s.sdk.SetVADSensitivity(value) }
 // while disconnected; a connected session already feeds the meter.
 func (s *Service) SetMicrophonePreview(enabled bool) { s.audio.SetMicrophonePreview(enabled) }
 

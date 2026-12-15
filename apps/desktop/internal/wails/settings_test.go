@@ -102,8 +102,12 @@ func TestSettingsCanRecoverAfterMalformedFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("malformed settings file was accepted")
 	}
+	// SDK setters save after a short delay; Flush writes now.
 	if err := service.SetRNNoiseEnabled(false); err != nil {
 		t.Fatalf("replace malformed settings: %v", err)
+	}
+	if err := service.sdk.FlushPreferences(); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := clientsettings.NewStore(path).Load(); err != nil {
 		t.Fatalf("saved replacement settings: %v", err)

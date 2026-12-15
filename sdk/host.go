@@ -35,7 +35,7 @@ func openHosted(config sdkhost.Config) (*sdkhost.Host, error) {
 		IdentityPath:      filepath.Join(config.DataDir, "client.seed"),
 		PinsPath:          filepath.Join(config.DataDir, "voice-pins.json"),
 	})
-	return &sdkhost.Host{Client: client, Core: client.core, Files: client.queue, Settings: hostStore{client.profile}, SaveAudio: client.saveAudio}, nil
+	return &sdkhost.Host{Client: client, Core: client.core, Settings: hostStore{client.profile}}, nil
 }
 
 // hostStore writes the host's own fields at once.

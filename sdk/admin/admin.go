@@ -96,10 +96,30 @@ var errBadResponse = errors.New("invalid server response")
 
 // Client sends administration requests over the connection of an
 // sdk.Client.
-type Client struct{ core *clientcore.App }
+type Client struct {
+	core *clientcore.App
+	// pinned, when set, is the chat context the file calls must match.
+	pinned *string
+}
 
 // New is for package sdk.
 func New(core *clientcore.App) *Client { return &Client{core: core} }
+
+// WithContext returns a view of the client whose file calls (FileRights,
+// FileSettings) fail once the server or account differs from the one
+// expected names, a chat.Client.Context value read earlier.
+func (c *Client) WithContext(expected string) *Client {
+	view := *c
+	view.pinned = &expected
+	return &view
+}
+
+func (c *Client) context() string {
+	if c.pinned != nil {
+		return *c.pinned
+	}
+	return c.core.AccountChatContext()
+}
 
 func accountFrom(a protocol.AdminAccount) Account {
 	return Account{
@@ -269,7 +289,7 @@ func (c *Client) SetServerPassword(ctx context.Context, password string) error {
 // FileRights returns the file permissions of an account (upload, delete and
 // so on, as the server names them).
 func (c *Client) FileRights(ctx context.Context, accountID uint64) (map[string]bool, error) {
-	return c.core.FileTransfers().FileAccountRights(ctx, c.core.AccountChatContext(), wire.FormatID(accountID))
+	return c.core.FileTransfers().FileAccountRights(ctx, c.context(), wire.FormatID(accountID))
 }
 
 // FileSettings reads (input nil: GET, paged by cursor) or changes (POST input)
@@ -287,7 +307,7 @@ func (c *Client) FileSettings(ctx context.Context, cursor uint64, input json.Raw
 	} else if cursor != 0 {
 		page = wire.FormatID(cursor)
 	}
-	out, err := c.core.FileTransfers().FileAdmin(ctx, c.core.AccountChatContext(), method, page, body)
+	out, err := c.core.FileTransfers().FileAdmin(ctx, c.context(), method, page, body)
 	if err != nil || out == nil {
 		return nil, err
 	}

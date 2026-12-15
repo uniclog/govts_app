@@ -14,7 +14,6 @@ import (
 
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
-	"uniclog.io/sonoryx/internal/filequeue"
 )
 
 // Config sets up a hosted client.
@@ -42,11 +41,7 @@ type Host struct {
 	// Client is the *sdk.Client.
 	Client   any
 	Core     *clientcore.App
-	Files    *filequeue.FileQueue
 	Settings SettingsStore
-	// SaveAudio records the core's audio settings (gain, VAD, sounds,
-	// deafen, announcements) after the host changed them on the core.
-	SaveAudio func()
 }
 
 var open func(Config) (*Host, error)

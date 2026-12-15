@@ -2,12 +2,10 @@ package wailsui
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"strconv"
 
-	"uniclog.io/sonoryx/internal/domain"
-	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk/chat"
 )
 
 type ChatRequestDTO struct {
@@ -64,96 +62,74 @@ type ChatPageDTO struct {
 	PinnedIDs []string `json:"pinnedIds,omitempty"`
 }
 
+// Chat runs one chat operation through the SDK. request.Context makes it
+// fail once the server or account changed since the frontend rendered it.
 func (s *Service) Chat(request ChatRequestDTO) (ChatPageDTO, error) {
-	r := protocol.ChatRequest{Text: request.Text, Forward: request.Forward}
+	r := chat.Request{Operation: chat.Operation(request.Operation), Forward: request.Forward, ClientID: request.ClientID, Text: request.Text, Context: request.Context}
+	if r.Context == "" {
+		return ChatPageDTO{}, errors.New("missing chat context")
+	}
 	for _, value := range request.AttachmentIDs {
-		id, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || id <= 0 {
-			return ChatPageDTO{}, errors.New("некорректное вложение")
+		id, err := attachmentID(value)
+		if err != nil {
+			return ChatPageDTO{}, err
 		}
 		r.AttachmentIDs = append(r.AttachmentIDs, id)
 	}
-	switch request.Operation {
-	case "send":
-		r.Operation = protocol.ChatSend
-	case "history":
-		r.Operation = protocol.ChatHistory
-	case "dialogs":
-		r.Operation = protocol.ChatDialogs
-	case "read":
-		r.Operation = protocol.ChatRead
-	case "changes":
-		r.Operation = protocol.ChatChanges
-	case "delete":
-		r.Operation = protocol.ChatDelete
-	case "delete-file":
-		r.Operation = protocol.ChatDeleteFile
-	case "react":
-		r.Operation = protocol.ChatReact
-	case "pin":
-		r.Operation = protocol.ChatPin
-	case "pins":
-		r.Operation = protocol.ChatPins
-	default:
-		return ChatPageDTO{}, errors.New("неизвестная операция чата")
-	}
-	if r.Operation != protocol.ChatDialogs {
-		switch request.Kind {
-		case "channel":
-			r.Target.Kind = domain.ChatChannel
-		case "direct":
-			r.Target.Kind = domain.ChatDirect
-		default:
-			return ChatPageDTO{}, errors.New("некорректный тип чата")
+	if r.Operation != chat.Dialogs {
+		target, err := fileTarget(request.Kind, request.TargetID)
+		if err != nil {
+			return ChatPageDTO{}, errors.New("invalid chat target")
 		}
-		id, err := strconv.ParseInt(request.TargetID, 10, 64)
-		if err != nil || id <= 0 {
-			return ChatPageDTO{}, errors.New("некорректный адресат")
-		}
-		r.Target.ID = id
+		r.Target = target
 	}
 	if request.Cursor != "" {
-		id, err := strconv.ParseInt(request.Cursor, 10, 64)
-		if err != nil || id < 0 {
-			return ChatPageDTO{}, errors.New("некорректный курсор чата")
+		cursor, err := strconv.ParseInt(request.Cursor, 10, 64)
+		if err != nil || cursor < 0 {
+			return ChatPageDTO{}, errors.New("invalid chat cursor")
 		}
-		r.Cursor = id
-	}
-	if request.ClientID != "" {
-		b, err := hex.DecodeString(request.ClientID)
-		if err != nil || len(b) != 16 {
-			return ChatPageDTO{}, errors.New("некорректный идентификатор сообщения")
-		}
-		copy(r.ClientID[:], b)
+		r.Cursor = cursor
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	p, err := s.client.ChatRequest(ctx, request.Context, r)
+	page, err := s.sdk.Chat().Do(ctx, r)
 	if err != nil {
 		return ChatPageDTO{}, err
 	}
-	dto := ChatPageDTO{UserID: strconv.FormatInt(p.UserID, 10), LatestID: strconv.FormatInt(p.LatestID, 10), ReadID: strconv.FormatInt(p.ReadID, 10), Cursor: strconv.FormatInt(p.Cursor, 10), HasMore: p.HasMore, Messages: make([]ChatMessageDTO, 0, len(p.Messages)), Dialogs: make([]ChatDialogDTO, 0, len(p.Dialogs))}
-	dto.Unread = p.Unread
+	return chatPageDTO(page), nil
+}
+
+func formatIDs(ids []int64) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	text := make([]string, len(ids))
+	for i, id := range ids {
+		text[i] = strconv.FormatInt(id, 10)
+	}
+	return text
+}
+
+func chatPageDTO(p chat.Page) ChatPageDTO {
+	dto := ChatPageDTO{
+		Unread: p.Unread, UserID: strconv.FormatInt(p.UserID, 10), LatestID: strconv.FormatInt(p.LatestID, 10),
+		ReadID: strconv.FormatInt(p.ReadID, 10), Cursor: strconv.FormatInt(p.Cursor, 10), HasMore: p.HasMore,
+		Messages: make([]ChatMessageDTO, 0, len(p.Messages)), Dialogs: make([]ChatDialogDTO, 0, len(p.Dialogs)),
+		PinnedIDs: formatIDs(p.PinnedIDs),
+	}
 	for _, m := range p.Messages {
-		dto.Messages = append(dto.Messages, ChatMessageDTO{Deleted: m.Deleted, Revision: strconv.FormatInt(m.Revision, 10), ID: strconv.FormatInt(m.ID, 10), SenderID: strconv.FormatInt(m.SenderID, 10), RecipientID: strconv.FormatInt(m.RecipientID, 10), ChannelID: strconv.FormatInt(m.ChannelID, 10), ClientID: hex.EncodeToString(m.ClientID[:]), SenderName: m.SenderName, Text: m.Text, SentAtMS: m.SentAtMS})
-		for _, id := range m.AttachmentIDs {
-			dto.Messages[len(dto.Messages)-1].AttachmentIDs = append(dto.Messages[len(dto.Messages)-1].AttachmentIDs, strconv.FormatInt(id, 10))
+		message := ChatMessageDTO{
+			Deleted: m.Deleted, Revision: strconv.FormatInt(m.Revision, 10), AttachmentIDs: formatIDs(m.AttachmentIDs),
+			ID: strconv.FormatInt(m.ID, 10), SenderID: strconv.FormatInt(m.SenderID, 10), RecipientID: strconv.FormatInt(m.RecipientID, 10),
+			ChannelID: strconv.FormatInt(m.ChannelID, 10), ClientID: m.ClientID, SenderName: m.SenderName, Text: m.Text, SentAtMS: m.SentAtMS,
 		}
-	}
-	for i, m := range p.Messages {
 		for _, reaction := range m.Reactions {
-			emoji, ok := domain.ChatReactionEmoji(reaction.Code)
-			if !ok {
-				return ChatPageDTO{}, errors.New("неизвестная реакция")
-			}
-			dto.Messages[i].Reactions = append(dto.Messages[i].Reactions, ChatReactionDTO{Emoji: emoji, Count: reaction.Count, Mine: reaction.Mine})
+			message.Reactions = append(message.Reactions, ChatReactionDTO(reaction))
 		}
-	}
-	for _, id := range p.Pinned {
-		dto.PinnedIDs = append(dto.PinnedIDs, strconv.FormatInt(id, 10))
+		dto.Messages = append(dto.Messages, message)
 	}
 	for _, d := range p.Dialogs {
 		dto.Dialogs = append(dto.Dialogs, ChatDialogDTO{UserID: strconv.FormatInt(d.UserID, 10), DisplayName: d.DisplayName, LatestID: strconv.FormatInt(d.LatestID, 10), ReadID: strconv.FormatInt(d.ReadID, 10), Unread: d.Unread})
 	}
-	return dto, nil
+	return dto
 }

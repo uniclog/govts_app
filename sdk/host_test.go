@@ -23,18 +23,17 @@ func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
 	dir := t.TempDir()
 	host := openTestHost(t, dir)
 	client, ok := host.Client.(*Client)
-	if !ok || host.Core == nil || host.Files == nil || client.core != host.Core {
+	if !ok || host.Core == nil || client.core != host.Core {
 		t.Fatalf("host = %+v", host)
 	}
 	if _, err := host.Settings.Load(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fresh load error = %v", err)
 	}
-	// A host changes the core, records it with SaveAudio and writes only its
-	// own fields, as the desktop does.
-	if err := host.Core.SetMicrophoneGain(1.25); err != nil {
+	// The host changes audio through the SDK and writes only its own fields,
+	// as the desktop does.
+	if err := client.SetMicrophoneGain(1.25); err != nil {
 		t.Fatal(err)
 	}
-	host.SaveAudio()
 	if err := client.SetDisplayName("Desk"); err != nil {
 		t.Fatal(err)
 	}

@@ -73,6 +73,8 @@ func SafeName(name string) string { return fileops.SafeName(name) }
 type Client struct {
 	core  *clientcore.App
 	queue *filequeue.FileQueue
+	// pinned, when set, is the chat context every call must match.
+	pinned *string
 }
 
 // New is for package sdk.
@@ -80,7 +82,23 @@ func New(core *clientcore.App, queue *filequeue.FileQueue) *Client {
 	return &Client{core: core, queue: queue}
 }
 
-func (c *Client) context() string { return c.core.AccountChatContext() }
+// WithContext returns a view of the client bound to expected, a
+// chat.Client.Context value read earlier: calls that reach the server or
+// add a task fail once the server or account differs, and List and Control
+// see only that context's tasks. An app that caches by context uses it, so
+// a call made just before a reconnect elsewhere cannot touch the new server.
+func (c *Client) WithContext(expected string) *Client {
+	view := *c
+	view.pinned = &expected
+	return &view
+}
+
+func (c *Client) context() string {
+	if c.pinned != nil {
+		return *c.pinned
+	}
+	return c.core.AccountChatContext()
+}
 
 func target(t chat.Target) (domain.ChatTarget, error) {
 	return wire.ChatTarget(string(t.Kind), t.ID)

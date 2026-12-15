@@ -18,23 +18,20 @@ import (
 // announcements, server history, volumes, media keys) in the same
 // settings.json and saves it on its own.
 type preferences struct {
-	sdk       *sdk.Client
-	settings  sdkhost.SettingsStore
-	saveAudio func()
+	sdk      *sdk.Client
+	settings sdkhost.SettingsStore
 	// settingsMu guards the fields below and the hotkey preferences.
 	settingsMu  sync.RWMutex
 	theme       string
 	closeToTray bool
 }
 
-// Attach connects the service to its SDK client: the file queue, the
-// settings file and the methods that keep the shared settings. It restores
-// the desktop's own settings; the SDK has applied the rest to the core.
+// Attach connects the service to its SDK client and the settings file it
+// shares with the SDK. It restores the desktop's own settings; the SDK has
+// applied the rest to the core.
 func Attach(s *Service, host *sdkhost.Host) error {
 	s.sdk = host.Client.(*sdk.Client)
-	s.files = host.Files
 	s.settings = host.Settings
-	s.saveAudio = host.SaveAudio
 	settings, err := host.Settings.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -63,9 +60,9 @@ func Attach(s *Service, host *sdkhost.Host) error {
 	return errors.Join(restoreErrors...)
 }
 
-// saveSettings records what the user changed: the core's audio settings
-// through the SDK and the desktop's own fields in place, so neither
-// overwrites the other.
+// saveSettings records the desktop's own fields (theme, tray, hotkeys,
+// devices) in place in the SDK's copy of settings.json; the SDK saves its
+// own fields itself, so neither overwrites the other.
 func (s *Service) saveSettings() (saveErr error) {
 	defer func() {
 		if saveErr != nil {
@@ -75,7 +72,6 @@ func (s *Service) saveSettings() (saveErr error) {
 	if s.settings == nil {
 		return nil
 	}
-	s.saveAudio()
 	// The values are read under the SDK's lock, so concurrent saves write
 	// them in order and the last one carries the newest values.
 	return s.settings.Update(func(settings *clientsettings.Settings) {
