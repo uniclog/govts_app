@@ -1,4 +1,4 @@
-package sdk
+package device
 
 import (
 	"errors"

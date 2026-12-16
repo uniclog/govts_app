@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/mediasignal"
 	"uniclog.io/sonoryx/sdk/screen"
 )
@@ -36,14 +35,14 @@ func (s *Service) MediaServerIdentity() (MediaTrustDTO, error) {
 // mediaServerIdentity asks the media server for its TLS key through the
 // SDK, which compares it with the pin it keeps for this server.
 func (s *Service) mediaServerIdentity() (MediaTrustDTO, error) {
-	chatContext := s.client.ChatContext()
+	chatContext := s.sdk.Screen().Context()
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
 	identity, err := s.sdk.Screen().Identity(ctx)
 	if err != nil {
 		return MediaTrustDTO{}, err
 	}
-	if s.client.ChatContext() != chatContext {
+	if s.sdk.Screen().Context() != chatContext {
 		return MediaTrustDTO{}, errors.New("media-key-confirmation-expired")
 	}
 	log.Printf("media trust check: server=%s session_id=%d saved=%q presented=%s trusted=%t", identity.Server, identity.SessionID, identity.PreviousFingerprint, identity.Fingerprint, identity.Trusted)
@@ -81,7 +80,7 @@ func (s *Service) ConfirmMediaServerIdentity(request MediaTrustDTO) error {
 // when the session, the pin or the presented key changed since.
 func (s *Service) confirmMediaServerIdentity(request MediaTrustDTO) error {
 	sessionID, err := parseUint64(request.SessionID, "sessionId", false)
-	if err != nil || request.Context != s.client.ChatContext() {
+	if err != nil || request.Context != s.sdk.Screen().Context() {
 		return errors.New("media-key-confirmation-expired")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
@@ -101,22 +100,22 @@ func (s *Service) ScreenCapabilities() (json.RawMessage, error) {
 	return s.sdk.Screen().Capabilities(ctx)
 }
 
-func (s *Service) PublishScreen(offer mediasignal.SessionDescription) (clientapp.MediaPublishResult, error) {
+func (s *Service) PublishScreen(offer mediasignal.SessionDescription) (MediaPublishResult, error) {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	id, answer, err := s.sdk.Screen().Share(ctx, screen.SessionDescription(offer))
 	if err != nil {
-		return clientapp.MediaPublishResult{}, err
+		return MediaPublishResult{}, err
 	}
-	return clientapp.MediaPublishResult{StreamID: formatUint64(id), Answer: mediasignal.SessionDescription(answer)}, nil
+	return MediaPublishResult{StreamID: formatUint64(id), Answer: mediasignal.SessionDescription(answer)}, nil
 }
 
-func (s *Service) SubscribeScreen(streamID, subscriberID string, offer mediasignal.SessionDescription) (clientapp.MediaSubscribeResult, error) {
+func (s *Service) SubscribeScreen(streamID, subscriberID string, offer mediasignal.SessionDescription) (MediaSubscribeResult, error) {
 	id, err := parseUint64(streamID, "streamId", false)
 	if err != nil {
-		return clientapp.MediaSubscribeResult{}, err
+		return MediaSubscribeResult{}, err
 	}
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
@@ -124,9 +123,9 @@ func (s *Service) SubscribeScreen(streamID, subscriberID string, offer mediasign
 	defer cancel()
 	answer, err := s.sdk.Screen().Watch(ctx, id, subscriberID, screen.SessionDescription(offer))
 	if err != nil {
-		return clientapp.MediaSubscribeResult{}, err
+		return MediaSubscribeResult{}, err
 	}
-	return clientapp.MediaSubscribeResult{Answer: mediasignal.SessionDescription(answer)}, nil
+	return MediaSubscribeResult{Answer: mediasignal.SessionDescription(answer)}, nil
 }
 
 func (s *Service) StopScreen(streamID string) error {
@@ -180,3 +179,14 @@ func (s *Service) OpenScreenWindow(streamID, ownerName string) error {
 }
 
 // without asking the server, for stop requests.
+
+// MediaPublishResult is the media server's answer to a screen share.
+type MediaPublishResult struct {
+	StreamID string                         `json:"streamId"`
+	Answer   mediasignal.SessionDescription `json:"answer"`
+}
+
+// MediaSubscribeResult is the media server's answer to watching a stream.
+type MediaSubscribeResult struct {
+	Answer mediasignal.SessionDescription `json:"answer"`
+}

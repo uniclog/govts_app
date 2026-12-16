@@ -50,7 +50,7 @@ func (p *previews) stopAll() {
 func (c *Client) TestMicrophone() error {
 	ctx, cancel := c.previews.start("microphone")
 	defer cancel()
-	return c.sdk.TestMicrophone(ctx)
+	return c.sdk.Voice().TestMicrophone(ctx)
 }
 
 func (c *Client) StopMicrophoneTest() { c.previews.stop("microphone") }
@@ -60,7 +60,7 @@ func (c *Client) StopMicrophoneTest() { c.previews.stop("microphone") }
 func (c *Client) PreviewSounds() error {
 	ctx, cancel := c.previews.start("sound")
 	defer cancel()
-	return c.sdk.PreviewSounds(ctx)
+	return c.sdk.Sound().Preview(ctx)
 }
 
 // PreviewAnnouncements speaks every phrase; it shares StopSoundPreview with
@@ -68,7 +68,7 @@ func (c *Client) PreviewSounds() error {
 func (c *Client) PreviewAnnouncements() error {
 	ctx, cancel := c.previews.start("sound")
 	defer cancel()
-	return c.sdk.PreviewAnnouncements(ctx)
+	return c.sdk.Sound().PreviewAnnouncements(ctx)
 }
 
 func (c *Client) StopSoundPreview() { c.previews.stop("sound") }

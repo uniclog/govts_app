@@ -11,6 +11,7 @@ import (
 	"uniclog.io/sonoryx/sdk/files"
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
 	"uniclog.io/sonoryx/sdk/screen"
+	"uniclog.io/sonoryx/sdk/servers"
 )
 
 func waitFor(t *testing.T, what string, check func() bool) {
@@ -60,7 +61,7 @@ func TestMobileFeatures(t *testing.T) {
 	if err := client.PreviewSounds(); err != nil {
 		t.Fatal(err)
 	}
-	status := decode[sdk.ServerStatus](t, must(QueryServer(server.Address)))
+	status := decode[servers.Status](t, must(QueryServer(server.Address)))
 	if !status.Online {
 		t.Fatalf("status = %+v", status)
 	}
@@ -75,7 +76,7 @@ func TestMobileFeatures(t *testing.T) {
 		return state.Status == sdk.StatusConnected && state.ChannelID != 0
 	})
 	waitFor(t, "server not in the history", func() bool {
-		return len(decode[[]sdk.RecentServer](t, client.Servers())) == 1
+		return len(decode[[]servers.Server](t, client.Servers())) == 1
 	})
 	if err := client.SetServerFavorite(server.Address, true); err != nil {
 		t.Fatal(err)

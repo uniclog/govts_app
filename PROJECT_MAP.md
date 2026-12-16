@@ -13,7 +13,7 @@
 | Сервер | `apps/server/`, `apps/server/internal/server/`, `apps/server/internal/voice/` | Запуск, конфигурация, сессии, каналы, доставка голосовых пакетов и событий |
 | Идентичность и права | `internal/identity/`, `internal/auth/`, `apps/server/internal/persist/` | Ключи Ed25519, защищённое рукопожатие, SQLite-учётные записи и права |
 | Клиентское ядро | `internal/clientcore/`, `internal/clientcore/internal/live/` | Жизненный цикл соединения, reconnect, состояние, UDP-запросы и обработка звука |
-| Клиентский SDK | `sdk/`, `sdk/{chat,files,screen,admin}/`, `sdk/mobile/` | Публичный Go-API поверх ядра без внутренних типов: `sdk.Client` (подключение, звук, настройки и история серверов, предпрослушивание, статус сервера, модели, `AudioDevice`, `IdentityStore`, `NullAudio`, `NetworkChanged`), разделы в своих пакетах через `Client.Chat()`, `Files()`, `Screen()`, `Admin()` и фасад для `gomobile bind` (Android `.aar`, iOS `.xcframework`) с JSON-моделями и колбэком `Listener` |
+| Клиентский SDK | `sdk/`, `sdk/{voice,sound,servers,chat,files,screen,admin,diag,device}/`, `sdk/mobile/` | Публичный Go-API поверх ядра без внутренних типов. `sdk.Client` — точка входа: подключение и переподключение (`NetworkChanged`), состояние и модели, вход в канал, ключ сервера, имя и язык, `IdentityStore`. Остальное — в своих пакетах через клиента: `Voice()` (микрофон, динамик, «отошёл», обработка голоса, громкости участников, проверка микрофона), `Sound()` (пак, громкость, сигналы, озвучка, предпрослушивание, сигналы переключателей), `Servers()` (история; `servers.Parse`, `Query`), `Chat()`, `Files()`, `Screen()`, `Admin()` (в том числе кик, бан, перенос), `Diag()` (статистика, уровни микрофона, журнал). `sdk/device` — интерфейсы звука платформы и `NullAudio`. Фасад `sdk/mobile` для `gomobile bind` (Android `.aar`, iOS `.xcframework`) с JSON-моделями и колбэком `Listener` |
 | Звук | `internal/audio/`, `apps/desktop/internal/nativeaudio/` | Общие PCM, Opus, RNNoise, VAD и voice gate. Десктопный адаптер открывает устройства malgo и захватывает звук через WASAPI |
 | Озвучка | `internal/voiceprompts/`, `assets/voiceprompts/` | Голосовые фразы входа, выхода, «Отошёл» и «Вернулся»: декодирование и кэш клипов; сами клипы лежат в ресурсах |
 | Ресурсы | `assets/`, `assets/desktop/` | Бинарные ресурсы, встроенные в программы через `go:embed`, отдельно от кода: голосовые клипы (`assets.VoicePrompts`); логотип и иконки трея десктопа (`assets/desktop`: `Logo`, `TrayIconDark`, `TrayIconLight`) — отдельный пакет, чтобы шлюз и сервер их не несли. Фронтенд десктопа импортирует тот же `logo.png` |
@@ -28,7 +28,11 @@
 
 Фасад `internal/clientcore` доступен приложениям внутри репозитория; внешним
 клиентам — через публичный пакет `sdk` (зависимости: `sdk/mobile` → `sdk` →
-`sdk/{chat,files,screen,admin}` → `sdk/internal/{profile,wire}` → `internal/*`).
+`sdk/{voice,sound,servers,chat,files,screen,admin,diag}` → `sdk/device`, `sdk/internal/{profile,wire}` → `internal/*`).
+Приложения импортируют ядро только через SDK: тест `sdk/core_imports_test.go`
+падает на новом прямом импорте `internal/clientcore`; пока разрешены
+`apps/webgateway`, `cmd/voice-load` и интеграционные тесты сервера. Когда
+список опустеет, ядро переедет в `sdk/internal/`.
 `sdk/internal/profile` хранит `settings.json`, `sdk/internal/wire` — общие
 преобразования, `sdk/internal/sdktest` запускает сервер в процессе для тестов SDK.
 RNNoise требует cgo: без него (`CGO_ENABLED=0` или тег `nornnoise`)
@@ -47,10 +51,12 @@ android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`).
   Версия сервера берётся из `apps.server` в `version/version.json` через `internal/appversion/`.
 - `apps/desktop/main.go` запускает Wails-приложение. Клиент создаётся через
   SDK (`internal/sdkhost`): `sdk.Client` владеет `settings.json`, файловой
-  очередью и закрытием, а десктоп получает ядро для нативного звука, горячих
-  клавиш и окон и пишет свои поля настроек через `sdkhost.SettingsStore`.
-  Имя, язык, озвучка, история серверов, громкости, media-pin, экран, админка и
-  подключение идут через методы `sdk.Client` (`wailsui.Attach`). Файлы
+  очередью и закрытием. Ядро десктоп не получает: `sdkhost.Host` отдаёт только
+  `sdk.Client`, хуки предпрослушивания для нативных устройств
+  (`sdkhost.PreviewPipeline`) и `sdkhost.SettingsStore` для полей самого
+  десктопа (тема, трей, горячие клавиши, устройства). Всё остальное, включая
+  снимок состояния, журнал, статистику, трей и сигналы переключателей, идёт
+  через `sdk.Client` и его пакеты (`wailsui.NewService`, `wailsui.Attach`). Файлы
   `assets_development.go` и `assets_production.go` выбирают способ
   доставки frontend; production-сборка встраивает собранные ресурсы.
   Окно и трей принадлежат `apps/desktop/internal/desktopwindow/`.

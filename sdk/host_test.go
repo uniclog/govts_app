@@ -1,6 +1,8 @@
 package sdk
 
 import (
+	"uniclog.io/sonoryx/sdk/voice"
+
 	"context"
 	"errors"
 	"os"
@@ -23,7 +25,7 @@ func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
 	dir := t.TempDir()
 	host := openTestHost(t, dir)
 	client, ok := host.Client.(*Client)
-	if !ok || host.Core == nil || client.core != host.Core {
+	if !ok || host.Preview == nil || host.Settings == nil {
 		t.Fatalf("host = %+v", host)
 	}
 	if _, err := host.Settings.Load(); !errors.Is(err, os.ErrNotExist) {
@@ -31,7 +33,7 @@ func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
 	}
 	// The host changes audio through the SDK and writes only its own fields,
 	// as the desktop does.
-	if err := client.SetMicrophoneGain(1.25); err != nil {
+	if err := client.Voice().SetMicrophoneGain(1.25); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.SetDisplayName("Desk"); err != nil {
@@ -53,7 +55,7 @@ func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
 		t.Fatal("Load shared its map with the caller")
 	}
 	// SDK setters keep the host's fields.
-	if err := client.SetVADMode(VADModeLevel); err != nil {
+	if err := client.Voice().SetVADMode(voice.VADModeLevel); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Close(context.Background()); err != nil {
@@ -66,13 +68,13 @@ func TestHostKeepsHostFieldsAndSDKSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Theme != "light" || loaded.Hotkeys["mute"] != "Ctrl+M" || loaded.DisplayName != "Desk" || loaded.VADMode != VADModeLevel {
+	if loaded.Theme != "light" || loaded.Hotkeys["mute"] != "Ctrl+M" || loaded.DisplayName != "Desk" || loaded.VADMode != voice.VADModeLevel {
 		t.Fatalf("after restart = %+v", loaded)
 	}
-	if got := reopened.Core.Snapshot().MicrophoneGain; got != 1.25 {
+	if got := reopened.Client.(*Client).State().Audio.MicrophoneGain; got != 1.25 {
 		t.Fatalf("restored gain = %v", got)
 	}
-	if err := reopened.Client.(*Client).TestMicrophone(context.Background()); err == nil {
+	if err := reopened.Client.(*Client).Voice().TestMicrophone(context.Background()); err == nil {
 		t.Fatal("hosted client ran the SDK microphone test without a device")
 	}
 }

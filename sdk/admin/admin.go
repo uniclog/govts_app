@@ -1,9 +1,9 @@
 // Package admin is server administration for a Sonoryx client: accounts,
 // permissions, bans, channels, the audit log, the server password and file
 // rights. It needs the admin privilege (sdk.State.Permissions has
-// PermissionAdmin); the server password needs the owner. The server checks
-// every request and writes it to the audit log. Get it from
-// sdk.Client.Admin.
+// PermissionAdmin); the server password needs the owner; Kick, Ban and Move
+// need only their own permission bit. The server checks every request and
+// writes it to the audit log. Get it from sdk.Client.Admin.
 package admin
 
 import (
@@ -312,4 +312,19 @@ func (c *Client) FileSettings(ctx context.Context, cursor uint64, input json.Raw
 		return nil, err
 	}
 	return json.Marshal(out)
+}
+
+// Kick removes a participant from the server.
+func (c *Client) Kick(ctx context.Context, sessionID uint64) error {
+	return c.core.Moderate(ctx, protocol.PacketKick, sessionID, 0)
+}
+
+// Ban removes a participant and bans the account.
+func (c *Client) Ban(ctx context.Context, sessionID uint64) error {
+	return c.core.Moderate(ctx, protocol.PacketBan, sessionID, 0)
+}
+
+// Move drags a participant (or the local user) to a channel.
+func (c *Client) Move(ctx context.Context, sessionID, channelID uint64) error {
+	return c.core.Moderate(ctx, protocol.PacketDrag, sessionID, domain.ChannelID(channelID))
 }

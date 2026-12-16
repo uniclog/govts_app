@@ -205,3 +205,38 @@ func (p *Store) MediaPin(server string) string {
 	defer p.mu.Unlock()
 	return clientsettings.MediaPin(p.data.TrustedMediaKeys, server)
 }
+
+// PushVolumes gives the core the saved participant volumes of server (a
+// ServerKey), or none while RememberParticipantVolumes is off.
+func (p *Store) PushVolumes(server string) {
+	data := p.Read()
+	volumes := map[int64]map[int64]float32{}
+	if data.RememberParticipantVolumes {
+		volumes = clientsettings.ServerVolumes(data.ParticipantVolumes, server)
+	}
+	p.core.SetSavedParticipantVolumes(volumes)
+}
+
+// SaveVolume remembers value for the account of the participant in session
+// sessionID on server, then pushes the server's volumes again.
+func (p *Store) SaveVolume(server string, sessionID uint64, value float32) {
+	view := p.core.Snapshot()
+	var remote int64
+	for _, participant := range view.Participants {
+		if participant.SessionID == sessionID {
+			remote = participant.UserID
+			break
+		}
+	}
+	saved := false
+	p.Update(func(s *clientsettings.Settings) {
+		if !s.RememberParticipantVolumes {
+			return
+		}
+		s.ParticipantVolumes = clientsettings.SetParticipantVolume(s.ParticipantVolumes, server, view.UserID, remote, value, value == clientcore.DefaultParticipantVolume)
+		saved = true
+	})
+	if saved {
+		p.PushVolumes(server)
+	}
+}

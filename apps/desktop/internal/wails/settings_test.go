@@ -8,6 +8,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
 )
 
 // openHostedService builds the service as the app does: an SDK client in
@@ -19,7 +20,7 @@ func openHostedService(t *testing.T, dir string) (*Service, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewService(host.Core)
+	service := NewService(host.Client.(*sdk.Client))
 	err = Attach(service, host)
 	t.Cleanup(func() { _ = service.sdk.Close(context.Background()) })
 	return service, err
@@ -77,8 +78,8 @@ func TestServicePersistsAndRestoresSettings(t *testing.T) {
 	closeHostedService(t, first)
 
 	second := newHostedService(t, dir)
-	view := second.client.Snapshot()
-	if !view.Deafened || view.RNNoiseEnabled || view.RNNoiseSensitivity != 0.64 || !view.VADEnabled || view.VADMode != "level" || view.VADSensitivity != 0.73 {
+	view := second.sdk.State().Audio
+	if !view.Deafened || view.NoiseSuppression || view.NoiseStrength != 0.64 || !view.VADEnabled || view.VADMode != "level" || view.VADSensitivity != 0.73 {
 		t.Fatalf("restored settings = %+v", view)
 	}
 	if got := second.SavedDisplayName(); got != "Alice" {

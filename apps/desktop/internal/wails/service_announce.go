@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"uniclog.io/sonoryx/internal/soundprefs"
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 // AnnouncementsDTO are the spoken join, leave, away and return settings.
@@ -29,7 +29,7 @@ func (s *Service) SetAnnouncements(value AnnouncementsDTO) error {
 			return &validationError{Field: "language", Message: "неизвестный язык озвучки"}
 		}
 	}
-	err := s.sdk.SetAnnouncements(sdk.Announcements{
+	err := s.sdk.Sound().SetAnnouncements(sound.Announcements{
 		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language,
 	})
 	if err != nil {
@@ -46,13 +46,7 @@ func (s *Service) PresencePopup(title, body string) {
 }
 
 // announcementsDTO is the applied value with the saved language choice.
-func (s *Service) announcementsDTO(value soundprefs.Announcements) AnnouncementsDTO {
-	language := ""
-	if s.sdk != nil {
-		language = s.sdk.Preferences().Announcements.Language
-	}
-	return AnnouncementsDTO{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
-}
+func announcementsDTO(value sound.Announcements) AnnouncementsDTO { return AnnouncementsDTO(value) }
 
 // PreviewAnnouncements speaks every phrase in the selected voice and language.
 func (s *Service) PreviewAnnouncements() error { return s.audio.PreviewAnnouncements() }

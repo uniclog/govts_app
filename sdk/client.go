@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,12 +18,15 @@ import (
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/filequeue"
-	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/sdk/admin"
 	"uniclog.io/sonoryx/sdk/chat"
+	"uniclog.io/sonoryx/sdk/diag"
 	"uniclog.io/sonoryx/sdk/files"
 	"uniclog.io/sonoryx/sdk/internal/profile"
 	"uniclog.io/sonoryx/sdk/screen"
+	"uniclog.io/sonoryx/sdk/servers"
+	"uniclog.io/sonoryx/sdk/sound"
+	"uniclog.io/sonoryx/sdk/voice"
 )
 
 var (
@@ -82,19 +84,20 @@ type Client struct {
 	core    *clientcore.App
 	queue   *filequeue.FileQueue
 	profile *profile.Store
-	audio   AudioDevice
 
-	admin  *admin.Client
-	chat   *chat.Client
-	files  *files.Client
-	screen *screen.Client
+	admin   *admin.Client
+	chat    *chat.Client
+	files   *files.Client
+	screen  *screen.Client
+	diag    *diag.Client
+	sound   *sound.Client
+	voice   *voice.Client
+	servers *servers.Client
 
 	mu         sync.Mutex
 	options    ConnectOptions
 	rejoin     context.CancelFunc
 	stopVisits context.CancelFunc
-	// micTest is the running TestMicrophone; Connect stops it first.
-	micTest *micTest
 }
 
 // New creates a client. Close it when done.
@@ -115,19 +118,19 @@ func New(config Config) (*Client, error) {
 		config.Logger = log.New(io.Discard, "", 0)
 	}
 	store := config.Identity
-	client := newClient(config.DataDir, config.Logger, clientcore.Options{
+	client := newClient(config.DataDir, config.Logger, config.Audio, clientcore.Options{
 		Audio:    coreAudio{device: config.Audio},
 		Logger:   config.Logger,
 		PinsPath: filepath.Join(config.DataDir, "voice-pins.json"),
 		Identity: func() (ed25519.PrivateKey, error) { return loadIdentity(store) },
 	})
-	client.audio = config.Audio
 	return client, nil
 }
 
 // newClient builds a client on a core with options; the caller has made
-// dataDir.
-func newClient(dataDir string, logger *log.Logger, options clientcore.Options) *Client {
+// dataDir. dev is nil for a hosted client, which plays through its own
+// audio backend.
+func newClient(dataDir string, logger *log.Logger, dev AudioDevice, options clientcore.Options) *Client {
 	core := clientcore.New(options)
 	c := &Client{
 		core:    core,
@@ -138,11 +141,22 @@ func newClient(dataDir string, logger *log.Logger, options clientcore.Options) *
 	c.files = files.New(core, c.queue)
 	c.chat = chat.New(core, c.files.MarkSent)
 	c.screen = screen.New(core, c.profile, c.currentServer)
+	c.diag = diag.New(core)
+	c.sound = sound.New(core, c.profile, dev)
+	c.voice = voice.New(core, c.profile, dev, c.currentServer)
+	c.servers = servers.New(core, c.profile, c.currentServer)
 	return c
 }
 
-// Admin administers the connected server.
+// Admin administers and moderates the connected server.
 func (c *Client) Admin() *admin.Client { return c.admin }
+
+// Voice controls the microphone, speaker, away, voice processing,
+// participant volumes and the microphone test.
+func (c *Client) Voice() *voice.Client { return c.voice }
+
+// Servers edits the server history.
+func (c *Client) Servers() *servers.Client { return c.servers }
 
 // Chat sends and reads messages on the connected server.
 func (c *Client) Chat() *chat.Client { return c.chat }
@@ -153,11 +167,11 @@ func (c *Client) Files() *files.Client { return c.files }
 // Screen signals screen sharing on the connected server.
 func (c *Client) Screen() *screen.Client { return c.screen }
 
-// ValidateServerAddress checks a server address as Connect will parse it.
-func ValidateServerAddress(server string) error {
-	_, err := clientcore.ParseServerEndpoint(server)
-	return err
-}
+// Diag reads statistics, microphone levels and the event log.
+func (c *Client) Diag() *diag.Client { return c.diag }
+
+// Sound sets notification sounds and announcements and plays switch cues.
+func (c *Client) Sound() *sound.Client { return c.sound }
 
 // ValidatePassword checks a server password as Connect will.
 func ValidatePassword(password string) error { return auth.ValidatePassword(password) }
@@ -170,21 +184,21 @@ func (c *Client) Connect(options ConnectOptions) error {
 	if options.Name == "" {
 		options.Name = saved
 	}
-	c.stopMicTest()
+	c.voice.StopMicrophoneTest()
 	// The server is known before the core starts, so saved volumes apply to
 	// the first participants of the session.
 	c.mu.Lock()
 	previous := c.options
 	c.options = options
 	c.mu.Unlock()
-	c.pushVolumes()
+	c.profile.PushVolumes(c.currentServer())
 	err := c.core.Connect(clientcore.ConnectOptions{Name: options.Name, Server: options.Server, Password: options.Password, MinServerVersion: strings.TrimSpace(options.MinServerVersion)})
 	if err != nil {
 		// A refused Connect leaves the running connection as it was.
 		c.mu.Lock()
 		c.options = previous
 		c.mu.Unlock()
-		c.pushVolumes()
+		c.profile.PushVolumes(c.currentServer())
 		return err
 	}
 	// Watchers of an earlier connection that ended on its own would act on
@@ -313,38 +327,6 @@ func (c *Client) Subscribe(ctx context.Context) (<-chan struct{}, func()) {
 	return c.core.Subscribe(ctx)
 }
 
-// Stats returns network figures of the current session.
-func (c *Client) Stats() ConnectionStats {
-	s := c.core.ConnectionStats()
-	return ConnectionStats{
-		PingMS: s.PingMS, PingVariationMS: s.PingVariationMS, PingAvailable: s.PingAvailable,
-		IncomingLoss: s.IncomingLoss, IncomingKnown: s.IncomingKnown,
-		OutgoingLoss: s.OutgoingLoss, OutgoingKnown: s.OutgoingKnown,
-		RecoveredLoss: s.RecoveredLoss, ConcealedLoss: s.ConcealedLoss,
-	}
-}
-
-// AudioMeter returns the latest microphone levels.
-func (c *Client) AudioMeter() AudioMeter {
-	m := c.core.AudioMeterSnapshot()
-	return AudioMeter{Input: m.Input, Processed: m.Processed, Transmitted: m.Transmitted}
-}
-
-// Events returns log entries with a sequence greater than after.
-func (c *Client) Events(after uint64) []Event {
-	entries := c.core.EventsAfter(after)
-	result := make([]Event, 0, len(entries))
-	for _, e := range entries {
-		result = append(result, Event{Sequence: e.Sequence, TimeMS: e.Time.UnixMilli(), Kind: e.Kind, Code: e.Code, Params: maps.Clone(e.Params), Message: e.Message, Revision: e.Revision})
-	}
-	return result
-}
-
-// SubscribeEvents signals when the event log grows; read Events after each.
-func (c *Client) SubscribeEvents(ctx context.Context) (<-chan struct{}, func()) {
-	return c.core.SubscribeEvents(ctx)
-}
-
 // SubscribeMembers delivers events about other members of the local channel.
 // A subscriber that falls behind loses the oldest waiting events.
 func (c *Client) SubscribeMembers(ctx context.Context) (<-chan MemberEvent, func()) {
@@ -387,28 +369,4 @@ func (c *Client) TrustServerKey(endpoint, fingerprint string) error {
 // JoinChannel moves the local user to a channel.
 func (c *Client) JoinChannel(ctx context.Context, channelID uint64) error {
 	return c.core.JoinChannel(ctx, domain.ChannelID(channelID))
-}
-
-// SetAway marks the user away or back; with MuteOnAway/DeafenOnAway it also
-// mutes or deafens until the user returns.
-func (c *Client) SetAway(ctx context.Context, away bool) error { return c.core.SetAway(ctx, away) }
-
-// Wake asks another participant to come back with a sound cue.
-func (c *Client) Wake(ctx context.Context, sessionID uint64) error {
-	return c.core.Wake(ctx, sessionID)
-}
-
-// Kick removes a participant from the server.
-func (c *Client) Kick(ctx context.Context, sessionID uint64) error {
-	return c.core.Moderate(ctx, protocol.PacketKick, sessionID, 0)
-}
-
-// Ban removes a participant and bans the account.
-func (c *Client) Ban(ctx context.Context, sessionID uint64) error {
-	return c.core.Moderate(ctx, protocol.PacketBan, sessionID, 0)
-}
-
-// Move drags a participant (or the local user) to a channel.
-func (c *Client) Move(ctx context.Context, sessionID, channelID uint64) error {
-	return c.core.Moderate(ctx, protocol.PacketDrag, sessionID, domain.ChannelID(channelID))
 }

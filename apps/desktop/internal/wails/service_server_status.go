@@ -4,7 +4,8 @@ import (
 	"net/netip"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/servers"
 )
 
 // ConfigureServerStatuses installs the completion event without starting a worker.
@@ -33,17 +34,17 @@ func (s *Service) RefreshServerStatuses() error {
 }
 
 func (s *Service) statusTargets() ([]netip.AddrPort, netip.AddrPort) {
-	view := s.client.Snapshot()
+	view := s.sdk.State()
 	var current netip.AddrPort
-	if connectionStatus(view.ConnectionStatus) == "connected" && view.SnapshotFresh {
+	if view.Status == sdk.StatusConnected && view.Fresh {
 		s.settingsMu.RLock()
-		current, _ = clientapp.ParseServerEndpoint(s.serverAddress)
+		current, _ = servers.Parse(s.serverAddress)
 		s.settingsMu.RUnlock()
 	}
-	servers := s.sdk.Servers()
-	addresses := make([]netip.AddrPort, 0, len(servers))
-	for _, server := range servers {
-		address, err := clientapp.ParseServerEndpoint(server.Address)
+	history := s.sdk.Servers().List()
+	addresses := make([]netip.AddrPort, 0, len(history))
+	for _, server := range history {
+		address, err := servers.Parse(server.Address)
 		if err == nil {
 			addresses = append(addresses, address)
 		}

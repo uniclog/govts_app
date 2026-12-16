@@ -1,6 +1,8 @@
 package sdk
 
 import (
+	"uniclog.io/sonoryx/sdk/servers"
+
 	"context"
 	"net"
 	"sync/atomic"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 // countingAudio is NullAudio whose players count the samples they get.
@@ -43,23 +46,23 @@ func TestPreviewsWithoutConnection(t *testing.T) {
 	defer client.Close(context.Background())
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	if err := client.TestMicrophone(ctx); err != nil {
+	if err := client.Voice().TestMicrophone(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.PreviewSounds(t.Context()); err != nil {
+	if err := client.Sound().Preview(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if samples.Load() == 0 {
 		t.Fatal("sound preview played nothing")
 	}
-	if err := client.SetSoundVolume(0); err != nil {
+	if err := client.Sound().SetVolume(0); err != nil {
 		t.Fatal(err)
 	}
 	before := samples.Load()
-	if err := client.PreviewAnnouncements(t.Context()); err != nil || samples.Load() != before {
+	if err := client.Sound().PreviewAnnouncements(t.Context()); err != nil || samples.Load() != before {
 		t.Fatalf("muted preview played %d samples, %v", samples.Load()-before, err)
 	}
-	if len(SoundCues()) == 0 || len(client.Preferences().SoundCues) != len(SoundCues()) {
+	if len(sound.Cues()) == 0 || len(client.Preferences().SoundCues) != len(sound.Cues()) {
 		t.Fatal("cue list and preferences disagree")
 	}
 }
@@ -68,7 +71,7 @@ func TestConnectStopsMicrophoneTest(t *testing.T) {
 	server := sdktest.StartServer(t)
 	client := newTestClient(t)
 	done := make(chan error, 1)
-	go func() { done <- client.TestMicrophone(context.Background()) }()
+	go func() { done <- client.Voice().TestMicrophone(context.Background()) }()
 	time.Sleep(100 * time.Millisecond)
 	if err := client.Connect(ConnectOptions{Name: "Mic", Server: server}); err != nil {
 		t.Fatal(err)
@@ -84,14 +87,14 @@ func TestConnectStopsMicrophoneTest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	waitState(ctx, t, client, connected)
-	if err := client.TestMicrophone(ctx); err == nil {
+	if err := client.Voice().TestMicrophone(ctx); err == nil {
 		t.Fatal("microphone test ran during a session")
 	}
 }
 
 func TestQueryServer(t *testing.T) {
 	server := sdktest.StartServer(t)
-	status, err := QueryServer(t.Context(), server)
+	status, err := servers.Query(t.Context(), server)
 	if err != nil || !status.Online || status.Version == "" {
 		t.Fatalf("status = %+v, %v", status, err)
 	}
@@ -102,10 +105,10 @@ func TestQueryServer(t *testing.T) {
 	}
 	address := conn.LocalAddr().String()
 	_ = conn.Close()
-	if status, err := QueryServer(t.Context(), address); err != nil || status.Online {
+	if status, err := servers.Query(t.Context(), address); err != nil || status.Online {
 		t.Fatalf("closed port status = %+v, %v", status, err)
 	}
-	if _, err := QueryServer(t.Context(), "not an address"); err == nil {
+	if _, err := servers.Query(t.Context(), "not an address"); err == nil {
 		t.Fatal("invalid address accepted")
 	}
 }

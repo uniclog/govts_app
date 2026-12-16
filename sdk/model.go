@@ -1,7 +1,5 @@
 package sdk
 
-import "uniclog.io/sonoryx/internal/clientcore"
-
 // 64-bit identifiers are encoded as JSON strings: session IDs use the whole
 // unsigned range, which neither JavaScript numbers nor Java's signed long hold.
 
@@ -19,13 +17,16 @@ const (
 
 // State is a consistent view of the client at one moment.
 type State struct {
-	Status    ConnectionStatus `json:"status"`
-	Server    ServerInfo       `json:"server"`
-	Revision  uint64           `json:"revision,string"`
-	SessionID uint64           `json:"sessionId,string"`
-	UserID    int64            `json:"userId,string"`
-	ChannelID uint64           `json:"channelId,string"`
-	JoinLevel uint16           `json:"joinLevel"`
+	Status   ConnectionStatus `json:"status"`
+	Server   ServerInfo       `json:"server"`
+	Revision uint64           `json:"revision,string"`
+	// Fresh: the server's full state arrived after the last (re)connect;
+	// until then the lists may be the ones kept from before.
+	Fresh     bool   `json:"fresh"`
+	SessionID uint64 `json:"sessionId,string"`
+	UserID    int64  `json:"userId,string"`
+	ChannelID uint64 `json:"channelId,string"`
+	JoinLevel uint16 `json:"joinLevel"`
 	// Permissions is a set of admin.Permission* bits.
 	Permissions   uint8          `json:"permissions"`
 	ChatRevision  uint64         `json:"chatRevision,string"`
@@ -50,6 +51,19 @@ type Channel struct {
 	Position     uint32 `json:"position"`
 	MaxUsers     uint32 `json:"maxUsers"`
 	MinJoinLevel uint16 `json:"minJoinLevel"`
+	// Audio is the voice format the channel uses.
+	Audio ChannelAudio `json:"audio"`
+}
+
+// ChannelAudio is a channel's voice format. Codec is "opus" or "unknown";
+// Application is "voip", "audio" or "unknown".
+type ChannelAudio struct {
+	Codec           string `json:"codec"`
+	SampleRate      uint32 `json:"sampleRate"`
+	Channels        uint8  `json:"channels"`
+	FrameDurationMS uint16 `json:"frameDurationMs"`
+	Bitrate         uint32 `json:"bitrate"`
+	Application     string `json:"application"`
 }
 
 type Participant struct {
@@ -91,62 +105,6 @@ type AudioState struct {
 	MuteOnAway   bool            `json:"muteOnAway"`
 	DeafenOnAway bool            `json:"deafenOnAway"`
 }
-
-// ConnectionStats are the measured network figures of the current session.
-// Loss values are shares from 0 to 1.
-type ConnectionStats struct {
-	PingMS          float64 `json:"pingMs"`
-	PingVariationMS float64 `json:"pingVariationMs"`
-	PingAvailable   bool    `json:"pingAvailable"`
-	IncomingLoss    float64 `json:"incomingLoss"`
-	IncomingKnown   bool    `json:"incomingKnown"`
-	OutgoingLoss    float64 `json:"outgoingLoss"`
-	OutgoingKnown   bool    `json:"outgoingKnown"`
-	// RecoveredLoss: incoming frames restored from a redundant copy.
-	RecoveredLoss float64 `json:"recoveredLoss"`
-	// ConcealedLoss: incoming frames replaced by packet loss concealment.
-	ConcealedLoss float64 `json:"concealedLoss"`
-}
-
-// AudioMeter holds microphone levels from 0 to 1: as captured, after
-// processing, and as sent.
-type AudioMeter struct {
-	Input       float32 `json:"input"`
-	Processed   float32 `json:"processed"`
-	Transmitted float32 `json:"transmitted"`
-}
-
-// Event is an entry of the client's event log: connection changes, errors,
-// server notices. Code and Params are for the client to translate or react
-// to (see the Event* constants); Message is the core's own Russian text.
-type Event struct {
-	Sequence uint64            `json:"sequence,string"`
-	TimeMS   int64             `json:"timeMs"`
-	Kind     string            `json:"kind"`
-	Code     string            `json:"code"`
-	Params   map[string]string `json:"params,omitempty"`
-	Message  string            `json:"message"`
-	Revision uint64            `json:"revision,string"`
-}
-
-// Event codes; the params each one carries follow it.
-const (
-	EventConnecting        = clientcore.EventConnecting        // server
-	EventConnected         = clientcore.EventConnected         //
-	EventRestored          = clientcore.EventRestored          //
-	EventDisconnected      = clientcore.EventDisconnected      //
-	EventFailed            = clientcore.EventFailed            // error
-	EventServerUnreachable = clientcore.EventServerUnreachable // delay_ms
-	EventConnectionLost    = clientcore.EventConnectionLost    // error, delay_ms
-	EventServerKeyChanged  = clientcore.EventServerKeyChanged  // endpoint
-	EventServerKeyTrusted  = clientcore.EventServerKeyTrusted  // endpoint
-	EventChannelDenied     = clientcore.EventChannelDenied     // channel
-	EventChannelJoinFailed = clientcore.EventChannelJoinFailed // channel, error
-	EventAudioDevice       = clientcore.EventAudioDevice       //
-	EventParticipantNotice = clientcore.EventParticipantNotice // text
-	EventChannelNotice     = clientcore.EventChannelNotice     // text
-	EventServerNotice      = clientcore.EventServerNotice      // text
-)
 
 // MemberEventKind names what happened to another member of the local channel.
 type MemberEventKind string

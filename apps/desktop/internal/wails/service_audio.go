@@ -7,32 +7,34 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
-	voiceclient "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 // The audio setters below go through the SDK, which applies them to the core
 // and saves them in settings.json.
 
-func (s *Service) SetSoundPack(id string) error { return s.sdk.SetSoundPack(id) }
+func (s *Service) SetSoundPack(id string) error { return s.sdk.Sound().SetPack(id) }
 
-func (s *Service) SetSoundVolume(value float32) error { return s.sdk.SetSoundVolume(value) }
+func (s *Service) SetSoundVolume(value float32) error { return s.sdk.Sound().SetVolume(value) }
 
 func (s *Service) SetMuteOnAway(value bool) error {
-	s.sdk.SetMuteOnAway(value)
+	s.sdk.Voice().SetMuteOnAway(value)
 	return nil
 }
 
 func (s *Service) SetDeafenOnAway(value bool) error {
-	s.sdk.SetDeafenOnAway(value)
+	s.sdk.Voice().SetDeafenOnAway(value)
 	return nil
 }
 
-func (s *Service) SetSoundCue(id string, enabled bool) error { return s.sdk.SetSoundCue(id, enabled) }
+func (s *Service) SetSoundCue(id string, enabled bool) error {
+	return s.sdk.Sound().SetCue(id, enabled)
+}
 
 func (s *Service) SetAway(away bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.sdk.SetAway(ctx, away)
+	return s.sdk.Voice().SetAway(ctx, away)
 }
 
 func (s *Service) Wake(sessionID string) error {
@@ -42,7 +44,7 @@ func (s *Service) Wake(sessionID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.sdk.Wake(ctx, id)
+	return s.sdk.Voice().Wake(ctx, id)
 }
 
 // MessageReceived plays the cue for a message the chat store found. While the
@@ -109,18 +111,18 @@ func (s *Service) SetMuted(value bool) {
 func (s *Service) toggleMuted() (changed, muted bool) {
 	s.audioSwitchMu.Lock()
 	defer s.audioSwitchMu.Unlock()
-	if !s.client.Snapshot().CaptureAvailable {
+	if !s.sdk.State().Audio.CaptureAvailable {
 		return false, false
 	}
-	before, _ := s.client.AudioSwitches()
+	before, _ := s.switches()
 	s.applyMuted(!before)
-	after, _ := s.client.AudioSwitches()
+	after, _ := s.switches()
 	return after != before, after
 }
 
 func (s *Service) applyMuted(value bool) {
-	before, _ := s.client.AudioSwitches()
-	if err := s.sdk.SetMuted(value); err != nil {
+	before, _ := s.switches()
+	if err := s.sdk.Voice().SetMuted(value); err != nil {
 		log.Printf("set muted failed: value=%t error=%v", value, err)
 		return
 	}
@@ -128,10 +130,10 @@ func (s *Service) applyMuted(value bool) {
 		return
 	}
 	if value {
-		s.client.PlayCue(voiceclient.NotificationMicMuted)
+		s.sdk.Sound().Play(sound.CueMicMuted)
 		return
 	}
-	s.client.PlayCue(voiceclient.NotificationMicUnmuted)
+	s.sdk.Sound().Play(sound.CueMicUnmuted)
 }
 
 func (s *Service) SetDeafened(value bool) error {
@@ -146,48 +148,55 @@ func (s *Service) SetDeafened(value bool) error {
 func (s *Service) toggleDeafened() (changed, deafened bool, err error) {
 	s.audioSwitchMu.Lock()
 	defer s.audioSwitchMu.Unlock()
-	_, before := s.client.AudioSwitches()
+	_, before := s.switches()
 	if err = s.applyDeafened(!before); err != nil {
 		return false, before, err
 	}
-	_, after := s.client.AudioSwitches()
+	_, after := s.switches()
 	return after != before, after, nil
 }
 
 func (s *Service) applyDeafened(value bool) error {
-	_, before := s.client.AudioSwitches()
+	_, before := s.switches()
 	if before != value && value {
-		s.client.PlayCue(voiceclient.NotificationSpeakerMuted)
-		if lead := s.client.CueLead(voiceclient.NotificationSpeakerMuted); lead > 0 {
+		s.sdk.Sound().Play(sound.CueSpeakerMuted)
+		if lead := s.sdk.Sound().Lead(sound.CueSpeakerMuted); lead > 0 {
 			time.Sleep(lead)
 		}
 	}
-	if err := s.sdk.SetDeafened(value); err != nil {
+	if err := s.sdk.Voice().SetDeafened(value); err != nil {
 		return err
 	}
 	if before != value && !value {
-		s.client.PlayCue(voiceclient.NotificationSpeakerUnmuted)
+		s.sdk.Sound().Play(sound.CueSpeakerUnmuted)
 	}
 	return nil
 }
 
 func (s *Service) SetRNNoiseEnabled(value bool) error {
-	s.sdk.SetNoiseSuppression(value)
+	s.sdk.Voice().SetNoiseSuppression(value)
 	return nil
 }
 
-func (s *Service) SetRNNoiseSensitivity(value float32) error { return s.sdk.SetNoiseStrength(value) }
+func (s *Service) SetRNNoiseSensitivity(value float32) error {
+	return s.sdk.Voice().SetNoiseStrength(value)
+}
 
-func (s *Service) SetMicrophoneGain(value float32) error { return s.sdk.SetMicrophoneGain(value) }
+func (s *Service) SetMicrophoneGain(value float32) error {
+	return s.sdk.Voice().SetMicrophoneGain(value)
+}
 
 func (s *Service) SetVADEnabled(value bool) error {
-	s.sdk.SetVADEnabled(value)
+	s.sdk.Voice().SetVADEnabled(value)
 	return nil
 }
 
-func (s *Service) SetVADMode(value string) error { return s.sdk.SetVADMode(value) }
+func (s *Service) SetVADMode(value string) error { return s.sdk.Voice().SetVADMode(value) }
 
-func (s *Service) SetVADSensitivity(value float32) error { return s.sdk.SetVADSensitivity(value) }
+func (s *Service) SetVADSensitivity(value float32) error {
+	return s.sdk.Voice().SetVADSensitivity(value)
+}
+
 // while disconnected; a connected session already feeds the meter.
 func (s *Service) SetMicrophonePreview(enabled bool) { s.audio.SetMicrophonePreview(enabled) }
 
@@ -221,3 +230,9 @@ func (s *Service) SetPlaybackDevice(id string) error {
 }
 
 func ConfigureAudio(s *Service, audio *nativeaudio.Controller) { s.audio = audio }
+
+// switches reads the microphone and speaker as they stand now.
+func (s *Service) switches() (muted, deafened bool) {
+	audio := s.sdk.State().Audio
+	return audio.Muted, audio.Deafened
+}

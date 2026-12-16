@@ -8,9 +8,9 @@ import (
 
 	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/serverstatus"
+	"uniclog.io/sonoryx/sdk"
 )
 
 const operationTimeout = 10 * time.Second
@@ -23,8 +23,7 @@ type validationError struct {
 func (e *validationError) Error() string { return e.Field + ": " + e.Message }
 
 type Service struct {
-	audio  *nativeaudio.Controller
-	client *clientapp.App
+	audio *nativeaudio.Controller
 	preferences
 	connectionState
 	// audioSwitchMu orders microphone and speaker clicks with their cues.
@@ -51,8 +50,8 @@ type Service struct {
 	messagePopup          func(group, title, body string) error // guarded by hotkeyMu
 }
 
-func NewService(client *clientapp.App) *Service {
-	return &Service{client: client, connectionState: connectionState{serverStatus: serverstatus.NewCache()}, hotkeyKeys: clientsettings.NormalizeHotkeys(nil), hotkeyNotifications: true}
+func NewService(client *sdk.Client) *Service {
+	return &Service{preferences: preferences{sdk: client}, connectionState: connectionState{serverStatus: serverstatus.NewCache()}, hotkeyKeys: clientsettings.NormalizeHotkeys(nil), hotkeyNotifications: true}
 }
 
 // LogDiagnostic receives infrequent browser-side lifecycle events. It accepts
@@ -72,7 +71,7 @@ func (s *Service) ParticipantVolume(sessionID string) (float32, error) {
 	if err != nil {
 		return 0, err
 	}
-	return s.client.ParticipantVolume(id), nil
+	return s.sdk.Voice().ParticipantVolume(id), nil
 }
 
 func (s *Service) SetParticipantVolume(sessionID string, value float32) error {
@@ -80,7 +79,7 @@ func (s *Service) SetParticipantVolume(sessionID string, value float32) error {
 	if err != nil {
 		return err
 	}
-	return s.sdk.SetParticipantVolume(id, value)
+	return s.sdk.Voice().SetParticipantVolume(id, value)
 }
 
 func (s *Service) JoinChannel(channelID string) error {
@@ -100,7 +99,7 @@ func (s *Service) Kick(sessionID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.sdk.Kick(ctx, id)
+	return s.sdk.Admin().Kick(ctx, id)
 }
 
 func (s *Service) Ban(sessionID string) error {
@@ -110,7 +109,7 @@ func (s *Service) Ban(sessionID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.sdk.Ban(ctx, id)
+	return s.sdk.Admin().Ban(ctx, id)
 }
 
 func (s *Service) Drag(sessionID, channelID string) error {
@@ -124,30 +123,31 @@ func (s *Service) Drag(sessionID, channelID string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.sdk.Move(ctx, id, channel)
+	return s.sdk.Admin().Move(ctx, id, channel)
 }
 
 func (s *Service) Snapshot() ClientViewDTO {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	dto := viewDTO(s.client.Snapshot(), s.client.LastError())
-	dto.ServerIdentityChange = s.client.ServerIdentityChange()
-	dto.ChatContext = s.client.AccountChatContext()
-	dto.Announcements = s.announcementsDTO(s.client.Announcements())
+	dto := viewDTO(s.sdk.State(), s.sdk.LastError())
+	dto.ServerIdentityChange = s.sdk.PendingServerKey()
+	dto.ChatContext = s.sdk.Chat().Context()
+	dto.Announcements = announcementsDTO(s.sdk.Sound().Announcements())
 	return dto
 }
 
 func (s *Service) ConnectionStats() ConnectionStatsDTO {
-	stats := s.client.ConnectionStats()
+	stats := s.sdk.Diag().Stats()
+	voice := stats.Voice
 	return ConnectionStatsDTO{
-		Voice: VoiceStatsDTO{ReceivedCopies: stats.Voice.ReceivedCopies, SizeDrops: stats.Voice.Drops.Size, ProtocolDrops: stats.Voice.Drops.Protocol,
-			Incoming:    VoiceDirectionDTO{Known: stats.Voice.RemoteKnown, Desired: stats.Voice.Remote.DesiredFrames, Allowed: stats.Voice.Remote.AllowedFrames, Actual: stats.Voice.RemoteActual, Reason: stats.Voice.Remote.Reason, Limited: stats.Voice.RemoteLimited, Restored: stats.Voice.Incoming.Restored, Late: stats.Voice.Incoming.Late, PLC: stats.Voice.Incoming.PLC},
-			Outgoing:    VoiceDirectionDTO{Known: connectionStatus(stats.Status) == "connected", Desired: stats.Voice.Local.DesiredFrames, Allowed: stats.Voice.Local.AllowedFrames, Actual: stats.Voice.Actual, Reason: stats.Voice.Local.Reason, Limited: stats.Voice.Limited, Restored: stats.Voice.Outgoing.Restored, Late: stats.Voice.Outgoing.Late},
-			BudgetDrops: stats.Voice.Drops.Budget, RepairBudgetDrops: stats.Voice.Drops.RepairBudget, QueueDrops: stats.Voice.Drops.Queue, WriteFailures: stats.Voice.Drops.Write,
+		Voice: VoiceStatsDTO{ReceivedCopies: voice.ReceivedCopies, SizeDrops: voice.Drops.Size, ProtocolDrops: voice.Drops.Protocol,
+			Incoming:    VoiceDirectionDTO(voice.Incoming),
+			Outgoing:    VoiceDirectionDTO(voice.Outgoing),
+			BudgetDrops: voice.Drops.Budget, RepairBudgetDrops: voice.Drops.RepairBudget, QueueDrops: voice.Drops.Queue, WriteFailures: voice.Drops.Write,
 		},
 		SessionID:              formatUint64(stats.SessionID),
 		Generation:             formatUint64(stats.Generation),
-		Status:                 connectionStatus(stats.Status),
+		Status:                 stats.Status,
 		PingMS:                 stats.PingMS,
 		PingVariationMS:        stats.PingVariationMS,
 		PingAvailable:          stats.PingAvailable,
@@ -171,7 +171,7 @@ func (s *Service) EventsAfter(sequence string) ([]ClientEventDTO, error) {
 	if err != nil {
 		return nil, err
 	}
-	events := s.client.EventsAfter(after)
+	events := s.sdk.Diag().Events(after)
 	result := make([]ClientEventDTO, 0, len(events))
 	for _, event := range events {
 		result = append(result, eventDTO(event))

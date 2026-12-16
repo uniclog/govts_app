@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/diag"
 )
 
 type ServerDTO struct {
@@ -162,7 +162,7 @@ type ClientViewDTO struct {
 	SoundCues        map[string]bool   `json:"soundCues"`
 	Announcements    AnnouncementsDTO  `json:"announcements"`
 
-	ServerIdentityChange *clientapp.ServerIdentityChange `json:"serverIdentityChange,omitempty"`
+	ServerIdentityChange *sdk.ServerKeyChange `json:"serverIdentityChange,omitempty"`
 }
 
 type ClientEventDTO struct {
@@ -173,98 +173,99 @@ type ClientEventDTO struct {
 	Revision string `json:"revision,omitempty"`
 }
 
-func viewDTO(view clientapp.ClientViewState, lastError string) ClientViewDTO {
+func viewDTO(state sdk.State, lastError string) ClientViewDTO {
 	// Numeric access levels reach the UI only for administrators; everyone
 	// else sees just whether a channel can be joined.
-	admin := view.Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) != 0
+	admin := state.Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) != 0
 	levelFor := func(level uint16) uint16 {
 		if admin {
 			return level
 		}
 		return 0
 	}
-	channels := make([]ChannelDTO, 0, len(view.Channels))
-	for _, channel := range view.Channels {
+	channels := make([]ChannelDTO, 0, len(state.Channels))
+	for _, channel := range state.Channels {
 		channels = append(channels, ChannelDTO{
-			ID:           formatUint64(uint64(channel.ID)),
-			ParentID:     formatUint64(uint64(channel.ParentID)),
+			ID:           formatUint64(channel.ID),
+			ParentID:     formatUint64(channel.ParentID),
 			Name:         channel.Name,
 			Topic:        channel.Topic,
 			Description:  channel.Description,
 			Position:     channel.Position,
 			MaxUsers:     channel.MaxUsers,
 			MinJoinLevel: levelFor(channel.MinJoinLevel),
-			CanJoin:      view.JoinLevel >= channel.MinJoinLevel,
-			Audio:        audioProfileDTO(channel.Audio),
+			CanJoin:      state.JoinLevel >= channel.MinJoinLevel,
+			Audio:        AudioProfileDTO(channel.Audio),
 		})
 	}
-	participants := make([]ParticipantDTO, 0, len(view.Participants))
-	for _, participant := range view.Participants {
+	participants := make([]ParticipantDTO, 0, len(state.Participants))
+	for _, participant := range state.Participants {
 		muted := participant.Muted
 		deafened := participant.Deafened
-		if participant.SessionID == view.SessionID {
-			muted = view.Muted
-			deafened = view.Deafened
+		if participant.Self {
+			muted = state.Audio.Muted
+			deafened = state.Audio.Deafened
 		}
 		participants = append(participants, ParticipantDTO{
 			SessionID:   formatUint64(participant.SessionID),
 			UserID:      strconv.FormatInt(participant.UserID, 10),
-			DisplayName: participant.DisplayName,
-			ChannelID:   formatUint64(uint64(participant.ChannelID)),
-			Speaking:    view.Speaking[participant.SessionID],
+			DisplayName: participant.Name,
+			ChannelID:   formatUint64(participant.ChannelID),
+			Speaking:    participant.Speaking,
 			Muted:       muted,
 			Deafened:    deafened,
 			Away:        participant.Away,
-			Local:       participant.SessionID == view.SessionID,
+			Local:       participant.Self,
 		})
 	}
-	streams := make([]ScreenStreamDTO, 0, len(view.ScreenStreams))
-	for _, stream := range view.ScreenStreams {
-		streams = append(streams, ScreenStreamDTO{ID: formatUint64(uint64(stream.ID)), OwnerSessionID: formatUint64(stream.OwnerSessionID), ChannelID: formatUint64(uint64(stream.ChannelID))})
+	streams := make([]ScreenStreamDTO, 0, len(state.ScreenStreams))
+	for _, stream := range state.ScreenStreams {
+		streams = append(streams, ScreenStreamDTO{ID: formatUint64(stream.ID), OwnerSessionID: formatUint64(stream.OwnerSessionID), ChannelID: formatUint64(stream.ChannelID)})
 	}
+	audio := state.Audio
 	return ClientViewDTO{
-		UserID:           strconv.FormatInt(view.UserID, 10),
-		ChatRevision:     formatUint64(view.ChatRevision),
-		ConnectionStatus: connectionStatus(view.ConnectionStatus),
+		UserID:           strconv.FormatInt(state.UserID, 10),
+		ChatRevision:     formatUint64(state.ChatRevision),
+		ConnectionStatus: string(state.Status),
 		LastError:        lastError,
-		Server:           ServerDTO{Name: view.ServerInfo.Name, Version: view.ServerInfo.Version, DefaultChannelID: defaultChannelID(view.ServerInfo.DefaultChannelID)},
-		Revision:         formatUint64(uint64(view.Revision)),
-		SessionID:        formatUint64(view.SessionID),
-		ChannelID:        formatUint64(uint64(view.ChannelID)),
-		CanKick:          view.Permissions&protocol.PrivilegeKick != 0,
-		CanBan:           view.Permissions&protocol.PrivilegeBan != 0,
-		CanDrag:          view.Permissions&protocol.PrivilegeDrag != 0,
+		Server:           ServerDTO{Name: state.Server.Name, Version: state.Server.Version, DefaultChannelID: defaultChannelID(state.Server.DefaultChannelID)},
+		Revision:         formatUint64(state.Revision),
+		SessionID:        formatUint64(state.SessionID),
+		ChannelID:        formatUint64(state.ChannelID),
+		CanKick:          state.Permissions&protocol.PrivilegeKick != 0,
+		CanBan:           state.Permissions&protocol.PrivilegeBan != 0,
+		CanDrag:          state.Permissions&protocol.PrivilegeDrag != 0,
 		CanAdmin:         admin,
-		IsOwner:          view.Permissions&protocol.PrivilegeOwner != 0,
-		JoinLevel:        levelFor(view.JoinLevel),
-		SnapshotFresh:    view.SnapshotFresh,
+		IsOwner:          state.Permissions&protocol.PrivilegeOwner != 0,
+		JoinLevel:        levelFor(state.JoinLevel),
+		SnapshotFresh:    state.Fresh,
 		Channels:         channels,
 		Participants:     participants,
 		ScreenStreams:    streams,
 		Audio: AudioStateDTO{
-			Muted:              view.Muted,
-			Deafened:           view.Deafened,
-			CaptureAvailable:   view.CaptureAvailable,
-			RNNoiseEnabled:     view.RNNoiseEnabled,
-			RNNoiseSensitivity: view.RNNoiseSensitivity,
-			MicrophoneGain:     view.MicrophoneGain,
-			VADEnabled:         view.VADEnabled,
-			VADMode:            view.VADMode,
-			VADSensitivity:     view.VADSensitivity,
-			VADOpen:            view.VADOpen,
+			Muted:              audio.Muted,
+			Deafened:           audio.Deafened,
+			CaptureAvailable:   audio.CaptureAvailable,
+			RNNoiseEnabled:     audio.NoiseSuppression,
+			RNNoiseSensitivity: audio.NoiseStrength,
+			MicrophoneGain:     audio.MicrophoneGain,
+			VADEnabled:         audio.VADEnabled,
+			VADMode:            audio.VADMode,
+			VADSensitivity:     audio.VADSensitivity,
+			VADOpen:            audio.VADOpen,
 		},
-		SoundPack:    view.SoundPack,
-		SoundVolume:  view.SoundVolume,
-		MuteOnAway:   view.MuteOnAway,
-		DeafenOnAway: view.DeafenOnAway,
-		SoundCues:    view.SoundCues,
+		SoundPack:    audio.SoundPack,
+		SoundVolume:  audio.SoundVolume,
+		MuteOnAway:   audio.MuteOnAway,
+		DeafenOnAway: audio.DeafenOnAway,
+		SoundCues:    audio.SoundCues,
 	}
 }
 
-func eventDTO(event clientapp.ClientEvent) ClientEventDTO {
+func eventDTO(event diag.Event) ClientEventDTO {
 	dto := ClientEventDTO{
 		Sequence: formatUint64(event.Sequence),
-		Time:     event.Time.UTC().Format(time.RFC3339Nano),
+		Time:     time.UnixMilli(event.TimeMS).UTC().Format(time.RFC3339Nano),
 		Kind:     event.Kind,
 		Message:  event.Message,
 	}
@@ -274,49 +275,12 @@ func eventDTO(event clientapp.ClientEvent) ClientEventDTO {
 	return dto
 }
 
-func audioProfileDTO(profile domain.AudioProfile) AudioProfileDTO {
-	codec := "unknown"
-	if profile.Codec == domain.AudioCodecOpus {
-		codec = "opus"
-	}
-	application := "unknown"
-	switch profile.Application {
-	case domain.OpusApplicationAudio:
-		application = "audio"
-	case domain.OpusApplicationVoIP:
-		application = "voip"
-	}
-	return AudioProfileDTO{
-		Codec:           codec,
-		SampleRate:      profile.SampleRate,
-		Channels:        profile.Channels,
-		FrameDurationMS: profile.FrameDurationMS,
-		Bitrate:         profile.Bitrate,
-		Application:     application,
-	}
-}
-
 func audioDeviceDTOs(devices []audio.DeviceInfo) []AudioDeviceDTO {
 	result := make([]AudioDeviceDTO, 0, len(devices))
 	for _, device := range devices {
 		result = append(result, AudioDeviceDTO{ID: device.ID, Name: device.Name, IsDefault: device.IsDefault})
 	}
 	return result
-}
-
-func connectionStatus(status clientapp.ConnectionStatus) string {
-	switch status {
-	case clientapp.ConnectionConnecting:
-		return "connecting"
-	case clientapp.ConnectionConnected:
-		return "connected"
-	case clientapp.ConnectionReconnecting:
-		return "reconnecting"
-	case clientapp.ConnectionDisconnected:
-		return "disconnected"
-	default:
-		return "unknown"
-	}
 }
 
 func formatUint64(value uint64) string { return strconv.FormatUint(value, 10) }
@@ -335,9 +299,9 @@ func parseUint64(value, field string, allowZero bool) (uint64, error) {
 	return parsed, nil
 }
 
-func defaultChannelID(id domain.ChannelID) string {
+func defaultChannelID(id uint64) string {
 	if id == 0 {
 		return ""
 	}
-	return formatUint64(uint64(id))
+	return formatUint64(id)
 }

@@ -4,14 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	voiceclient "uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/admin"
 )
 
 func TestViewDTOExposesLevelsToAdministratorsOnly(t *testing.T) {
-	channels := []domain.Channel{{ID: 2, Name: "private", MinJoinLevel: 25, Audio: domain.DefaultAudioProfile()}}
+	channels := []sdk.Channel{{ID: 2, Name: "private", MinJoinLevel: 25}}
 	for _, item := range []struct {
 		name         string
 		privileges   uint8
@@ -21,7 +20,7 @@ func TestViewDTOExposesLevelsToAdministratorsOnly(t *testing.T) {
 		{"administrator", protocol.PrivilegeAdmin, true, false},
 		{"owner", protocol.PrivilegeOwner, true, true},
 	} {
-		dto := viewDTO(voiceclient.ClientViewState{JoinLevel: 24, Permissions: item.privileges, Channels: channels}, "")
+		dto := viewDTO(sdk.State{JoinLevel: 24, Permissions: item.privileges, Channels: channels}, "")
 		if dto.CanAdmin != item.admin || dto.IsOwner != item.owner {
 			t.Errorf("%s: canAdmin=%t isOwner=%t", item.name, dto.CanAdmin, dto.IsOwner)
 		}
@@ -107,11 +106,11 @@ func TestAdminChannelConversion(t *testing.T) {
 }
 
 func TestServerDTOCarriesDefaultChannel(t *testing.T) {
-	dto := viewDTO(voiceclient.ClientViewState{ServerInfo: domain.ServerInfo{Name: "s", DefaultChannelID: 7}}, "")
+	dto := viewDTO(sdk.State{Server: sdk.ServerInfo{Name: "s", DefaultChannelID: 7}}, "")
 	if dto.Server.DefaultChannelID != "7" {
 		t.Fatalf("server DTO = %+v", dto.Server)
 	}
-	if empty := viewDTO(voiceclient.ClientViewState{}, ""); empty.Server.DefaultChannelID != "" {
+	if empty := viewDTO(sdk.State{}, ""); empty.Server.DefaultChannelID != "" {
 		t.Fatalf("empty server DTO = %+v", empty.Server)
 	}
 }

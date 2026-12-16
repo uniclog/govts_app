@@ -20,6 +20,8 @@ import (
 
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/chat"
+	"uniclog.io/sonoryx/sdk/servers"
+	"uniclog.io/sonoryx/sdk/voice"
 )
 
 // operationTimeout bounds a request to the server made from the app.
@@ -46,7 +48,7 @@ type KeyStore interface {
 type Listener interface {
 	// OnStateChanged receives sdk.State as JSON.
 	OnStateChanged(stateJSON string)
-	// OnEvent receives one sdk.Event (an event log entry) as JSON.
+	// OnEvent receives one diag.Event (an event log entry) as JSON.
 	OnEvent(eventJSON string)
 	// OnMemberJoined receives sdk.MemberEvent as JSON: someone else entered
 	// the local channel.
@@ -106,7 +108,7 @@ func NewClient(dataDir string, audio AudioDevice, keys KeyStore, listener Listen
 
 func (c *Client) listen(ctx context.Context, listener Listener) {
 	states, stopStates := c.sdk.Subscribe(ctx)
-	events, stopEvents := c.sdk.SubscribeEvents(ctx)
+	events, stopEvents := c.sdk.Diag().SubscribeEvents(ctx)
 	members, stopMembers := c.sdk.SubscribeMembers(ctx)
 	files, stopFiles := c.sdk.Files().Subscribe(ctx)
 	c.wg.Add(4)
@@ -140,7 +142,7 @@ func (c *Client) listen(ctx context.Context, listener Listener) {
 		var last uint64
 		var announcedKey string
 		for range events {
-			for _, event := range c.sdk.Events(last) {
+			for _, event := range c.sdk.Diag().Events(last) {
 				last = event.Sequence
 				listener.OnEvent(toJSON(event))
 			}
@@ -186,10 +188,10 @@ func timeout() (context.Context, context.CancelFunc) {
 func Version() string { return sdk.Version() }
 
 // NoiseSuppressionAvailable reports whether this build carries RNNoise.
-func NoiseSuppressionAvailable() bool { return sdk.NoiseSuppressionAvailable() }
+func NoiseSuppressionAvailable() bool { return voice.NoiseSuppressionAvailable() }
 
 // ValidateServerAddress checks "IP" or "IP:port" as Connect parses it.
-func ValidateServerAddress(server string) error { return sdk.ValidateServerAddress(server) }
+func ValidateServerAddress(server string) error { return servers.Validate(server) }
 
 // Connect starts connecting and returns at once; OnStateChanged reports the
 // progress and LastError why a connection ended. An empty name uses the
@@ -234,11 +236,11 @@ func (c *Client) SetMicrophoneAvailable(available bool) { c.audio.setCaptureAvai
 // State returns sdk.State as JSON.
 func (c *Client) State() string { return toJSON(c.sdk.State()) }
 
-// Stats returns sdk.ConnectionStats as JSON.
-func (c *Client) Stats() string { return toJSON(c.sdk.Stats()) }
+// Stats returns diag.Stats as JSON.
+func (c *Client) Stats() string { return toJSON(c.sdk.Diag().Stats()) }
 
-// AudioMeter returns sdk.AudioMeter as JSON; poll it for a level indicator.
-func (c *Client) AudioMeter() string { return toJSON(c.sdk.AudioMeter()) }
+// AudioMeter returns diag.AudioMeter as JSON; poll it for a level indicator.
+func (c *Client) AudioMeter() string { return toJSON(c.sdk.Diag().AudioMeter()) }
 
 // LastError is why the last connection ended, or "".
 func (c *Client) LastError() string { return c.sdk.LastError() }
@@ -268,13 +270,13 @@ func (c *Client) JoinChannel(channelID string) error {
 	return c.sdk.JoinChannel(ctx, id)
 }
 
-func (c *Client) SetMuted(muted bool) error       { return c.sdk.SetMuted(muted) }
-func (c *Client) SetDeafened(deafened bool) error { return c.sdk.SetDeafened(deafened) }
+func (c *Client) SetMuted(muted bool) error       { return c.sdk.Voice().SetMuted(muted) }
+func (c *Client) SetDeafened(deafened bool) error { return c.sdk.Voice().SetDeafened(deafened) }
 
 func (c *Client) SetAway(away bool) error {
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.SetAway(ctx, away)
+	return c.sdk.Voice().SetAway(ctx, away)
 }
 
 func (c *Client) Wake(sessionID string) error {
@@ -284,7 +286,7 @@ func (c *Client) Wake(sessionID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.Wake(ctx, id)
+	return c.sdk.Voice().Wake(ctx, id)
 }
 
 func (c *Client) Kick(sessionID string) error {
@@ -294,7 +296,7 @@ func (c *Client) Kick(sessionID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.Kick(ctx, id)
+	return c.sdk.Admin().Kick(ctx, id)
 }
 
 func (c *Client) Ban(sessionID string) error {
@@ -304,7 +306,7 @@ func (c *Client) Ban(sessionID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.Ban(ctx, id)
+	return c.sdk.Admin().Ban(ctx, id)
 }
 
 func (c *Client) Move(sessionID, channelID string) error {
@@ -318,7 +320,7 @@ func (c *Client) Move(sessionID, channelID string) error {
 	}
 	ctx, cancel := timeout()
 	defer cancel()
-	return c.sdk.Move(ctx, session, channel)
+	return c.sdk.Admin().Move(ctx, session, channel)
 }
 
 func (c *Client) SetParticipantVolume(sessionID string, volume float32) error {
@@ -326,21 +328,25 @@ func (c *Client) SetParticipantVolume(sessionID string, volume float32) error {
 	if err != nil {
 		return err
 	}
-	return c.sdk.SetParticipantVolume(id, volume)
+	return c.sdk.Voice().SetParticipantVolume(id, volume)
 }
 
-func (c *Client) SetNoiseSuppression(enabled bool)      { c.sdk.SetNoiseSuppression(enabled) }
-func (c *Client) SetNoiseStrength(value float32) error  { return c.sdk.SetNoiseStrength(value) }
-func (c *Client) SetMicrophoneGain(value float32) error { return c.sdk.SetMicrophoneGain(value) }
-func (c *Client) SetVADEnabled(enabled bool)            { c.sdk.SetVADEnabled(enabled) }
-func (c *Client) SetVADMode(mode string) error          { return c.sdk.SetVADMode(mode) }
-func (c *Client) SetVADSensitivity(value float32) error { return c.sdk.SetVADSensitivity(value) }
-func (c *Client) SetSoundPack(id string) error          { return c.sdk.SetSoundPack(id) }
-func (c *Client) SetSoundVolume(value float32) error    { return c.sdk.SetSoundVolume(value) }
-func (c *Client) SetSoundCue(id string, on bool) error  { return c.sdk.SetSoundCue(id, on) }
-func (c *Client) SetMuteOnAway(value bool)              { c.sdk.SetMuteOnAway(value) }
-func (c *Client) SetDeafenOnAway(value bool)            { c.sdk.SetDeafenOnAway(value) }
-func (c *Client) SetVoiceReserveKiB(value int) error    { return c.sdk.SetVoiceReserveKiB(value) }
+func (c *Client) SetNoiseSuppression(enabled bool)     { c.sdk.Voice().SetNoiseSuppression(enabled) }
+func (c *Client) SetNoiseStrength(value float32) error { return c.sdk.Voice().SetNoiseStrength(value) }
+func (c *Client) SetMicrophoneGain(value float32) error {
+	return c.sdk.Voice().SetMicrophoneGain(value)
+}
+func (c *Client) SetVADEnabled(enabled bool)   { c.sdk.Voice().SetVADEnabled(enabled) }
+func (c *Client) SetVADMode(mode string) error { return c.sdk.Voice().SetVADMode(mode) }
+func (c *Client) SetVADSensitivity(value float32) error {
+	return c.sdk.Voice().SetVADSensitivity(value)
+}
+func (c *Client) SetSoundPack(id string) error         { return c.sdk.Sound().SetPack(id) }
+func (c *Client) SetSoundVolume(value float32) error   { return c.sdk.Sound().SetVolume(value) }
+func (c *Client) SetSoundCue(id string, on bool) error { return c.sdk.Sound().SetCue(id, on) }
+func (c *Client) SetMuteOnAway(value bool)             { c.sdk.Voice().SetMuteOnAway(value) }
+func (c *Client) SetDeafenOnAway(value bool)           { c.sdk.Voice().SetDeafenOnAway(value) }
+func (c *Client) SetVoiceReserveKiB(value int) error   { return c.sdk.Voice().SetVoiceReserveKiB(value) }
 
 // ChatContext identifies server and account for a chat cache; see
 // chat.Request.Context.

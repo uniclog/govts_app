@@ -63,7 +63,7 @@ func main() {
 
 	desktopAudio := nativeaudio.NewController(log.Default())
 	// The SDK owns the client, settings.json and the file queue; the desktop
-	// keeps the core for native audio, hotkeys and windows.
+	// hands its own audio devices the preview hooks they need.
 	host, err := sdkhost.Open(sdkhost.Config{
 		DataDir: filepath.Join(configDir, "Sonoryx"), Audio: desktopAudio,
 		OnConnectionEnded: desktopAudio.SyncPreview, Logger: log.Default(),
@@ -72,11 +72,10 @@ func main() {
 		log.Fatalf("create client: %v", err)
 	}
 	sdkClient := host.Client.(*sdk.Client)
-	client := host.Core
-	desktopAudio.AttachPipeline(client)
-	service := wailsui.NewService(client)
+	desktopAudio.AttachPipeline(host.Preview)
+	service := wailsui.NewService(sdkClient)
 	wailsui.ConfigureAudio(service, desktopAudio)
-	updates := clientupdate.New(filepath.Join(configDir, "Sonoryx"), func() bool { return string(client.Snapshot().ConnectionStatus) == "connected" })
+	updates := clientupdate.New(filepath.Join(configDir, "Sonoryx"), func() bool { return sdkClient.State().Status == sdk.StatusConnected })
 	// After ConfigureAudio: the saved audio devices go to the controller.
 	if err := wailsui.Attach(service, host); err != nil {
 		log.Printf("load settings: %v", err)
@@ -132,7 +131,7 @@ func main() {
 	}
 
 	bridgeCtx, cancelBridge := context.WithCancel(context.Background())
-	stopBridge := wailsui.StartEventBridge(bridgeCtx, app, client)
+	stopBridge := wailsui.StartEventBridge(bridgeCtx, app, sdkClient)
 	stopServerStatus := wailsui.ConfigureServerStatuses(app, service)
 	wailsui.StartHotkeys(service)
 	var shutdownOnce sync.Once
@@ -162,7 +161,7 @@ func main() {
 	}
 	app.OnShutdown(shutdown)
 
-	window.Install(app, client, service, fmt.Sprintf("SRX %s", applicationVersion()), desktopassets.Logo)
+	window.Install(app, sdkClient, service, fmt.Sprintf("SRX %s", applicationVersion()), desktopassets.Logo)
 	wailsui.ConfigureHotkeyNotifications(service,
 		window.Hidden,
 		func(title, body string) error {

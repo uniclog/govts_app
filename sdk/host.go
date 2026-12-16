@@ -16,8 +16,8 @@ import (
 func init() { sdkhost.Register(openHosted) }
 
 // openHosted builds a client for an application of this repository: its own
-// audio backend, the seed file the desktop has always used, and the core and
-// settings handed back for what the public API leaves out.
+// audio backend, the seed file the desktop has always used, and the settings
+// file and the preview hooks of that backend handed back.
 func openHosted(config sdkhost.Config) (*sdkhost.Host, error) {
 	if config.DataDir == "" {
 		return nil, errors.New("sdkhost: DataDir is required")
@@ -28,14 +28,14 @@ func openHosted(config sdkhost.Config) (*sdkhost.Host, error) {
 	if config.Logger == nil {
 		config.Logger = log.New(io.Discard, "", 0)
 	}
-	client := newClient(config.DataDir, config.Logger, clientcore.Options{
+	client := newClient(config.DataDir, config.Logger, nil, clientcore.Options{
 		Audio:             config.Audio,
 		Logger:            config.Logger,
 		OnConnectionEnded: config.OnConnectionEnded,
 		IdentityPath:      filepath.Join(config.DataDir, "client.seed"),
 		PinsPath:          filepath.Join(config.DataDir, "voice-pins.json"),
 	})
-	return &sdkhost.Host{Client: client, Core: client.core, Settings: hostStore{client.profile}}, nil
+	return &sdkhost.Host{Client: client, Preview: client.core, Settings: hostStore{client.profile}}, nil
 }
 
 // hostStore writes the host's own fields at once.

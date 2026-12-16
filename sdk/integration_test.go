@@ -85,7 +85,7 @@ func TestClientsConnectChatAndRoam(t *testing.T) {
 		t.Fatalf("history = %+v", page.Messages)
 	}
 
-	if err := bob.SetMuted(true); err != nil {
+	if err := bob.Voice().SetMuted(true); err != nil {
 		t.Fatal(err)
 	}
 	waitState(ctx, t, alice, func(s State) bool {

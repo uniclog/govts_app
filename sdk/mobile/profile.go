@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/servers"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 // Preferences returns sdk.Preferences as JSON. The client keeps them in
@@ -21,35 +22,35 @@ func (c *Client) SetDisplayName(name string) error { return c.sdk.SetDisplayName
 // SetLocale saves the interface language (ru, en, ky, …).
 func (c *Client) SetLocale(locale string) error { return c.sdk.SetLocale(locale) }
 
-// SetAnnouncements takes sdk.Announcements as JSON.
+// SetAnnouncements takes sound.Announcements as JSON.
 func (c *Client) SetAnnouncements(announcementsJSON string) error {
-	var value sdk.Announcements
+	var value sound.Announcements
 	if err := json.Unmarshal([]byte(announcementsJSON), &value); err != nil {
 		return err
 	}
-	return c.sdk.SetAnnouncements(value)
+	return c.sdk.Sound().SetAnnouncements(value)
 }
 
 // SetRememberVolumes turns saving of participant volumes on or off.
-func (c *Client) SetRememberVolumes(remember bool) { c.sdk.SetRememberVolumes(remember) }
+func (c *Client) SetRememberVolumes(remember bool) { c.sdk.Voice().SetRememberVolumes(remember) }
 
-// Servers returns the server history, []sdk.RecentServer, as JSON.
-func (c *Client) Servers() string { return toJSON(c.sdk.Servers()) }
+// Servers returns the server history, []servers.Server, as JSON.
+func (c *Client) Servers() string { return toJSON(c.sdk.Servers().List()) }
 
 func (c *Client) SetServerFavorite(address string, favorite bool) error {
-	return c.sdk.SetServerFavorite(address, favorite)
+	return c.sdk.Servers().SetFavorite(address, favorite)
 }
 
 func (c *Client) SetServerAlias(address, alias string) error {
-	return c.sdk.SetServerAlias(address, alias)
+	return c.sdk.Servers().SetAlias(address, alias)
 }
 
-func (c *Client) DeleteServer(address string) error { return c.sdk.DeleteServer(address) }
+func (c *Client) DeleteServer(address string) error { return c.sdk.Servers().Delete(address) }
 
-// QueryServer returns sdk.ServerStatus as JSON within two seconds, without
+// QueryServer returns servers.Status as JSON within two seconds, without
 // connecting. Call it off the UI thread.
 func QueryServer(address string) (string, error) {
-	status, err := sdk.QueryServer(context.Background(), address)
+	status, err := servers.Query(context.Background(), address)
 	if err != nil {
 		return "", err
 	}
@@ -57,4 +58,4 @@ func QueryServer(address string) (string, error) {
 }
 
 // SoundCues returns the cue IDs of SetSoundCue as a JSON array.
-func SoundCues() string { return toJSON(sdk.SoundCues()) }
+func SoundCues() string { return toJSON(sound.Cues()) }

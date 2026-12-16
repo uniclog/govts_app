@@ -9,6 +9,6 @@ func (s *Service) RememberParticipantVolumes() bool {
 }
 
 func (s *Service) SetRememberParticipantVolumes(value bool) error {
-	s.sdk.SetRememberVolumes(value)
+	s.sdk.Voice().SetRememberVolumes(value)
 	return nil
 }

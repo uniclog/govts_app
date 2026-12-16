@@ -4,10 +4,9 @@ import (
 	"errors"
 	"strings"
 
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/serverstatus"
-	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/servers"
 )
 
 // The SDK keeps the server history: it adds a server once a connection to
@@ -24,7 +23,7 @@ var errServerNotInHistory = errors.New("сервер отсутствует в �
 // historyError gives the frontend's message for a server missing from the
 // history.
 func historyError(err error) error {
-	if errors.Is(err, sdk.ErrUnknownServer) {
+	if errors.Is(err, servers.ErrUnknown) {
 		return errServerNotInHistory
 	}
 	return err
@@ -33,15 +32,15 @@ func historyError(err error) error {
 func (s *Service) RecentServers() []RecentServerDTO {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	view := viewDTO(s.client.Snapshot(), s.client.LastError())
+	view := viewDTO(s.sdk.State(), s.sdk.LastError())
 	s.settingsMu.RLock()
-	endpoint, _ := clientapp.ParseServerEndpoint(s.serverAddress)
+	endpoint, _ := servers.Parse(s.serverAddress)
 	s.settingsMu.RUnlock()
-	servers := s.sdk.Servers()
-	result := make([]RecentServerDTO, 0, len(servers))
-	for _, entry := range servers {
+	history := s.sdk.Servers().List()
+	result := make([]RecentServerDTO, 0, len(history))
+	for _, entry := range history {
 		server := clientsettings.RecentServer{Address: entry.Address, Alias: entry.Alias, Version: entry.Version, Favorite: entry.Favorite, LastVisited: entry.LastVisitedMS}
-		address, err := clientapp.ParseServerEndpoint(server.Address)
+		address, err := servers.Parse(server.Address)
 		status := serverstatus.Status{Status: "unknown"}
 		if s.serverStatus != nil {
 			status = s.serverStatus.Snapshot(address)
@@ -72,17 +71,17 @@ func (s *Service) RecentServers() []RecentServerDTO {
 func (s *Service) SetServerFavorite(address string, favorite bool) error {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	return historyError(s.sdk.SetServerFavorite(address, favorite))
+	return historyError(s.sdk.Servers().SetFavorite(address, favorite))
 }
 
 func (s *Service) DeleteRecentServer(address string) error {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	if err := s.sdk.DeleteServer(address); err != nil {
+	if err := s.sdk.Servers().Delete(address); err != nil {
 		return historyError(err)
 	}
 	if s.serverStatus != nil {
-		endpoint, _ := clientapp.ParseServerEndpoint(address)
+		endpoint, _ := servers.Parse(address)
 		s.serverStatus.Forget(endpoint)
 	}
 	return nil
@@ -95,22 +94,22 @@ func (s *Service) SetServerAlias(address, alias string) error {
 	}
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	return historyError(s.sdk.SetServerAlias(address, alias))
+	return historyError(s.sdk.Servers().SetAlias(address, alias))
 }
 
 func (s *Service) ReconnectServer(address string) error {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	endpoint, err := clientapp.ParseServerEndpoint(strings.TrimSpace(address))
+	endpoint, err := servers.Parse(strings.TrimSpace(address))
 	if err != nil {
 		return err
 	}
-	view := viewDTO(s.client.Snapshot(), s.client.LastError())
+	view := viewDTO(s.sdk.State(), s.sdk.LastError())
 	if view.ConnectionStatus != "connected" {
 		return errors.New("дождитесь подключения к серверу")
 	}
 	found := false
-	for _, server := range s.sdk.Servers() {
+	for _, server := range s.sdk.Servers().List() {
 		if server.Address == endpoint.String() {
 			found = true
 			break
@@ -120,7 +119,7 @@ func (s *Service) ReconnectServer(address string) error {
 		return errServerNotInHistory
 	}
 	s.settingsMu.RLock()
-	current, _ := clientapp.ParseServerEndpoint(s.serverAddress)
+	current, _ := servers.Parse(s.serverAddress)
 	skipHistory := s.skipServerHistory
 	s.settingsMu.RUnlock()
 	if current == endpoint {

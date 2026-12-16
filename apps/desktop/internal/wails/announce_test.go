@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"uniclog.io/sonoryx/internal/soundprefs"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
@@ -20,14 +20,14 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	if err := first.SetLocale("en"); err != nil {
 		t.Fatal(err)
 	}
-	if got := first.client.Announcements().Language; got != "en" {
+	if got := first.sdk.Sound().SpokenLanguage(); got != "en" {
 		t.Fatalf("automatic language did not follow the interface: %q", got)
 	}
 	closeHostedService(t, first)
 
 	second := newHostedService(t, dir)
-	want := soundprefs.Announcements{Join: true, Away: true, Voice: "male", Language: "en"}
-	if got := second.client.Announcements(); got != want {
+	want := sound.Announcements{Join: true, Away: true, Voice: "male"}
+	if got := second.sdk.Sound().Announcements(); got != want || second.sdk.Sound().SpokenLanguage() != "en" {
 		t.Fatalf("restored = %+v, want %+v", got, want)
 	}
 	if got := second.Snapshot().Announcements; got.Language != "" || got.Leave || got.Returned {
@@ -40,7 +40,7 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	if err := second.SetLocale("ru"); err != nil {
 		t.Fatal(err)
 	}
-	if got := second.client.Announcements().Language; got != "ky" {
+	if got := second.sdk.Sound().SpokenLanguage(); got != "ky" {
 		t.Fatalf("an explicit language changed with the interface: %q", got)
 	}
 }
@@ -51,8 +51,8 @@ func TestSavedAnnouncementsRepairUnknownValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newHostedService(t, dir)
-	want := soundprefs.Announcements{Leave: true, Voice: "female", Language: "ru"}
-	if got := s.client.Announcements(); got != want {
+	want := sound.Announcements{Leave: true, Voice: "female"}
+	if got := s.sdk.Sound().Announcements(); got.Join != want.Join || got.Leave != want.Leave || got.Voice != want.Voice || s.sdk.Sound().SpokenLanguage() != "ru" {
 		t.Fatalf("restored = %+v, want %+v", got, want)
 	}
 }

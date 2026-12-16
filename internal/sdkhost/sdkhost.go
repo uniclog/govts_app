@@ -1,20 +1,26 @@
 // Package sdkhost lets the applications of this repository build their
 // client on package sdk while keeping what the public API leaves out: their
-// own audio backend, the client core for platform features (native audio
-// previews, hotkeys, windows) and the whole settings file, including fields
-// only they use.
+// own audio backend, the hooks that backend needs for device previews, and
+// the whole settings file, including fields only they use. It hands out no
+// client core: everything else goes through the *sdk.Client.
 //
 // Package sdk registers the constructor when it is linked; import sdk
 // alongside this package.
 package sdkhost
 
 import (
+	"context"
 	"errors"
 	"log"
 
-	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/clientsettings"
 )
+
+// AudioBackend opens the devices of one voice session.
+type AudioBackend interface {
+	NewSession() audio.Session
+}
 
 // Config sets up a hosted client.
 type Config struct {
@@ -22,7 +28,7 @@ type Config struct {
 	// file-queue.json, in the formats the desktop has always used.
 	DataDir string
 	// Audio may be nil for a client without sound, as in tests.
-	Audio             clientcore.AudioBackend
+	Audio             AudioBackend
 	OnConnectionEnded func()
 	Logger            *log.Logger
 }
@@ -36,11 +42,25 @@ type SettingsStore interface {
 	Update(change func(*clientsettings.Settings)) error
 }
 
+// PreviewPipeline is what a native audio backend needs from the client to
+// test the microphone and play sound previews on its own devices.
+type PreviewPipeline interface {
+	AudioConnectionState() (active, connected, captureAvailable bool)
+	RunMicrophonePreview(context.Context, func(audio.CodecConfig) (audio.Recorder, error)) error
+	SetMonitor(func([]int16))
+	SoundPreviewSettings() (string, float32)
+	PlaySoundPreviewInSession(context.Context, string) bool
+	RenderSoundPreview(string, float32) [][]int16
+	PlayAnnouncementPreviewInSession(context.Context) bool
+	RenderAnnouncementPreview() [][]int16
+	LogAudioDeviceChange()
+}
+
 // Host is a hosted client.
 type Host struct {
 	// Client is the *sdk.Client.
 	Client   any
-	Core     *clientcore.App
+	Preview  PreviewPipeline
 	Settings SettingsStore
 }
 

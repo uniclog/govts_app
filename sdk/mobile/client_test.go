@@ -10,6 +10,7 @@ import (
 
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/chat"
+	"uniclog.io/sonoryx/sdk/diag"
 	"uniclog.io/sonoryx/sdk/internal/sdktest"
 )
 
@@ -152,7 +153,7 @@ func (k *memoryKeys) SaveSeed(seed []byte) error {
 
 type recordingListener struct {
 	states chan sdk.State
-	events chan sdk.Event
+	events chan diag.Event
 }
 
 func (l *recordingListener) OnStateChanged(stateJSON string) {
@@ -166,7 +167,7 @@ func (l *recordingListener) OnStateChanged(stateJSON string) {
 }
 
 func (l *recordingListener) OnEvent(eventJSON string) {
-	var event sdk.Event
+	var event diag.Event
 	if err := json.Unmarshal([]byte(eventJSON), &event); err == nil {
 		select {
 		case l.events <- event:
@@ -183,7 +184,7 @@ func TestMobileClientConnectsAndChats(t *testing.T) {
 	server := sdktest.StartServer(t)
 	device := &fakeDevice{}
 	keys := &memoryKeys{}
-	listener := &recordingListener{states: make(chan sdk.State, 64), events: make(chan sdk.Event, 64)}
+	listener := &recordingListener{states: make(chan sdk.State, 64), events: make(chan diag.Event, 64)}
 	client, err := NewClient(t.TempDir(), device, keys, listener)
 	if err != nil {
 		t.Fatal(err)

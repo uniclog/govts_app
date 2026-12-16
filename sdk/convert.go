@@ -4,6 +4,7 @@ import (
 	"maps"
 
 	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/domain"
 )
 
 func statusFrom(status clientcore.ConnectionStatus) ConnectionStatus {
@@ -19,6 +20,24 @@ func statusFrom(status clientcore.ConnectionStatus) ConnectionStatus {
 	}
 }
 
+func channelAudio(profile domain.AudioProfile) ChannelAudio {
+	codec := "unknown"
+	if profile.Codec == domain.AudioCodecOpus {
+		codec = "opus"
+	}
+	application := "unknown"
+	switch profile.Application {
+	case domain.OpusApplicationAudio:
+		application = "audio"
+	case domain.OpusApplicationVoIP:
+		application = "voip"
+	}
+	return ChannelAudio{
+		Codec: codec, SampleRate: profile.SampleRate, Channels: profile.Channels,
+		FrameDurationMS: profile.FrameDurationMS, Bitrate: profile.Bitrate, Application: application,
+	}
+}
+
 func (c *Client) stateFrom(view clientcore.ClientViewState) State {
 	state := State{
 		Status: statusFrom(view.ConnectionStatus),
@@ -28,6 +47,7 @@ func (c *Client) stateFrom(view clientcore.ClientViewState) State {
 			DefaultChannelID: uint64(view.ServerInfo.DefaultChannelID),
 		},
 		Revision:      uint64(view.Revision),
+		Fresh:         view.SnapshotFresh,
 		SessionID:     view.SessionID,
 		UserID:        view.UserID,
 		ChannelID:     uint64(view.ChannelID),
@@ -59,6 +79,7 @@ func (c *Client) stateFrom(view clientcore.ClientViewState) State {
 		state.Channels = append(state.Channels, Channel{
 			ID: uint64(ch.ID), ParentID: uint64(ch.ParentID), Name: ch.Name, Topic: ch.Topic,
 			Description: ch.Description, Position: ch.Position, MaxUsers: ch.MaxUsers, MinJoinLevel: ch.MinJoinLevel,
+			Audio: channelAudio(ch.Audio),
 		})
 	}
 	for _, p := range view.Participants {

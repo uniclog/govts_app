@@ -236,3 +236,7 @@ func (c *Client) StopSharing(ctx context.Context, streamID uint64) error {
 	}
 	return c.core.StopScreen(ctx, session, wire.FormatID(streamID), pin)
 }
+
+// Context names the connected server for media checks: it changes with the
+// server, not with the account. Pass it back to compare after a dialog.
+func (c *Client) Context() string { return c.core.ChatContext() }
