@@ -2,14 +2,16 @@ package wailsui
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"strings"
 
 	"uniclog.io/sonoryx/internal/auth"
 	"uniclog.io/sonoryx/internal/domain"
-	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk/admin"
 )
+
+// Administration goes through the SDK's typed requests. The DTOs keep the
+// frontend's shape: IDs as strings, permissions as flags.
 
 type AdminAccountDTO struct {
 	ID          string `json:"id"`
@@ -45,38 +47,35 @@ type AdminAuditPageDTO struct {
 	Next    string               `json:"next"`
 }
 
-func adminAccountDTO(a protocol.AdminAccount) AdminAccountDTO {
+func adminAccountDTO(a admin.Account) AdminAccountDTO {
 	return AdminAccountDTO{
 		ID:          formatUint64(a.ID),
 		Name:        a.Name,
-		Fingerprint: hex.EncodeToString(a.Fingerprint[:]),
+		Fingerprint: a.Fingerprint,
 		JoinLevel:   a.JoinLevel,
-		Kick:        a.Permissions&protocol.PrivilegeKick != 0,
-		Ban:         a.Permissions&protocol.PrivilegeBan != 0,
-		Drag:        a.Permissions&protocol.PrivilegeDrag != 0,
-		Admin:       a.Permissions&protocol.PrivilegeAdmin != 0,
-		Owner:       a.Flags&protocol.AdminAccountOwner != 0,
-		Banned:      a.Flags&protocol.AdminAccountBanned != 0,
-		Online:      a.Flags&protocol.AdminAccountOnline != 0,
+		Kick:        a.Permissions&admin.PermissionKick != 0,
+		Ban:         a.Permissions&admin.PermissionBan != 0,
+		Drag:        a.Permissions&admin.PermissionDrag != 0,
+		Admin:       a.Permissions&admin.PermissionAdmin != 0,
+		Owner:       a.Owner,
+		Banned:      a.Banned,
+		Online:      a.Online,
 		BanReason:   a.BanReason,
 	}
 }
 
-func (s *Service) administer(request protocol.AdminRequest) (protocol.AdminResponse, error) {
+// administer runs one request with the operation timeout.
+func administer[T any](run func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return s.client.Administer(ctx, request)
+	return run(ctx)
 }
 
-func (s *Service) administerAccount(request protocol.AdminRequest) (AdminAccountDTO, error) {
-	response, err := s.administer(request)
+func (s *Service) accountResult(account admin.Account, err error) (AdminAccountDTO, error) {
 	if err != nil {
 		return AdminAccountDTO{}, err
 	}
-	if len(response.Accounts) != 1 {
-		return AdminAccountDTO{}, errors.New("некорректный ответ сервера")
-	}
-	return adminAccountDTO(response.Accounts[0]), nil
+	return adminAccountDTO(account), nil
 }
 
 // AdminAccounts returns the page of accounts after the account ID in cursor.
@@ -85,7 +84,7 @@ func (s *Service) AdminAccounts(cursor string) (AdminAccountsPageDTO, error) {
 	if err != nil {
 		return AdminAccountsPageDTO{}, err
 	}
-	response, err := s.administer(protocol.AdminRequest{Operation: protocol.AdminAccounts, Cursor: after})
+	response, err := administer(func(ctx context.Context) (admin.AccountPage, error) { return s.sdk.Admin().Accounts(ctx, after) })
 	if err != nil {
 		return AdminAccountsPageDTO{}, err
 	}
@@ -108,17 +107,19 @@ func (s *Service) AdminSetPermission(accountID, permission string, enabled bool)
 	var bit uint8
 	switch permission {
 	case "kick":
-		bit = protocol.PrivilegeKick
+		bit = admin.PermissionKick
 	case "ban":
-		bit = protocol.PrivilegeBan
+		bit = admin.PermissionBan
 	case "drag":
-		bit = protocol.PrivilegeDrag
+		bit = admin.PermissionDrag
 	case "admin":
-		bit = protocol.PrivilegeAdmin
+		bit = admin.PermissionAdmin
 	default:
 		return AdminAccountDTO{}, errors.New("неизвестное право")
 	}
-	return s.administerAccount(protocol.AdminRequest{Operation: protocol.AdminSetPermission, TargetID: id, Permission: bit, Enabled: enabled})
+	return s.accountResult(administer(func(ctx context.Context) (admin.Account, error) {
+		return s.sdk.Admin().SetPermission(ctx, id, bit, enabled)
+	}))
 }
 
 func (s *Service) AdminSetJoinLevel(accountID string, level uint16) (AdminAccountDTO, error) {
@@ -126,7 +127,9 @@ func (s *Service) AdminSetJoinLevel(accountID string, level uint16) (AdminAccoun
 	if err != nil {
 		return AdminAccountDTO{}, err
 	}
-	return s.administerAccount(protocol.AdminRequest{Operation: protocol.AdminSetJoinLevel, TargetID: id, Level: level})
+	return s.accountResult(administer(func(ctx context.Context) (admin.Account, error) {
+		return s.sdk.Admin().SetJoinLevel(ctx, id, level)
+	}))
 }
 
 func (s *Service) AdminSetBan(accountID string, banned bool, reason string) (AdminAccountDTO, error) {
@@ -137,10 +140,12 @@ func (s *Service) AdminSetBan(accountID string, banned bool, reason string) (Adm
 	if !banned {
 		reason = ""
 	}
-	if len(reason) > protocol.MaxAdminReasonBytes {
+	if len(reason) > admin.MaxBanReasonBytes {
 		return AdminAccountDTO{}, errors.New("причина бана слишком длинная")
 	}
-	return s.administerAccount(protocol.AdminRequest{Operation: protocol.AdminSetBan, TargetID: id, Enabled: banned, Reason: reason})
+	return s.accountResult(administer(func(ctx context.Context) (admin.Account, error) {
+		return s.sdk.Admin().SetBan(ctx, id, banned, reason)
+	}))
 }
 
 func (s *Service) AdminSetChannelJoinLevel(channelID string, level uint16) error {
@@ -148,7 +153,9 @@ func (s *Service) AdminSetChannelJoinLevel(channelID string, level uint16) error
 	if err != nil {
 		return err
 	}
-	_, err = s.administer(protocol.AdminRequest{Operation: protocol.AdminSetChannelJoinLevel, TargetID: id, Level: level})
+	_, err = administer(func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.sdk.Admin().SetChannelJoinLevel(ctx, id, level)
+	})
 	return err
 }
 
@@ -159,12 +166,12 @@ func (s *Service) AdminAudit(cursor string) (AdminAuditPageDTO, error) {
 	if err != nil {
 		return AdminAuditPageDTO{}, err
 	}
-	response, err := s.administer(protocol.AdminRequest{Operation: protocol.AdminAudit, Cursor: before})
+	response, err := administer(func(ctx context.Context) (admin.AuditPage, error) { return s.sdk.Admin().Audit(ctx, before) })
 	if err != nil {
 		return AdminAuditPageDTO{}, err
 	}
-	page := AdminAuditPageDTO{Entries: make([]AdminAuditEntryDTO, 0, len(response.Audit))}
-	for _, entry := range response.Audit {
+	page := AdminAuditPageDTO{Entries: make([]AdminAuditEntryDTO, 0, len(response.Entries))}
+	for _, entry := range response.Entries {
 		target := ""
 		if entry.TargetUserID != 0 {
 			target = formatUint64(entry.TargetUserID)
@@ -191,40 +198,38 @@ type AdminChannelDTO struct {
 	Application  string `json:"application"`
 }
 
-func adminChannelRequest(input AdminChannelDTO) (protocol.AdminChannel, error) {
+// adminChannel checks the input with the frontend's messages; the SDK
+// checks it again.
+func adminChannel(input AdminChannelDTO) (admin.Channel, error) {
 	parent, err := parseUint64(input.ParentID, "parentId", true)
 	if err != nil {
-		return protocol.AdminChannel{}, err
+		return admin.Channel{}, err
 	}
-	channel := protocol.AdminChannel{
+	channel := admin.Channel{
 		ParentID: parent, Position: input.Position, MaxUsers: input.MaxUsers, MinJoinLevel: input.MinJoinLevel,
 		Bitrate: input.Bitrate, Name: strings.TrimSpace(input.Name), Topic: input.Topic, Description: input.Description,
+		Application: input.Application,
 	}
-	switch input.Application {
-	case "voip":
-		channel.Application = uint8(domain.OpusApplicationVoIP)
-	case "audio":
-		channel.Application = uint8(domain.OpusApplicationAudio)
-	default:
-		return protocol.AdminChannel{}, errors.New("неизвестный режим Opus")
+	if channel.Application != admin.ChannelVoice && channel.Application != admin.ChannelMusic {
+		return admin.Channel{}, errors.New("неизвестный режим Opus")
 	}
 	if channel.Name == "" || len(channel.Name) > domain.MaxChannelNameBytes || len(channel.Topic) > domain.MaxChannelTopicBytes || len(channel.Description) > domain.MaxChannelDescriptionBytes {
-		return protocol.AdminChannel{}, errors.New("некорректное название, тема или описание канала")
+		return admin.Channel{}, errors.New("некорректное название, тема или описание канала")
 	}
 	return channel, nil
 }
 
 // AdminCreateChannel creates a channel and returns its ID.
 func (s *Service) AdminCreateChannel(input AdminChannelDTO) (string, error) {
-	channel, err := adminChannelRequest(input)
+	channel, err := adminChannel(input)
 	if err != nil {
 		return "", err
 	}
-	response, err := s.administer(protocol.AdminRequest{Operation: protocol.AdminCreateChannel, Channel: channel})
+	id, err := administer(func(ctx context.Context) (uint64, error) { return s.sdk.Admin().CreateChannel(ctx, channel) })
 	if err != nil {
 		return "", err
 	}
-	return formatUint64(response.Next), nil
+	return formatUint64(id), nil
 }
 
 // AdminUpdateChannel replaces the settings of a channel, including its parent
@@ -234,11 +239,13 @@ func (s *Service) AdminUpdateChannel(channelID string, input AdminChannelDTO) er
 	if err != nil {
 		return err
 	}
-	channel, err := adminChannelRequest(input)
+	channel, err := adminChannel(input)
 	if err != nil {
 		return err
 	}
-	_, err = s.administer(protocol.AdminRequest{Operation: protocol.AdminUpdateChannel, TargetID: id, Channel: channel})
+	_, err = administer(func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.sdk.Admin().UpdateChannel(ctx, id, channel)
+	})
 	return err
 }
 
@@ -249,7 +256,9 @@ func (s *Service) AdminDeleteAccount(accountID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.administer(protocol.AdminRequest{Operation: protocol.AdminDeleteAccount, TargetID: id})
+	_, err = administer(func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.sdk.Admin().DeleteAccount(ctx, id)
+	})
 	return err
 }
 
@@ -260,14 +269,15 @@ func (s *Service) AdminDeleteChannel(channelID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.administer(protocol.AdminRequest{Operation: protocol.AdminDeleteChannel, TargetID: id})
+	_, err = administer(func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.sdk.Admin().DeleteChannel(ctx, id)
+	})
 	return err
 }
 
 // AdminServerPassword returns only whether admission requires a password.
 func (s *Service) AdminServerPassword() (bool, error) {
-	response, err := s.administer(protocol.AdminRequest{Operation: protocol.AdminServerPassword})
-	return response.Next == 1, err
+	return administer(s.sdk.Admin().ServerPassword)
 }
 
 // AdminSetServerPassword changes or clears the owner-only admission setting.
@@ -275,6 +285,8 @@ func (s *Service) AdminSetServerPassword(password string) error {
 	if err := auth.ValidatePassword(password); err != nil {
 		return err
 	}
-	_, err := s.administer(protocol.AdminRequest{Operation: protocol.AdminSetServerPassword, Password: password})
+	_, err := administer(func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, s.sdk.Admin().SetServerPassword(ctx, password)
+	})
 	return err
 }

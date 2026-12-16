@@ -21,6 +21,3 @@ func HandleVoicePacket(
 	return job.send(conn, hub, nil, nil)
 }
 
-func FindRecipients(hub *Hub, packet protocol.VoicePacket) ([]Session, error) {
-	return hub.RecipientsFor(packet.SessionID)
-}

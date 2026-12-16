@@ -9,8 +9,9 @@ import (
 
 	"github.com/pion/webrtc/v4"
 	"uniclog.io/sonoryx/apps/webgateway/internal/webrtcaudio"
-	"uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 var (
@@ -21,17 +22,17 @@ var (
 const pageCloseGrace = 3 * time.Second
 
 type Session struct {
-	Core           *clientcore.App
+	Client *sdk.Client
+	// Files passes attachment downloads and resumable uploads to the server.
+	Files          sdkhost.FileProxy
 	bridge         *webrtcaudio.Bridge
 	manager        *Manager
 	ctx            context.Context
 	cancel         context.CancelFunc
 	account, token string
 
-	audioMu     sync.Mutex
-	audioPath   string
-	volumeScope string
-	volumes     map[string]map[int64]map[int64]float32
+	// audioMu keeps a settings read from seeing half of a change.
+	audioMu sync.Mutex
 
 	// The manager lock protects tab ownership and the idle timer.
 	socket         bool
@@ -69,13 +70,13 @@ func (s *Session) Logout()                  { s.cancel() }
 // connection, or until ctx ends. Only a refused server password is an error:
 // a slow network or any other failure is shown in the workspace instead.
 func (s *Session) AwaitAdmission(ctx context.Context) error {
-	views, unwatch := s.Core.Subscribe(ctx)
+	views, unwatch := s.Client.Subscribe(ctx)
 	defer unwatch()
 	for {
-		if s.Core.Snapshot().ConnectionStatus == clientcore.ConnectionConnected {
+		if s.Client.State().Status == sdk.StatusConnected {
 			return nil
 		}
-		switch last := s.Core.LastError(); {
+		switch last := s.Client.LastError(); {
 		case strings.Contains(last, "server-password-required"):
 			return ErrServerPasswordRequired
 		case strings.Contains(last, "server-password-incorrect"):
@@ -134,23 +135,23 @@ func (s *Session) Attach() (func(pageClosed bool), error) {
 
 func (s *Session) run() {
 	ctx := s.ctx
-	events, unsubscribe := s.Core.SubscribeEvents(ctx)
+	events, unsubscribe := s.Client.Diag().SubscribeEvents(ctx)
 	defer unsubscribe()
-	views, unwatch := s.Core.Subscribe(ctx)
+	views, unwatch := s.Client.Subscribe(ctx)
 	defer unwatch()
-	var channel domain.ChannelID
+	var channel uint64
 	var udpSession uint64
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-events:
-			if s.Core.ServerIdentityChange() != nil {
+			if s.Client.PendingServerKey() != nil {
 				s.setError("Ключ сервера Sonoryx изменился. Обратитесь к оператору")
-				_ = s.Core.Disconnect(ctx)
+				_ = s.Client.Disconnect(ctx)
 			}
 		case <-views:
-			snapshot := s.Core.Snapshot()
-			if snapshot.ChannelID != channel || snapshot.SessionID != udpSession || snapshot.ConnectionStatus != clientcore.ConnectionConnected {
+			snapshot := s.Client.State()
+			if snapshot.ChannelID != channel || snapshot.SessionID != udpSession || snapshot.Status != sdk.StatusConnected {
 				s.bridge.Flush()
 				channel, udpSession = snapshot.ChannelID, snapshot.SessionID
 			}
@@ -168,10 +169,8 @@ func (s *Session) run() {
 		s.peer = nil
 	}
 	s.peerMu.Unlock()
-	// Let an in-flight settings write finish before another session opens the profile.
-	s.audioMu.Lock()
-	s.audioMu.Unlock()
-	_ = s.Core.Close(context.Background())
+	// Close saves the settings still waiting for their delayed write.
+	_ = s.Client.Close(context.Background())
 	s.manager.mu.Lock()
 	s.manager.finishLocked(s)
 	s.manager.mu.Unlock()
@@ -189,7 +188,7 @@ func (s *Session) ConnectionError() string {
 	if s.voiceError != "" {
 		return s.voiceError
 	}
-	last := s.Core.LastError()
+	last := s.Client.LastError()
 	switch {
 	case last == "":
 		return ""
@@ -206,20 +205,20 @@ func (s *Session) ConnectionError() string {
 	}
 }
 
-func (s *Session) Join(ctx context.Context, id domain.ChannelID) error {
+func (s *Session) Join(ctx context.Context, id uint64) error {
 	s.bridge.Move(true)
 	defer s.bridge.Move(false)
-	return s.Core.JoinChannel(ctx, id)
+	return s.Client.JoinChannel(ctx, id)
 }
 func (s *Session) Mute(value bool) error {
 	s.switchMu.Lock()
 	defer s.switchMu.Unlock()
-	before, _ := s.Core.AudioSwitches()
+	before := s.Client.State().Audio.Muted
 	// Core also checks its capture epoch for samples already handed to it.
 	if value {
 		s.bridge.Mute(true)
 	}
-	if err := s.Core.SetMuted(value); err != nil {
+	if err := s.Client.Voice().SetMuted(value); err != nil {
 		return err
 	}
 	if !value {
@@ -227,9 +226,9 @@ func (s *Session) Mute(value bool) error {
 	}
 	if before != value {
 		if value {
-			s.Core.PlayCue(clientcore.NotificationMicMuted)
+			s.Client.Sound().Play(sound.CueMicMuted)
 		} else {
-			s.Core.PlayCue(clientcore.NotificationMicUnmuted)
+			s.Client.Sound().Play(sound.CueMicUnmuted)
 		}
 	}
 	return nil
@@ -240,10 +239,10 @@ func (s *Session) Mute(value bool) error {
 func (s *Session) Deafen(value bool) error {
 	s.switchMu.Lock()
 	defer s.switchMu.Unlock()
-	_, before := s.Core.AudioSwitches()
+	before := s.Client.State().Audio.Deafened
 	if before != value && value {
-		s.Core.PlayCue(clientcore.NotificationSpeakerMuted)
-		if lead := s.Core.CueLead(clientcore.NotificationSpeakerMuted); lead > 0 {
+		s.Client.Sound().Play(sound.CueSpeakerMuted)
+		if lead := s.Client.Sound().Lead(sound.CueSpeakerMuted); lead > 0 {
 			select {
 			case <-time.After(lead):
 			case <-s.ctx.Done():
@@ -251,11 +250,11 @@ func (s *Session) Deafen(value bool) error {
 			}
 		}
 	}
-	if err := s.Core.SetDeafened(value); err != nil {
+	if err := s.Client.Voice().SetDeafened(value); err != nil {
 		return err
 	}
 	if before != value && !value {
-		s.Core.PlayCue(clientcore.NotificationSpeakerUnmuted)
+		s.Client.Sound().Play(sound.CueSpeakerUnmuted)
 	}
 	return nil
 }
@@ -272,7 +271,7 @@ func (s *Session) MessageReceived() {
 	}
 	s.lastMessageCue = now
 	s.cueMu.Unlock()
-	s.Core.MessageReceived()
+	s.Client.Chat().MessageReceived()
 }
 
 const messageCueGap = time.Second

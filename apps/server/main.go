@@ -14,6 +14,7 @@ import (
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/server"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
+	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/logging"
 )
 
@@ -78,7 +79,7 @@ func main() {
 	maxSessions := flag.Int("max-sessions", voice.DefaultMaxSessions, "maximum number of online sessions")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println(serverVersion())
+		fmt.Println(appversion.ServerVersion)
 		return
 	}
 
@@ -86,7 +87,7 @@ func main() {
 	if err != nil {
 		log.Printf("file logging unavailable; continuing with console logging: %v", err)
 	}
-	log.Printf("server starting: version=%s", serverVersion())
+	log.Printf("server starting: version=%s", appversion.ServerVersion)
 	explicit := make(map[string]bool)
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	if !explicit["db"] {
@@ -100,7 +101,7 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err = server.Run(ctx, server.RunConfig{
-		Version:           serverVersion(),
+		Version:           appversion.ServerVersion,
 		BootstrapPath:     *configPath,
 		DatabasePath:      *databasePath,
 		VoiceIdentityPath: *voiceIdentity,

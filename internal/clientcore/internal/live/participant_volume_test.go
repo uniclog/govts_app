@@ -25,18 +25,6 @@ func TestParticipantVolumeValidationAndCleanup(t *testing.T) {
 	}
 }
 
-func equalSamples(a, b []int16) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 func TestNotificationFramesArePlaybackSizedAndBounded(t *testing.T) {
 	frames := notificationFrames(NotificationSound{Kind: NotificationScreenStarted, PlaybackEpoch: 4})
 	want := int((NotificationCueDuration("", NotificationScreenStarted) + 19*time.Millisecond) / (20 * time.Millisecond))

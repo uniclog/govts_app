@@ -167,16 +167,6 @@ func (m *pcmMixer) Mix() (audio.PCMFrame, bool) {
 	return mixed, true
 }
 
-// mixPCMFrames sums frames with plain int16 saturation and no limiter state.
-func mixPCMFrames(frames []audio.MediaPCMFrame) audio.PCMFrame {
-	sums, mixed := sumPCMFrames(frames)
-	mixed.Samples = make([]int16, len(sums))
-	for i, sum := range sums {
-		mixed.Samples[i] = clampInt16(int64(math.Round(float64(sum))))
-	}
-	return mixed
-}
-
 // sumPCMFrames adds the frames of the newest playback epoch, each scaled by
 // its participant volume, and returns the float sum with the frame metadata.
 func sumPCMFrames(frames []audio.MediaPCMFrame) ([]float32, audio.PCMFrame) {

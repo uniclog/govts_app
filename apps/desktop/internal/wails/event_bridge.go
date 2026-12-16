@@ -5,13 +5,13 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk"
 )
 
-func StartEventBridge(ctx context.Context, app *application.App, client *clientapp.App) func() {
+func StartEventBridge(ctx context.Context, app *application.App, client *sdk.Client) func() {
 	bridgeCtx, cancel := context.WithCancel(ctx)
 	stateChanges, unsubscribeState := client.Subscribe(bridgeCtx)
-	eventChanges, unsubscribeEvents := client.SubscribeEvents(bridgeCtx)
+	eventChanges, unsubscribeEvents := client.Diag().SubscribeEvents(bridgeCtx)
 	members, unsubscribeMembers := client.SubscribeMembers(bridgeCtx)
 	go func() {
 		for range stateChanges {
@@ -27,7 +27,7 @@ func StartEventBridge(ctx context.Context, app *application.App, client *clienta
 			case <-bridgeCtx.Done():
 				return
 			case <-ticker.C:
-				sample := client.AudioMeterSnapshot()
+				sample := client.Diag().AudioMeter()
 				if sample.Sequence == lastSequence {
 					continue
 				}
@@ -45,8 +45,8 @@ func StartEventBridge(ctx context.Context, app *application.App, client *clienta
 	// The core decides who entered the channel; the window only shows it.
 	go func() {
 		for event := range members {
-			if event.Kind == clientapp.MemberJoined {
-				app.Event.Emit("member-joined", MemberJoinedDTO{SessionID: formatUint64(event.SessionID), Name: event.Name, ChannelID: formatUint64(uint64(event.ChannelID))})
+			if event.Kind == sdk.MemberJoined {
+				app.Event.Emit("member-joined", MemberJoinedDTO{SessionID: formatUint64(event.SessionID), Name: event.Name, ChannelID: formatUint64(event.ChannelID)})
 			}
 		}
 	}()

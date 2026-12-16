@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -187,30 +186,6 @@ func validatePageProgress(offset uint32, count int, next uint32, more bool, accu
 		}
 	}
 	return expected, nil
-}
-
-func ResolveChannel(snapshot domain.ServerSnapshot, selector string) (domain.ChannelID, error) {
-	if id, err := strconv.ParseUint(selector, 10, 64); err == nil && id != 0 {
-		for _, c := range snapshot.Channels {
-			if uint64(c.ID) == id {
-				return c.ID, nil
-			}
-		}
-		return 0, fmt.Errorf("channel %d not found", id)
-	}
-	var found domain.ChannelID
-	for _, c := range snapshot.Channels {
-		if strings.EqualFold(c.Name, selector) {
-			if found != 0 {
-				return 0, fmt.Errorf("channel name %q is ambiguous; use channel ID", selector)
-			}
-			found = c.ID
-		}
-	}
-	if found == 0 {
-		return 0, fmt.Errorf("channel %q not found", selector)
-	}
-	return found, nil
 }
 
 func validateServerSnapshot(s domain.ServerSnapshot) error {

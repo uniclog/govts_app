@@ -6,27 +6,26 @@ import (
 	"math"
 	"testing"
 
-	voiceclient "uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/sdk"
 )
 
 func TestViewDTOKeepsUint64IdentifiersExact(t *testing.T) {
-	view := voiceclient.ClientViewState{
-		ConnectionStatus: voiceclient.ConnectionConnected,
-		Revision:         domain.StateRevision(math.MaxUint64),
-		SessionID:        math.MaxUint64,
-		ChannelID:        domain.ChannelID(uint64(1) << 53),
-		Channels: []domain.Channel{{
-			ID:       domain.ChannelID(math.MaxUint64),
-			ParentID: domain.ChannelID(uint64(1) << 53),
-			Audio:    domain.DefaultAudioProfile(),
+	view := sdk.State{
+		Status:    sdk.StatusConnected,
+		Revision:  math.MaxUint64,
+		SessionID: math.MaxUint64,
+		ChannelID: uint64(1) << 53,
+		Channels: []sdk.Channel{{
+			ID:       math.MaxUint64,
+			ParentID: uint64(1) << 53,
 		}},
-		Participants: []domain.Participant{{
-			SessionID:   math.MaxUint64,
-			DisplayName: "alice",
-			ChannelID:   domain.ChannelID(math.MaxUint64),
+		Participants: []sdk.Participant{{
+			SessionID: math.MaxUint64,
+			Name:      "alice",
+			ChannelID: math.MaxUint64,
+			Self:      true,
+			Speaking:  true,
 		}},
-		Speaking: map[uint64]bool{math.MaxUint64: true},
 	}
 
 	dto := viewDTO(view, "")
@@ -36,9 +35,9 @@ func TestViewDTOKeepsUint64IdentifiersExact(t *testing.T) {
 	if dto.ChannelID != "9007199254740992" || dto.Channels[0].ID != "18446744073709551615" {
 		t.Fatalf("channel identifiers lost precision: %#v", dto.Channels[0])
 	}
-	view.Muted = true
-	view.Deafened = true
-	view.CaptureAvailable = false
+	view.Audio.Muted = true
+	view.Audio.Deafened = true
+	view.Audio.CaptureAvailable = false
 	dto = viewDTO(view, "")
 	if !dto.Participants[0].Speaking || !dto.Participants[0].Local || !dto.Participants[0].Muted || !dto.Participants[0].Deafened || dto.Audio.CaptureAvailable {
 		t.Fatalf("participant flags = %#v, audio = %#v", dto.Participants[0], dto.Audio)
@@ -46,16 +45,16 @@ func TestViewDTOKeepsUint64IdentifiersExact(t *testing.T) {
 }
 
 func TestViewDTOUsesNonNilArrays(t *testing.T) {
-	dto := viewDTO(voiceclient.ClientViewState{}, "")
+	dto := viewDTO(sdk.State{}, "")
 	if dto.Channels == nil || dto.Participants == nil {
 		t.Fatalf("nil arrays in DTO: %#v", dto)
 	}
 }
 
 func TestViewDTOExposesOnlyChannelAccessNotLevels(t *testing.T) {
-	view := voiceclient.ClientViewState{JoinLevel: 24, Channels: []domain.Channel{
-		{ID: 1, Name: "default", Audio: domain.DefaultAudioProfile()},
-		{ID: 2, Name: "private", MinJoinLevel: 25, Audio: domain.DefaultAudioProfile()},
+	view := sdk.State{JoinLevel: 24, Channels: []sdk.Channel{
+		{ID: 1, Name: "default"},
+		{ID: 2, Name: "private", MinJoinLevel: 25},
 	}}
 	dto := viewDTO(view, "")
 	if !dto.Channels[0].CanJoin || dto.Channels[1].CanJoin {

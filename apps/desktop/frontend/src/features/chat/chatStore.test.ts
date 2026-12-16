@@ -19,7 +19,7 @@ beforeEach(() => {
     vi.stubGlobal("window", {setInterval: vi.fn(() => 1), clearInterval: vi.fn(), setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout});
     chat.mockReset(); chat.mockResolvedValue(page());
     vi.mocked(desktopAPI.fileAttached).mockReset().mockResolvedValue(undefined);
-    vi.mocked(desktopAPI.fileQueue).mockReset().mockResolvedValue(["17", "18"].map((id) => ({id, context: "context", direction: "upload", kind: 2, targetId: "2", name: `${id}.png`, size: 1, offset: 1, attachmentId: id, state: "ready", error: ""})));
+    vi.mocked(desktopAPI.fileQueue).mockReset().mockResolvedValue(["17", "18"].map((id) => ({id, direction: "upload", target: {kind: "direct", id: "2"}, name: `${id}.png`, size: 1, offset: 1, attachmentId: id, state: "ready", error: ""})));
     store = new ChatStore("context", "1"); store.setConnected(true);
 });
 afterEach(() => { store.dispose(); vi.useRealTimers(); vi.unstubAllGlobals(); });

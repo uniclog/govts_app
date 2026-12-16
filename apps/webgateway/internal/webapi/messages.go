@@ -8,9 +8,10 @@ import (
 	"strings"
 
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
-	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/domain"
-	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/admin"
+	sdkchat "uniclog.io/sonoryx/sdk/chat"
 )
 
 type command struct {
@@ -82,35 +83,26 @@ func decimal[T ~uint64](id T) string { return strconv.FormatUint(uint64(id), 10)
 func signed(id int64) string         { return strconv.FormatInt(id, 10) }
 
 func state(s *session.Session, kind string) snapshot {
-	view := s.Core.Snapshot()
-	status := "disconnected"
-	switch view.ConnectionStatus {
-	case clientcore.ConnectionConnected:
-		status = "connected"
-	case clientcore.ConnectionConnecting:
-		status = "connecting"
-	case clientcore.ConnectionReconnecting:
-		status = "reconnecting"
-	}
-	result := snapshot{Type: kind, Status: status, Error: s.ConnectionError(), ServerName: view.ServerInfo.Name, Revision: decimal(view.Revision), ChatRevision: decimal(view.ChatRevision), SessionID: decimal(view.SessionID), UserID: signed(view.UserID), ChannelID: decimal(view.ChannelID), Muted: view.Muted, Deafened: view.Deafened, Channels: make([]channelView, 0, len(view.Channels)), Participants: make([]participantView, 0, len(view.Participants))}
-	result.ServerVersion, result.DefaultID = view.ServerInfo.Version, decimal(view.ServerInfo.DefaultChannelID)
-	result.CanAdmin = view.Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) != 0
+	view := s.Client.State()
+	result := snapshot{Type: kind, Status: string(view.Status), Error: s.ConnectionError(), ServerName: view.Server.Name, Revision: decimal(view.Revision), ChatRevision: decimal(view.ChatRevision), SessionID: decimal(view.SessionID), UserID: signed(view.UserID), ChannelID: decimal(view.ChannelID), Muted: view.Audio.Muted, Deafened: view.Audio.Deafened, Channels: make([]channelView, 0, len(view.Channels)), Participants: make([]participantView, 0, len(view.Participants))}
+	result.ServerVersion, result.DefaultID = view.Server.Version, decimal(view.Server.DefaultChannelID)
+	result.CanAdmin = canAdminister(view)
 	if result.CanAdmin {
 		// The administration panel limits levels and channel thresholds to the viewer's own level.
 		result.JoinLevel = view.JoinLevel
 	}
-	result.IsOwner = view.Permissions&protocol.PrivilegeOwner != 0
-	result.CanKick = view.Permissions&protocol.PrivilegeKick != 0
-	result.CanBan = view.Permissions&protocol.PrivilegeBan != 0
-	result.CanDrag = view.Permissions&protocol.PrivilegeDrag != 0
+	result.IsOwner = view.Permissions&admin.PermissionOwner != 0
+	result.CanKick = view.Permissions&admin.PermissionKick != 0
+	result.CanBan = view.Permissions&admin.PermissionBan != 0
+	result.CanDrag = view.Permissions&admin.PermissionDrag != 0
 	for _, c := range view.Channels {
 		var minJoinLevel uint16
 		if result.CanAdmin {
 			minJoinLevel = c.MinJoinLevel
 		}
-		application := "voip"
-		if c.Audio.Application == domain.OpusApplicationAudio {
-			application = "audio"
+		application := admin.ChannelVoice
+		if c.Audio.Application == admin.ChannelMusic {
+			application = admin.ChannelMusic
 		}
 		result.Channels = append(result.Channels, channelView{ID: decimal(c.ID), CanJoin: view.JoinLevel >= c.MinJoinLevel, channelSettings: channelSettings{
 			ParentID: decimal(c.ParentID), Name: c.Name, Topic: c.Topic, Description: c.Description, Position: c.Position,
@@ -118,7 +110,7 @@ func state(s *session.Session, kind string) snapshot {
 		}})
 	}
 	for _, p := range view.Participants {
-		result.Participants = append(result.Participants, participantView{ID: decimal(p.SessionID), UserID: signed(p.UserID), ChannelID: decimal(p.ChannelID), Name: p.DisplayName, Muted: p.Muted, Deafened: p.Deafened, Speaking: view.Speaking[p.SessionID], Away: p.Away})
+		result.Participants = append(result.Participants, participantView{ID: decimal(p.SessionID), UserID: signed(p.UserID), ChannelID: decimal(p.ChannelID), Name: p.Name, Muted: p.Muted, Deafened: p.Deafened, Speaking: p.Speaking, Away: p.Away})
 	}
 	result.ScreenStreams = make([]screenStreamView, 0, len(view.ScreenStreams))
 	for _, stream := range view.ScreenStreams {
@@ -174,7 +166,7 @@ func execute(ctx context.Context, s *session.Session, c command) (*chatPage, err
 		if err != nil || id == 0 || decimal(id) != c.ChannelID || c.UserID != "" || c.Value != nil || c.Forward != nil || c.Cursor != "" || c.Text != "" || c.ClientID != "" {
 			return nil, errCommand
 		}
-		return nil, s.Join(ctx, domain.ChannelID(id))
+		return nil, s.Join(ctx, id)
 	case "mute", "deafen", "away":
 		if c.Value == nil || c.Forward != nil || c.ChannelID != "" || c.UserID != "" || c.Cursor != "" || c.Text != "" || c.ClientID != "" {
 			return nil, errCommand
@@ -183,7 +175,7 @@ func execute(ctx context.Context, s *session.Session, c command) (*chatPage, err
 		case "mute":
 			return nil, s.Mute(*c.Value)
 		case "away":
-			return nil, s.Core.SetAway(ctx, *c.Value)
+			return nil, s.Client.Voice().SetAway(ctx, *c.Value)
 		default:
 			return nil, s.Deafen(*c.Value)
 		}
@@ -192,7 +184,7 @@ func execute(ctx context.Context, s *session.Session, c command) (*chatPage, err
 		if err != nil || id == 0 || decimal(id) != c.ParticipantID || c.ChannelID != "" || c.UserID != "" || c.Value != nil || c.Forward != nil || c.Cursor != "" || c.Text != "" || c.ClientID != "" {
 			return nil, errCommand
 		}
-		return nil, s.Core.Wake(ctx, id)
+		return nil, s.Client.Voice().Wake(ctx, id)
 	case "chat.history", "chat.watermark", "chat.changes", "chat.send", "chat.dialogs", "chat.read", "chat.delete", "chat.react", "chat.pin", "chat.pins":
 		return chat(ctx, s, c)
 	default:
@@ -208,8 +200,8 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 		((c.Type == "chat.send" || c.Type == "chat.watermark") && c.Cursor != "") {
 		return nil, errCommand
 	}
-	view := s.Core.Snapshot()
-	r := protocol.ChatRequest{Forward: c.Forward != nil && *c.Forward}
+	view := s.Client.State()
+	r := sdkchat.Request{Forward: c.Forward != nil && *c.Forward}
 	switch {
 	case c.Type == "chat.dialogs":
 		if c.UserID != "" || c.ChannelID != "" {
@@ -220,7 +212,7 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 		if c.ChannelID != "" || err != nil || id <= 0 || id == view.UserID || signed(id) != c.UserID {
 			return nil, errCommand
 		}
-		r.Target = domain.ChatTarget{Kind: domain.ChatDirect, ID: id}
+		r.Target = sdkchat.Target{Kind: sdkchat.Direct, ID: id}
 	default:
 		if view.ChannelID == 0 || decimal(view.ChannelID) != c.ChannelID {
 			return nil, errChatChannel
@@ -229,7 +221,7 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 		if err != nil || id <= 0 {
 			return nil, errChatChannel
 		}
-		r.Target = domain.ChatTarget{Kind: domain.ChatChannel, ID: id}
+		r.Target = sdkchat.Target{Kind: sdkchat.Channel, ID: id}
 	}
 	if c.Cursor != "" {
 		var err error
@@ -240,31 +232,31 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 	}
 	switch c.Type {
 	case "chat.history":
-		r.Operation = protocol.ChatHistory
+		r.Operation = sdkchat.History
 	case "chat.watermark":
-		r.Operation, r.Forward = protocol.ChatChanges, true
+		r.Operation, r.Forward = sdkchat.Changes, true
 	case "chat.changes":
-		r.Operation = protocol.ChatChanges
+		r.Operation = sdkchat.Changes
 	case "chat.dialogs":
-		r.Operation = protocol.ChatDialogs
+		r.Operation = sdkchat.Dialogs
 	case "chat.read":
-		r.Operation = protocol.ChatRead
+		r.Operation = sdkchat.Read
 	case "chat.delete":
-		r.Operation = protocol.ChatDelete
+		r.Operation = sdkchat.Delete
 	case "chat.react":
-		r.Operation, r.Text = protocol.ChatReact, c.Text
+		r.Operation, r.Text = sdkchat.React, c.Text
 	case "chat.pin":
-		r.Operation = protocol.ChatPin
+		r.Operation = sdkchat.Pin
 	case "chat.pins":
-		r.Operation = protocol.ChatPins
+		r.Operation = sdkchat.Pins
 	case "chat.send":
-		r.Operation = protocol.ChatSend
+		r.Operation = sdkchat.Send
 		if len(c.AttachmentIDs) > domain.MaxChatAttachments {
 			return nil, errCommand
 		}
 		for _, value := range c.AttachmentIDs {
-			id, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || id <= 0 || signed(id) != value {
+			id, ok := attachmentID(value)
+			if !ok {
 				return nil, errCommand
 			}
 			r.AttachmentIDs = append(r.AttachmentIDs, id)
@@ -272,14 +264,12 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 		if err := domain.ValidateChatContent(c.Text, r.AttachmentIDs); err != nil {
 			return nil, err
 		}
-		token, err := hex.DecodeString(c.ClientID)
-		if err != nil || len(token) != len(r.ClientID) {
+		if id, err := hex.DecodeString(c.ClientID); err != nil || len(id) != 16 {
 			return nil, errCommand
 		}
-		copy(r.ClientID[:], token)
-		r.Text = c.Text
+		r.ClientID, r.Text = c.ClientID, c.Text
 	}
-	page, err := s.Core.ChatRequest(ctx, s.Core.ChatContext()+"|"+signed(view.UserID), r)
+	page, err := s.Client.Chat().Do(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -287,9 +277,7 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 	for _, m := range page.Messages {
 		message := chatMessage{ID: signed(m.ID), SenderID: signed(m.SenderID), SenderName: m.SenderName, Text: m.Text, At: m.SentAtMS, Deleted: m.Deleted, Revision: signed(m.Revision)}
 		for _, reaction := range m.Reactions {
-			if emoji, ok := domain.ChatReactionEmoji(reaction.Code); ok {
-				message.Reactions = append(message.Reactions, reactionView{Emoji: emoji, Count: reaction.Count, Mine: reaction.Mine})
-			}
+			message.Reactions = append(message.Reactions, reactionView(reaction))
 		}
 		for _, id := range m.AttachmentIDs {
 			message.Attachments = append(message.Attachments, signed(id))
@@ -299,7 +287,7 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 	for _, dialog := range page.Dialogs {
 		out.Dialogs = append(out.Dialogs, dialogView{UserID: signed(dialog.UserID), Name: dialog.DisplayName, Unread: dialog.Unread})
 	}
-	for _, id := range page.Pinned {
+	for _, id := range page.PinnedIDs {
 		out.PinnedIDs = append(out.PinnedIDs, signed(id))
 	}
 	return out, nil
@@ -307,18 +295,18 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 
 func commandError(kind string, err error) string {
 	var rejection domain.ChatRejection
-	var serverError *clientcore.ServerRequestError
+	serverMessage, fromServer := sdk.ServerErrorMessage(err)
 	switch {
 	case errors.Is(err, errCommand), errors.Is(err, errChatChannel):
 		return err.Error()
 	case errors.As(err, &rejection):
 		return rejection.Error()
-	case strings.HasPrefix(kind, "chat.") && errors.As(err, &serverError):
-		return serverError.Message
-	case kind == "wake" && errors.As(err, &serverError) && strings.HasPrefix(serverError.Message, "attention-locked"):
+	case strings.HasPrefix(kind, "chat.") && fromServer:
+		return serverMessage
+	case kind == "wake" && fromServer && strings.HasPrefix(serverMessage, "attention-locked"):
 		// The page counts down the server's wake lock, as the desktop does.
-		return serverError.Message
-	case errors.Is(err, clientcore.ErrNotConnected):
+		return serverMessage
+	case errors.Is(err, sdk.ErrNotConnected):
 		return "Связь с Sonoryx ещё не установлена"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Sonoryx не ответил вовремя"

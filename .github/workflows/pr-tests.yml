@@ -34,3 +34,35 @@ jobs:
         env:
           CGO_ENABLED: '1'
         run: go test ./...
+
+  sdk-portability:
+    name: Client SDK builds without cgo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Build core and SDK for mobile and desktop targets
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          for target in android/arm64 ios/arm64 linux/amd64 darwin/arm64 windows/amd64; do
+            echo "::group::$target"
+            GOOS=${target%/*} GOARCH=${target#*/} go build ./internal/... ./sdk/...
+            echo "::endgroup::"
+          done
+
+      - name: Test SDK without cgo
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./sdk/... ./internal/audio/...

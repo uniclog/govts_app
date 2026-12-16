@@ -245,3 +245,15 @@ func mustCreateSession(
 	}
 	return session
 }
+
+func NewHubWithServerInfo(info domain.ServerInfo) (*Hub, error) {
+	return newHubWithServerInfo(randomSessionID, info, true)
+}
+
+func newHub(newSessionID sessionIDGenerator) *Hub {
+	hub, err := newHubWithServerInfo(newSessionID, domain.ServerInfo{Name: DefaultServerName}, true)
+	if err != nil {
+		panic(err)
+	}
+	return hub
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"uniclog.io/sonoryx/internal/fileops"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/internal/domain"
 )
@@ -159,13 +160,13 @@ func (s *Server) publishVerified(ctx context.Context, u persist.FileUpload) erro
 	}
 	// The verifying row pins both tmp and blob during GC. Hashing and disk
 	// publication do not hold policyGate; only the final authorization/SQL do.
-	if err = publishFile(temp, blob); err != nil {
+	if err = fileops.PublishFile(temp, blob); err != nil {
 		if err = verifyBlob(ctx, blob, u.Size, u.SHA256); err != nil {
 			return err
 		}
 		_ = os.Remove(temp)
 	}
-	if err = syncDirectory(filepath.Dir(blob)); err != nil {
+	if err = fileops.SyncDirectory(filepath.Dir(blob)); err != nil {
 		return err
 	}
 	return s.finishVerified(ctx, u)

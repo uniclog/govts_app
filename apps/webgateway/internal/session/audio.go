@@ -2,16 +2,11 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"log"
-	"maps"
-	"os"
-	"path/filepath"
 
-	"uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/fileops"
 	"uniclog.io/sonoryx/internal/soundprefs"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/sound"
 )
 
 var ErrInvalidAudioSetting = errors.New("invalid audio setting")
@@ -50,22 +45,17 @@ type AudioChange struct {
 	Choice  string   `json:"choice"`
 }
 
-type audioProfile struct {
-	Settings AudioSettings                          `json:"settings"`
-	Volumes  map[string]map[int64]map[int64]float32 `json:"participantVolumes,omitempty"`
-}
-
 func (s *Session) AudioSettings() AudioSettings {
 	s.audioMu.Lock()
 	defer s.audioMu.Unlock()
-	return audioSnapshot(s.Core)
+	return audioSnapshot(s.Client)
 }
 
-func audioSnapshot(core *clientcore.App) AudioSettings {
-	view := core.Snapshot()
-	announce := view.Announcements
+func audioSnapshot(client *sdk.Client) AudioSettings {
+	view := client.State().Audio
+	announce := announcements(client)
 	return AudioSettings{
-		Gain: view.MicrophoneGain, Noise: view.RNNoiseEnabled, NoiseSensitivity: view.RNNoiseSensitivity,
+		Gain: view.MicrophoneGain, Noise: view.NoiseSuppression, NoiseSensitivity: view.NoiseStrength,
 		VAD: view.VADEnabled, VADMode: view.VADMode, VADSensitivity: view.VADSensitivity, SoundVolume: view.SoundVolume,
 		SoundPack: view.SoundPack, MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway,
 		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned,
@@ -74,6 +64,16 @@ func audioSnapshot(core *clientcore.App) AudioSettings {
 		CueLeave:  soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserLeave),
 		SoundCues: buttonCues(view.SoundCues),
 	}
+}
+
+// announcements shows the language the phrases are spoken in when none was
+// chosen: the page has no "follow the locale" choice.
+func announcements(client *sdk.Client) sound.Announcements {
+	value := client.Sound().Announcements()
+	if value.Language == "" {
+		value.Language = client.Sound().SpokenLanguage()
+	}
+	return value
 }
 
 func buttonCues(cues map[string]bool) map[string]bool {
@@ -86,79 +86,31 @@ func buttonCues(cues map[string]bool) map[string]bool {
 	return result
 }
 
-func (settings AudioSettings) apply(core *clientcore.App) error {
-	core.SetRNNoiseEnabled(settings.Noise)
-	core.SetVADEnabled(settings.VAD)
-	core.SetMuteOnAway(settings.MuteOnAway)
-	core.SetDeafenOnAway(settings.DeafenOnAway)
-	var cues error
-	for id, enabled := range settings.SoundCues {
-		if soundprefs.KnownCue(id) && id != soundprefs.CueUserJoin && id != soundprefs.CueUserLeave {
-			cues = errors.Join(cues, core.SetSoundCue(id, enabled))
-		}
-	}
-	return errors.Join(cues,
-		core.SetMicrophoneGain(settings.Gain), core.SetRNNoiseSensitivity(settings.NoiseSensitivity),
-		core.SetVADMode(settings.VADMode), core.SetVADSensitivity(settings.VADSensitivity),
-		core.SetSoundVolume(settings.SoundVolume), core.SetSoundPack(settings.SoundPack),
-		core.SetAnnouncements(soundprefs.Announcements{
-			Join: settings.AnnounceJoin, Leave: settings.AnnounceLeave, Away: settings.AnnounceAway, Returned: settings.AnnounceReturned,
-			Voice: settings.AnnounceVoice, Language: settings.AnnounceLanguage,
-		}),
-		core.SetSoundCue(soundprefs.CueUserJoin, settings.CueJoin),
-		core.SetSoundCue(soundprefs.CueUserLeave, settings.CueLeave),
-	)
-}
-
-func (s *Session) loadAudioProfile() {
-	data, err := os.ReadFile(s.audioPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	profile := audioProfile{Settings: audioSnapshot(s.Core)}
-	if err == nil {
-		err = json.Unmarshal(data, &profile)
-	}
-	if err != nil {
-		log.Printf("web gateway: read audio profile: %v", err)
-		return
-	}
-	if err := profile.Settings.apply(s.Core); err != nil {
-		log.Printf("web gateway: restore audio settings: %v", err)
-	}
-	s.volumes = profile.Volumes
-	s.Core.SetSavedParticipantVolumes(s.volumes[s.volumeScope])
-}
-
+// UpdateAudio applies one setting. The SDK saves it in the account's
+// settings.json.
 func (s *Session) UpdateAudio(change AudioChange) error {
 	s.audioMu.Lock()
 	defer s.audioMu.Unlock()
 	if s.ctx.Err() != nil {
 		return ErrExpired
 	}
-	before := audioSnapshot(s.Core)
-	if err := change.apply(s.Core); err != nil {
+	if err := change.apply(s.Client); err != nil {
 		return errors.Join(ErrInvalidAudioSetting, err)
-	}
-	if err := s.saveAudioProfile(audioProfile{Settings: audioSnapshot(s.Core), Volumes: s.volumes}); err != nil {
-		return errors.Join(err, before.apply(s.Core))
 	}
 	return nil
 }
 
 func (s *Session) ParticipantVolume(id uint64) float32 {
-	s.audioMu.Lock()
-	defer s.audioMu.Unlock()
-	return s.Core.ParticipantVolume(id)
+	return s.Client.Voice().ParticipantVolume(id)
 }
 
+// UpdateParticipantVolume sets and remembers the volume of a participant
+// whose account is known.
 func (s *Session) UpdateParticipantVolume(id uint64, volume float32) error {
-	s.audioMu.Lock()
-	defer s.audioMu.Unlock()
 	if s.ctx.Err() != nil {
 		return ErrExpired
 	}
-	view := s.Core.Snapshot()
+	view := s.Client.State()
 	var remote int64
 	for _, participant := range view.Participants {
 		if participant.SessionID == id {
@@ -169,107 +121,54 @@ func (s *Session) UpdateParticipantVolume(id uint64, volume float32) error {
 	if view.UserID <= 0 || remote <= 0 {
 		return ErrInvalidAudioSetting
 	}
-	before := s.Core.ParticipantVolume(id)
-	if err := s.Core.SetParticipantVolume(id, volume); err != nil {
+	if err := s.Client.Voice().SetParticipantVolume(id, volume); err != nil {
 		return errors.Join(ErrInvalidAudioSetting, err)
 	}
-	profile := audioProfile{Settings: audioSnapshot(s.Core), Volumes: maps.Clone(s.volumes)}
-	if profile.Volumes == nil {
-		profile.Volumes = make(map[string]map[int64]map[int64]float32)
-	}
-	byListener := maps.Clone(profile.Volumes[s.volumeScope])
-	if byListener == nil {
-		byListener = make(map[int64]map[int64]float32)
-	}
-	byParticipant := maps.Clone(byListener[view.UserID])
-	if byParticipant == nil {
-		byParticipant = make(map[int64]float32)
-	}
-	if volume == clientcore.DefaultParticipantVolume {
-		delete(byParticipant, remote)
-	} else {
-		byParticipant[remote] = volume
-	}
-	if len(byParticipant) == 0 {
-		delete(byListener, view.UserID)
-	} else {
-		byListener[view.UserID] = byParticipant
-	}
-	if len(byListener) == 0 {
-		delete(profile.Volumes, s.volumeScope)
-	} else {
-		profile.Volumes[s.volumeScope] = byListener
-	}
-	if err := s.saveAudioProfile(profile); err != nil {
-		_ = s.Core.SetParticipantVolume(id, before)
-		return err
-	}
-	s.volumes = profile.Volumes
-	s.Core.SetSavedParticipantVolumes(s.volumes[s.volumeScope])
 	return nil
 }
 
-func (s *Session) saveAudioProfile(profile audioProfile) error {
-	data, err := json.Marshal(profile)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.audioPath), ".settings-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(append(data, '\n'))
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if err := errors.Join(err, tmp.Close()); err != nil {
-		return err
-	}
-	return fileops.PublishFile(tmp.Name(), s.audioPath)
-}
-
-func (change AudioChange) apply(core *clientcore.App) error {
+func (change AudioChange) apply(client *sdk.Client) error {
+	voice, sounds := client.Voice(), client.Sound()
 	if change.Name == "soundCue" {
 		if change.Enabled == nil || change.Number != nil || !soundprefs.KnownCue(change.Choice) {
 			return ErrInvalidAudioSetting
 		}
-		return core.SetSoundCue(change.Choice, *change.Enabled)
+		return sounds.SetCue(change.Choice, *change.Enabled)
 	}
 	switch {
 	case change.Number != nil && change.Enabled == nil && change.Choice == "":
 		switch change.Name {
 		case "gain":
-			return core.SetMicrophoneGain(*change.Number)
+			return voice.SetMicrophoneGain(*change.Number)
 		case "noiseSensitivity":
-			return core.SetRNNoiseSensitivity(*change.Number)
+			return voice.SetNoiseStrength(*change.Number)
 		case "vadSensitivity":
-			return core.SetVADSensitivity(*change.Number)
+			return voice.SetVADSensitivity(*change.Number)
 		case "soundVolume":
-			return core.SetSoundVolume(*change.Number)
+			return sounds.SetVolume(*change.Number)
 		}
 	case change.Enabled != nil && change.Number == nil && change.Choice == "":
 		switch change.Name {
 		case "noise":
-			core.SetRNNoiseEnabled(*change.Enabled)
+			voice.SetNoiseSuppression(*change.Enabled)
 		case "vad":
-			core.SetVADEnabled(*change.Enabled)
+			voice.SetVADEnabled(*change.Enabled)
 		case "muteOnAway":
-			core.SetMuteOnAway(*change.Enabled)
+			voice.SetMuteOnAway(*change.Enabled)
 		case "deafenOnAway":
-			core.SetDeafenOnAway(*change.Enabled)
+			voice.SetDeafenOnAway(*change.Enabled)
 		case "announceJoin":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Join = *change.Enabled })
+			return updateAnnouncements(client, func(a *sound.Announcements) { a.Join = *change.Enabled })
 		case "announceLeave":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Leave = *change.Enabled })
+			return updateAnnouncements(client, func(a *sound.Announcements) { a.Leave = *change.Enabled })
 		case "announceAway":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Away = *change.Enabled })
+			return updateAnnouncements(client, func(a *sound.Announcements) { a.Away = *change.Enabled })
 		case "announceReturned":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Returned = *change.Enabled })
+			return updateAnnouncements(client, func(a *sound.Announcements) { a.Returned = *change.Enabled })
 		case "cueJoin":
-			return core.SetSoundCue(soundprefs.CueUserJoin, *change.Enabled)
+			return sounds.SetCue(soundprefs.CueUserJoin, *change.Enabled)
 		case "cueLeave":
-			return core.SetSoundCue(soundprefs.CueUserLeave, *change.Enabled)
+			return sounds.SetCue(soundprefs.CueUserLeave, *change.Enabled)
 		default:
 			return ErrInvalidAudioSetting
 		}
@@ -277,22 +176,22 @@ func (change AudioChange) apply(core *clientcore.App) error {
 	case change.Choice != "" && change.Number == nil && change.Enabled == nil:
 		switch change.Name {
 		case "vadMode":
-			return core.SetVADMode(change.Choice)
+			return voice.SetVADMode(change.Choice)
 		case "soundPack":
-			return core.SetSoundPack(change.Choice)
+			return sounds.SetPack(change.Choice)
 		case "announceVoice":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Voice = change.Choice })
+			return updateAnnouncements(client, func(a *sound.Announcements) { a.Voice = change.Choice })
 		case "announceLanguage":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Language = change.Choice })
+			return updateAnnouncements(client, func(a *sound.Announcements) { a.Language = change.Choice })
 		}
 	}
 	return ErrInvalidAudioSetting
 }
 
-func updateAnnouncements(core *clientcore.App, change func(*soundprefs.Announcements)) error {
-	value := core.Announcements()
+func updateAnnouncements(client *sdk.Client, change func(*sound.Announcements)) error {
+	value := client.Sound().Announcements()
 	change(&value)
-	return core.SetAnnouncements(value)
+	return client.Sound().SetAnnouncements(value)
 }
 
 // PreviewAnnouncements speaks every phrase of the saved voice
@@ -300,26 +199,18 @@ func updateAnnouncements(core *clientcore.App, change func(*soundprefs.Announcem
 // next few seconds. A new preview replaces a running one, as on desktop: the
 // phrase already playing finishes, the rest of the old preview is dropped.
 func (s *Session) PreviewAnnouncements() error {
-	if s.ctx.Err() != nil {
-		return ErrExpired
-	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	s.previewMu.Lock()
-	if s.previewCancel != nil {
-		s.previewCancel()
-	}
-	s.previewCancel = cancel
-	s.previewMu.Unlock()
-	go func() {
-		defer cancel()
-		s.Core.PlayAnnouncementPreviewInSession(ctx)
-	}()
-	return nil
+	return s.preview(s.Client.Sound().PreviewAnnouncements)
 }
 
 // PreviewSounds plays every cue of the selected sound pack through the
 // session's audio. It shares the running preview with the announcements.
 func (s *Session) PreviewSounds() error {
+	return s.preview(s.Client.Sound().Preview)
+}
+
+// preview runs play in the session's audio; the gateway has no device of
+// its own, so outside a voice session it plays nothing.
+func (s *Session) preview(play func(context.Context) error) error {
 	if s.ctx.Err() != nil {
 		return ErrExpired
 	}
@@ -330,10 +221,9 @@ func (s *Session) PreviewSounds() error {
 	}
 	s.previewCancel = cancel
 	s.previewMu.Unlock()
-	pack, _ := s.Core.SoundPreviewSettings()
 	go func() {
 		defer cancel()
-		s.Core.PlaySoundPreviewInSession(ctx, pack)
+		_ = play(ctx)
 	}()
 	return nil
 }

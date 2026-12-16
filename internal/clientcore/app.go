@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/internal/serveraddr"
 	"uniclog.io/sonoryx/internal/soundprefs"
 	"uniclog.io/sonoryx/internal/transport/udp"
 )
@@ -48,6 +50,9 @@ type Options struct {
 	Logger               *log.Logger
 	IdentityPath         string
 	PinsPath             string
+	// Identity, when set, supplies the client key instead of IdentityPath, so
+	// a platform can keep the seed in its own secure storage.
+	Identity func() (ed25519.PrivateKey, error)
 }
 
 type VoiceLateEvent = voiceclient.VoiceLateEvent
@@ -69,6 +74,7 @@ type App struct {
 	logger            *log.Logger
 	identityPath      string
 	pinsPath          string
+	identity          func() (ed25519.PrivateKey, error)
 	audio             AudioBackend
 	onConnectionEnded func()
 	// presenceMu orders Away and Back, so Back sees what Away turned off.
@@ -112,6 +118,7 @@ func New(options Options) *App {
 		logger:            options.Logger,
 		identityPath:      options.IdentityPath,
 		pinsPath:          options.PinsPath,
+		identity:          options.Identity,
 		audio:             options.Audio,
 		onConnectionEnded: options.OnConnectionEnded,
 	}
@@ -160,7 +167,7 @@ func (a *App) Connect(options ConnectOptions) error {
 	a.serverEndpoint = endpoint
 	a.connectionPassword = options.Password
 	a.events.clear()
-	a.events.append("connection", "Подключение к "+endpoint.String(), 0)
+	a.events.append("connection", EventConnecting, "Подключение к "+endpoint.String(), 0, "server", endpoint.String())
 	go a.run(runCtx, done, endpoint, options)
 	return nil
 }
@@ -181,9 +188,9 @@ func (a *App) run(ctx context.Context, done chan struct{}, endpoint netip.AddrPo
 	a.state.Audio.ReleaseAway()
 	a.clearAway()
 	if err != nil && !errors.Is(err, context.Canceled) {
-		a.events.append("error", err.Error(), 0)
+		a.events.append("error", EventFailed, err.Error(), 0, "error", err.Error())
 	} else {
-		a.events.append("connection", "Отключено", 0)
+		a.events.append("connection", EventDisconnected, "Отключено", 0)
 	}
 	if a.onConnectionEnded != nil {
 		a.onConnectionEnded()
@@ -279,7 +286,7 @@ func (a *App) runConnection(ctx context.Context, endpoint netip.AddrPort, name, 
 				}
 			}
 			delay := reconnectDelay(backoff.Next())
-			a.events.append("reconnect", fmt.Sprintf("Сервер недоступен; повтор через %s", delay), 0)
+			a.events.append("reconnect", EventServerUnreachable, fmt.Sprintf("Сервер недоступен; повтор через %s", delay), 0, "delay_ms", strconv.FormatInt(delay.Milliseconds(), 10))
 			if !a.waitForReconnect(ctx, delay) {
 				return nil
 			}
@@ -305,9 +312,9 @@ func (a *App) runConnection(ctx context.Context, endpoint netip.AddrPort, name, 
 		sessionErr := runSession(ctx, conn, a.state, a.audio, name, eventWriter{log: a.events}, a.logger, !everConnected, previousChannel, func() {
 			backoff.Reset()
 			if everConnected {
-				a.events.append("connection", "Соединение восстановлено", uint64(a.state.SnapshotView().Revision))
+				a.events.append("connection", EventRestored, "Соединение восстановлено", uint64(a.state.SnapshotView().Revision))
 			} else {
-				a.events.append("connection", "Подключено", uint64(a.state.SnapshotView().Revision))
+				a.events.append("connection", EventConnected, "Подключено", uint64(a.state.SnapshotView().Revision))
 			}
 			everConnected = true
 		}, cancelChat)
@@ -334,7 +341,7 @@ func (a *App) runConnection(ctx context.Context, endpoint netip.AddrPort, name, 
 			return sessionErr
 		}
 		delay := reconnectDelay(backoff.Next())
-		a.events.append("reconnect", fmt.Sprintf("Соединение потеряно (%s); повтор через %s", sessionErr, delay), 0)
+		a.events.append("reconnect", EventConnectionLost, fmt.Sprintf("Соединение потеряно (%s); повтор через %s", sessionErr, delay), 0, "error", sessionErr.Error(), "delay_ms", strconv.FormatInt(delay.Milliseconds(), 10))
 		if !a.waitForReconnect(ctx, delay) {
 			return nil
 		}
@@ -421,14 +428,20 @@ func (a *App) JoinChannel(ctx context.Context, channelID domain.ChannelID) error
 			}
 		}
 		joinErr := channelJoinError(channelName, err)
-		a.events.append("error", joinErr.Error(), 0)
+		if strings.Contains(err.Error(), channelJoinLevelTooLow) {
+			a.events.append("error", EventChannelDenied, joinErr.Error(), 0, "channel", channelName)
+		} else {
+			a.events.append("error", EventChannelJoinFailed, joinErr.Error(), 0, "channel", channelName, "error", err.Error())
+		}
 		return joinErr
 	}
 	return nil
 }
 
+const channelJoinLevelTooLow = "channel join level is too low"
+
 func channelJoinError(channelName string, err error) error {
-	if strings.Contains(err.Error(), "channel join level is too low") {
+	if strings.Contains(err.Error(), channelJoinLevelTooLow) {
 		return fmt.Errorf("нет доступа к каналу %q", channelName)
 	}
 	return fmt.Errorf("не удалось войти в канал %q: %w", channelName, err)
@@ -719,22 +732,14 @@ func (a *App) SetVADSensitivity(value float32) error {
 	return a.state.Audio.SetVADSensitivity(value)
 }
 
-func ParseServerEndpoint(server string) (netip.AddrPort, error) {
-	if ip, err := netip.ParseAddr(server); err == nil {
-		return netip.AddrPortFrom(ip, 9000), nil
-	}
-	endpoint, err := netip.ParseAddrPort(server)
-	if err != nil || endpoint.Port() == 0 {
-		return netip.AddrPort{}, fmt.Errorf("invalid server address %q: use IP or IP:port with port 1..65535 (IPv6: [IP]:port)", server)
-	}
-	return endpoint, nil
-}
+func ParseServerEndpoint(server string) (netip.AddrPort, error) { return serveraddr.Parse(server) }
 
 // loadClientIdentity loads or creates the client key and resolves the server
-// pin store. Unset paths default to the Sonoryx user config directory.
+// pin store. Unset paths default to the Sonoryx user config directory; an
+// Identity loader replaces the seed file.
 func (a *App) loadClientIdentity() (ed25519.PrivateKey, error) {
 	seedPath := a.identityPath
-	if seedPath == "" || a.pinsPath == "" {
+	if (seedPath == "" && a.identity == nil) || a.pinsPath == "" {
 		configDir, err := os.UserConfigDir()
 		if err != nil {
 			return nil, err
@@ -745,6 +750,16 @@ func (a *App) loadClientIdentity() (ed25519.PrivateKey, error) {
 		if a.pinsPath == "" {
 			a.pinsPath = filepath.Join(configDir, "Sonoryx", "voice-pins.json")
 		}
+	}
+	if a.identity != nil {
+		private, err := a.identity()
+		if err != nil {
+			return nil, fmt.Errorf("load client identity: %w", err)
+		}
+		if len(private) != ed25519.PrivateKeySize {
+			return nil, errors.New("load client identity: invalid Ed25519 private key")
+		}
+		return private, nil
 	}
 	private, err := identity.LoadOrCreate(seedPath)
 	if err != nil {

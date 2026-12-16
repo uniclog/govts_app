@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +16,11 @@ import (
 	"uniclog.io/sonoryx/apps/webgateway/internal/config"
 	"uniclog.io/sonoryx/apps/webgateway/internal/webrtcaudio"
 	"uniclog.io/sonoryx/internal/auth"
-	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/identity"
+	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/servers"
 )
 
 var (
@@ -113,7 +115,8 @@ func (m *Manager) browserAccount(name, token string) Account {
 		return Account{}
 	}
 	id := fmt.Sprintf("browser-%x", sha256.Sum256(raw))
-	return Account{ID: id, Name: name, identityPath: filepath.Join(m.cfg.StateDir, "browsers", id+".seed")}
+	browsers := filepath.Join(m.cfg.StateDir, "browsers")
+	return Account{ID: id, Name: name, identityPath: filepath.Join(browsers, id+".seed"), dataDir: filepath.Join(browsers, id)}
 }
 
 // open is called with m.mu held.
@@ -144,20 +147,35 @@ func (m *Manager) open(a Account, fresh bool, password string) (*Session, string
 			return nil, "", err
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	bridge := webrtcaudio.NewBridge()
-	core := clientcore.New(clientcore.Options{Audio: bridge, IdentityPath: a.identityPath, PinsPath: m.pinsPath})
-	s := &Session{
-		Core: core, bridge: bridge, manager: m, ctx: ctx, cancel: cancel,
-		account: a.ID, token: NewToken(),
-		audioPath: a.identityPath + ".settings.json", volumeScope: hex.EncodeToString(m.cfg.Pin),
-	}
-	s.loadAudioProfile()
-	_ = core.SetMuted(true)
-	if err := core.Connect(clientcore.ConnectOptions{Server: m.cfg.Endpoint, Name: a.Name, Password: password}); err != nil {
-		cancel()
-		_ = core.Close(context.Background())
+	// The SDK restores the account's audio settings and participant volumes
+	// from dataDir/settings.json and saves every change there.
+	host, err := sdkhost.Open(sdkhost.Config{DataDir: a.dataDir, Audio: bridge, IdentityPath: a.identityPath, PinsPath: m.pinsPath})
+	if err != nil {
 		return nil, "", err
+	}
+	client := host.Client.(*sdk.Client)
+	if m.cfg.MediaFingerprint != "" {
+		// The operator configured the media key, so screen sharing starts
+		// trusted, as after a confirmed key on desktop.
+		err = host.Settings.Update(func(s *clientsettings.Settings) {
+			s.TrustedMediaKeys = clientsettings.SetMediaPin(s.TrustedMediaKeys, servers.Key(m.cfg.Endpoint), m.cfg.MediaFingerprint)
+		})
+	}
+	if err == nil {
+		err = client.Voice().SetMuted(true)
+	}
+	if err == nil {
+		err = client.Connect(sdk.ConnectOptions{Server: m.cfg.Endpoint, Name: a.Name, Password: password, SkipHistory: true})
+	}
+	if err != nil {
+		_ = client.Close(context.Background())
+		return nil, "", err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Session{
+		Client: client, Files: host.Files, bridge: bridge, manager: m, ctx: ctx, cancel: cancel,
+		account: a.ID, token: NewToken(),
 	}
 	m.byAccount[a.ID], m.byToken[s.token] = s, s
 	m.lastLogin[a.ID] = now
@@ -250,7 +268,7 @@ func (m *Manager) Metrics() Metrics {
 	}
 	var rtt, in, out int
 	for _, s := range m.byToken {
-		stats := s.Core.ConnectionStats()
+		stats := s.Client.Diag().Stats()
 		if stats.PingAvailable {
 			rtt++
 			result.SonoryxRTTMeanMS += stats.PingMS

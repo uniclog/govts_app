@@ -10,10 +10,10 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
 	desktopassets "uniclog.io/sonoryx/assets/desktop"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk"
 )
 
-func (c *Controller) installTray(app *application.App, client *clientapp.App, service windowService, icon []byte) {
+func (c *Controller) installTray(app *application.App, client *sdk.Client, service windowService, icon []byte) {
 	menu := app.NewMenu()
 	menu.Add("Открыть").OnClick(func(*application.Context) {
 		c.Show()
@@ -37,21 +37,21 @@ func (c *Controller) installTray(app *application.App, client *clientapp.App, se
 	syncMenu()
 	microphone.OnClick(func(*application.Context) {
 		refreshCapture()
-		view := client.Snapshot()
-		if hasCapture.Load() && view.CaptureAvailable {
-			service.SetMuted(!view.Muted)
+		view := client.State()
+		if hasCapture.Load() && view.Audio.CaptureAvailable {
+			service.SetMuted(!view.Audio.Muted)
 		}
 		syncMenu()
 	})
 	speaker.OnClick(func(*application.Context) {
-		view := client.Snapshot()
-		if err := service.SetDeafened(!view.Deafened); err != nil {
+		view := client.State()
+		if err := service.SetDeafened(!view.Audio.Deafened); err != nil {
 			log.Printf("tray deafen failed: %v", err)
 		}
 		syncMenu()
 	})
 	screen.OnClick(func(*application.Context) {
-		view := client.Snapshot()
+		view := client.State()
 		if !screenShareReady(view) {
 			syncMenu()
 			return
@@ -92,11 +92,11 @@ func (c *Controller) installTray(app *application.App, client *clientapp.App, se
 	tray.OnClick(func() { c.Show() })
 }
 
-func syncTrayMenu(client *clientapp.App, hasCapture bool, microphone, speaker, screen *application.MenuItem) {
-	view := client.Snapshot()
-	if hasCapture && view.CaptureAvailable {
+func syncTrayMenu(client *sdk.Client, hasCapture bool, microphone, speaker, screen *application.MenuItem) {
+	view := client.State()
+	if hasCapture && view.Audio.CaptureAvailable {
 		microphone.SetEnabled(true)
-		if view.Muted {
+		if view.Audio.Muted {
 			microphone.SetLabel("Включить микрофон")
 		} else {
 			microphone.SetLabel("Выключить микрофон")
@@ -105,7 +105,7 @@ func syncTrayMenu(client *clientapp.App, hasCapture bool, microphone, speaker, s
 		microphone.SetLabel("Нет микрофона")
 		microphone.SetEnabled(false)
 	}
-	if view.Deafened {
+	if view.Audio.Deafened {
 		speaker.SetLabel("Включить динамик")
 	} else {
 		speaker.SetLabel("Заглушить динамик")
@@ -123,11 +123,11 @@ func syncTrayMenu(client *clientapp.App, hasCapture bool, microphone, speaker, s
 	}
 }
 
-func screenShareReady(view clientapp.ClientViewState) bool {
-	return view.ConnectionStatus == clientapp.ConnectionConnected && view.ChannelID != 0
+func screenShareReady(view sdk.State) bool {
+	return view.Status == sdk.StatusConnected && view.ChannelID != 0
 }
 
-func screenShareActive(view clientapp.ClientViewState) bool {
+func screenShareActive(view sdk.State) bool {
 	for _, stream := range view.ScreenStreams {
 		if stream.OwnerSessionID == view.SessionID {
 			return true

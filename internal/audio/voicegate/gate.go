@@ -188,8 +188,6 @@ func (g *Gate) Process(frame audio.PCMFrame, result vad.Result) []audio.PCMFrame
 	return nil
 }
 
-func (g *Gate) State() State { return g.state }
-
 func (g *Gate) IsOpen() bool { return g.state == Open || g.state == Hangover }
 
 func (g *Gate) Reset() {

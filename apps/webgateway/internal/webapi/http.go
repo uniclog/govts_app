@@ -22,7 +22,7 @@ import (
 	"uniclog.io/sonoryx/apps/webgateway/internal/config"
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
 	"uniclog.io/sonoryx/apps/webgateway/internal/webrtcaudio"
-	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk"
 )
 
 const cookieName = "__Host-sonoryx"
@@ -251,7 +251,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, session.ErrServerPassword), errors.Is(err, session.ErrServerPasswordRequired):
 			outcome = passwordRefused
-		case err == nil && s.Core.Snapshot().ConnectionStatus == clientcore.ConnectionConnected:
+		case err == nil && s.Client.State().Status == sdk.StatusConnected:
 			outcome = passwordAccepted
 		}
 		h.passwords.finish(host, time.Now(), outcome)

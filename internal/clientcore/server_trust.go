@@ -24,7 +24,7 @@ func (a *App) waitForServerKeyTrust(ctx context.Context, change identity.ServerK
 	a.mu.Lock()
 	a.pendingServerKey = pending
 	a.mu.Unlock()
-	a.events.append("connection", change.Error(), 0)
+	a.events.append("connection", EventServerKeyChanged, change.Error(), 0, "endpoint", change.Endpoint)
 	defer func() {
 		a.mu.Lock()
 		if a.pendingServerKey == pending {
@@ -68,6 +68,6 @@ func (a *App) TrustServerIdentity(endpoint, fingerprint string) error {
 	a.pendingServerKey = nil
 	pending.accepted <- struct{}{}
 	a.mu.Unlock()
-	a.events.append("connection", "Новый ключ сервера подтверждён: "+endpoint, 0)
+	a.events.append("connection", EventServerKeyTrusted, "Новый ключ сервера подтверждён: "+endpoint, 0, "endpoint", endpoint)
 	return nil
 }

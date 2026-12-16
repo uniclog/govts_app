@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
 )
 
 // Error codes; the interface translates them through its errors catalog.
@@ -299,7 +299,7 @@ func (s *Service) runHotkey(action string) {
 	case clientsettings.HotkeyAway:
 		ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 		defer cancel()
-		changed, away, err := s.client.ToggleAway(ctx)
+		changed, away, err := s.sdk.Voice().ToggleAway(ctx)
 		if err != nil {
 			log.Printf("hotkey away failed: error=%v", err)
 			return

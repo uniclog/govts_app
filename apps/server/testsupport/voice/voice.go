@@ -21,6 +21,7 @@ var (
 	HandleVoicePacket       = voice.HandleVoicePacket
 	HandleVoiceStateControl = voice.HandleVoiceStateControl
 	HandleVoiceTelemetry    = voice.HandleVoiceTelemetry
+	NewAdministration       = voice.NewAdministration
 	NewAuthenticator        = voice.NewAuthenticator
 	NewHub                  = voice.NewHub
 	NewRequestCache         = voice.NewRequestCache

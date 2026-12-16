@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+	"uniclog.io/sonoryx/internal/fileops"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/domain"
@@ -527,7 +528,7 @@ func (s *Server) chunk(w http.ResponseWriter, r *http.Request, u persist.FileUpl
 		err = f.Sync()
 	}
 	if err == nil {
-		err = syncDirectory(filepath.Dir(f.Name()))
+		err = fileops.SyncDirectory(filepath.Dir(f.Name()))
 	}
 	if err == nil {
 		err = s.store.CheckpointFile(r.Context(), u.ID, u.Offset, u.Offset+int64(len(body)))

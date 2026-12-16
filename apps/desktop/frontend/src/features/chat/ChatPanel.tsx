@@ -83,7 +83,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     // Runs on every keystroke; the confirmed set can hold thousands of IDs and is not copied.
     const pendingIds = new Set(store.conversation(target).pending.flatMap((p) => p.attachmentIds ?? []));
     const pendingFiles = {has: (id: string) => store.confirmedAttachments.has(id) || pendingIds.has(id)};
-    const uploads = tasks.filter((t) => t.direction === "upload" && t.kind === (target.kind === "channel" ? 1 : 2) && t.targetId === target.id && t.state !== "done" && t.state !== "cancelled" && !pendingFiles.has(t.attachmentId));
+    const uploads = tasks.filter((t) => t.direction === "upload" && t.target.kind === target.kind && t.target.id === target.id && t.state !== "done" && t.state !== "cancelled" && !pendingFiles.has(t.attachmentId));
     const ready = uploads.filter((t) => t.state === "ready");
     const [caps, setCaps] = useState<FileCapabilities>();
     const [fileError, setFileError] = useState("");

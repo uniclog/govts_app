@@ -7,35 +7,32 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
-	"uniclog.io/sonoryx/internal/soundprefs"
 
-	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
 )
 
+// preferences are the settings only the desktop has: theme, tray, hotkeys
+// and audio devices. The SDK client keeps the rest (name, language, audio,
+// announcements, server history, volumes, media keys) in the same
+// settings.json and saves it on its own.
 type preferences struct {
-	settings                   *clientsettings.Store
-	settingsMu                 sync.RWMutex
-	settingsSaveMu             sync.Mutex // Orders snapshots as well as writes.
-	displayName                string
-	trustedMediaKeys           map[string]string
-	theme                      string
-	locale                     string
-	announceLanguage           string // Spoken phrase language; empty follows locale.
-	closeToTray                bool
-	rememberParticipantVolumes bool
-	participantVolumes         map[string]map[string]float32
-	participantVolumeSave      *time.Timer
+	sdk      *sdk.Client
+	settings sdkhost.SettingsStore
+	// settingsMu guards the fields below and the hotkey preferences.
+	settingsMu  sync.RWMutex
+	theme       string
+	closeToTray bool
 }
 
-func (s *Service) enableSettings(path string) error {
-	store := clientsettings.NewStore(path)
-	s.settings = store
-	s.settingsMu.Lock()
-	s.rememberParticipantVolumes = true
-	s.settingsMu.Unlock()
-	settings, err := store.Load()
+// Attach connects the service to its SDK client and the settings file it
+// shares with the SDK. It restores the desktop's own settings; the SDK has
+// applied the rest to the core.
+func Attach(s *Service, host *sdkhost.Host) error {
+	s.sdk = host.Client.(*sdk.Client)
+	s.settings = host.Settings
+	settings, err := host.Settings.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -43,58 +40,13 @@ func (s *Service) enableSettings(path string) error {
 		return err
 	}
 	s.settingsMu.Lock()
-	s.displayName = settings.DisplayName
 	s.theme = clientsettings.NormalizeTheme(settings.Theme)
-	if locale, ok := clientsettings.NormalizeLocale(settings.Locale); ok {
-		s.locale = locale
-	} else {
-		s.locale = "ru"
-	}
 	s.closeToTray = settings.CloseToTray
-	s.rememberParticipantVolumes = settings.RememberParticipantVolumes
-	s.participantVolumes = settings.ParticipantVolumes
-	s.recentServers = settings.RecentServers
 	s.hotkeyKeys = clientsettings.NormalizeHotkeys(settings.Hotkeys)
 	s.hotkeyNotifications = settings.HotkeyNotifications
 	s.hotkeysEnabled = settings.HotkeysEnabled
-	s.trustedMediaKeys = settings.TrustedMediaKeys
-	if s.trustedMediaKeys == nil {
-		s.trustedMediaKeys = make(map[string]string)
-	}
 	s.settingsMu.Unlock()
 	var restoreErrors []error
-	if err := s.client.SetVoiceReserveKiB(settings.VoiceUplinkReserveKiB); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	if err := s.client.SetVADMode(settings.VADMode); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	if err := s.client.SetVADSensitivity(settings.VADSensitivity); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	if err := s.client.SetRNNoiseSensitivity(settings.RNNoiseSensitivity); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	if err := s.client.SetMicrophoneGain(settings.MicrophoneGain); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	s.client.SetRNNoiseEnabled(settings.RNNoiseEnabled)
-	s.client.SetVADEnabled(settings.VADEnabled)
-	if err := s.client.SetSoundPack(settings.SoundPack); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	if err := s.client.SetSoundVolume(settings.SoundVolume); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	s.client.SetMuteOnAway(settings.MuteOnAway)
-	s.client.SetDeafenOnAway(settings.DeafenOnAway)
-	s.client.SetSoundCues(settings.SoundCues)
-	if err := s.restoreAnnouncements(settings.Announcements); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	if err := s.client.SetDeafened(settings.Deafened); err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
 	if s.audio != nil && settings.CaptureDeviceID != "" {
 		if err := s.audio.SetCaptureDevice(settings.CaptureDeviceID); err != nil {
 			restoreErrors = append(restoreErrors, fmt.Errorf("restore capture device: %w", err))
@@ -108,13 +60,10 @@ func (s *Service) enableSettings(path string) error {
 	return errors.Join(restoreErrors...)
 }
 
-func (s *Service) saveSettings() error {
-	s.settingsSaveMu.Lock()
-	defer s.settingsSaveMu.Unlock()
-	return s.saveSettingsLocked()
-}
-
-func (s *Service) saveSettingsLocked() (saveErr error) {
+// saveSettings records the desktop's own fields (theme, tray, hotkeys,
+// devices) in place in the SDK's copy of settings.json; the SDK saves its
+// own fields itself, so neither overwrites the other.
+func (s *Service) saveSettings() (saveErr error) {
 	defer func() {
 		if saveErr != nil {
 			log.Printf("save client settings failed: error=%v", saveErr)
@@ -123,56 +72,20 @@ func (s *Service) saveSettingsLocked() (saveErr error) {
 	if s.settings == nil {
 		return nil
 	}
-	view := s.client.Snapshot()
-	var devices nativeaudio.DeviceSelection
-	if s.audio != nil {
-		devices = s.audio.DeviceSelection()
-	}
-	s.settingsMu.RLock()
-	displayName := s.displayName
-	trustedMediaKeys := cloneStringMap(s.trustedMediaKeys)
-	theme := clientsettings.NormalizeTheme(s.theme)
-	locale, localeOK := clientsettings.NormalizeLocale(s.locale)
-	if !localeOK {
-		locale = "ru"
-	}
-	closeToTray := s.closeToTray
-	recentServers := append([]clientsettings.RecentServer(nil), s.recentServers...)
-	hotkeyKeys := cloneStringMap(s.hotkeyKeys)
-	hotkeyNotifications := s.hotkeyNotifications
-	hotkeysEnabled := s.hotkeysEnabled
-	rememberParticipantVolumes := s.rememberParticipantVolumes
-	participantVolumes := cloneParticipantVolumes(s.participantVolumes)
-	announceLanguage := s.announceLanguage
-	s.settingsMu.RUnlock()
-	return s.settings.Save(clientsettings.Settings{
-		DisplayName:                displayName,
-		VoiceUplinkReserveKiB:      s.client.VoiceReserveKiB(),
-		CaptureDeviceID:            devices.CaptureID,
-		PlaybackDeviceID:           devices.PlaybackID,
-		Deafened:                   s.client.SavedDeafened(),
-		RNNoiseEnabled:             view.RNNoiseEnabled,
-		RNNoiseSensitivity:         view.RNNoiseSensitivity,
-		MicrophoneGain:             view.MicrophoneGain,
-		VADEnabled:                 view.VADEnabled,
-		VADMode:                    view.VADMode,
-		VADSensitivity:             view.VADSensitivity,
-		TrustedMediaKeys:           trustedMediaKeys,
-		Theme:                      theme,
-		Locale:                     locale,
-		CloseToTray:                closeToTray,
-		SoundPack:                  view.SoundPack,
-		SoundVolume:                view.SoundVolume,
-		MuteOnAway:                 view.MuteOnAway,
-		DeafenOnAway:               view.DeafenOnAway,
-		SoundCues:                  soundprefs.NormalizeSoundCues(view.SoundCues),
-		Announcements:              s.savedAnnouncements(view.Announcements, announceLanguage),
-		RecentServers:              recentServers,
-		Hotkeys:                    hotkeyKeys,
-		HotkeyNotifications:        hotkeyNotifications,
-		HotkeysEnabled:             hotkeysEnabled,
-		RememberParticipantVolumes: rememberParticipantVolumes,
-		ParticipantVolumes:         participantVolumes,
+	// The values are read under the SDK's lock, so concurrent saves write
+	// them in order and the last one carries the newest values.
+	return s.settings.Update(func(settings *clientsettings.Settings) {
+		if s.audio != nil {
+			devices := s.audio.DeviceSelection()
+			settings.CaptureDeviceID, settings.PlaybackDeviceID = devices.CaptureID, devices.PlaybackID
+		}
+		s.settingsMu.RLock()
+		defer s.settingsMu.RUnlock()
+		settings.Theme = clientsettings.NormalizeTheme(s.theme)
+		settings.CloseToTray = s.closeToTray
+		settings.Hotkeys = cloneStringMap(s.hotkeyKeys)
+		settings.HotkeyNotifications = s.hotkeyNotifications
+		settings.HotkeysEnabled = s.hotkeysEnabled
 	})
 }
 
@@ -184,25 +97,12 @@ func cloneStringMap(source map[string]string) map[string]string {
 	return result
 }
 
-func (s *Service) setDisplayName(value string) error {
-	s.settingsMu.Lock()
-	s.displayName = strings.TrimSpace(value)
-	s.settingsMu.Unlock()
-	return s.saveSettings()
-}
-
-func EnableDefaultSettings(service *Service) error {
-	path, err := clientsettings.DefaultPath()
-	if err != nil {
-		return err
-	}
-	return service.enableSettings(path)
-}
-
+// SavedDisplayName is the name the next connection uses.
 func (s *Service) SavedDisplayName() string {
-	s.settingsMu.RLock()
-	defer s.settingsMu.RUnlock()
-	return s.displayName
+	if s.sdk == nil {
+		return ""
+	}
+	return s.sdk.Preferences().DisplayName
 }
 
 func (s *Service) Theme() string {
@@ -222,27 +122,25 @@ func (s *Service) SetTheme(value string) error {
 	return s.saveSettings()
 }
 
+// Locale is the interface language; an unset one is Russian.
 func (s *Service) Locale() string {
-	s.settingsMu.RLock()
-	defer s.settingsMu.RUnlock()
-	locale, ok := clientsettings.NormalizeLocale(s.locale)
-	if !ok {
+	if s.sdk == nil {
 		return "ru"
 	}
-	return locale
+	if locale := s.sdk.Preferences().Locale; locale != "" {
+		return locale
+	}
+	return "ru"
 }
 
+// SetLocale saves the interface language. Announcements without their own
+// language follow it.
 func (s *Service) SetLocale(value string) error {
 	value = strings.TrimSpace(value)
-	locale, ok := clientsettings.NormalizeLocale(value)
-	if !ok || value == "" {
+	if _, ok := clientsettings.NormalizeLocale(value); !ok || value == "" {
 		return &validationError{Field: "locale", Message: "неизвестный язык"}
 	}
-	s.settingsMu.Lock()
-	s.locale = locale
-	s.settingsMu.Unlock()
-	s.followLocale()
-	return s.saveSettings()
+	return s.sdk.SetLocale(value)
 }
 
 func (s *Service) CloseToTray() bool {

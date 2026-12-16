@@ -7,37 +7,35 @@ import (
 	"strconv"
 	"time"
 
-	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/mediasignal"
+	"uniclog.io/sonoryx/sdk/screen"
 )
 
 const maxMediaRequest = 256 << 10
 
-func (h *handler) mediaSession(w http.ResponseWriter, r *http.Request) (*clientcore.App, uint64) {
+// mediaScreen returns the screen client of the request's session. The
+// gateway pins the configured media key in each account's settings, so the
+// SDK checks the server's key against it before every publish or subscribe.
+func (h *handler) mediaScreen(w http.ResponseWriter, r *http.Request) *screen.Client {
 	if h.cfg.MediaFingerprint == "" {
 		fail(w, http.StatusNotFound, "На шлюзе отключена демонстрация экрана")
-		return nil, 0
+		return nil
 	}
 	s := h.require(w, r)
 	if s == nil {
-		return nil, 0
+		return nil
 	}
-	return s.Core, s.Core.Snapshot().SessionID
+	return s.Client.Screen()
 }
 
 func (h *handler) mediaCapabilities(w http.ResponseWriter, r *http.Request) {
-	core, id := h.mediaSession(w, r)
-	if core == nil {
-		return
-	}
-	signaling, err := core.MediaSignaling(id)
-	if err != nil {
-		fail(w, http.StatusNotFound, "Сервер не предоставил демонстрацию экрана")
+	client := h.mediaScreen(w, r)
+	if client == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	caps, err := signaling.Capabilities(ctx, h.cfg.MediaFingerprint)
+	caps, err := client.Capabilities(ctx)
 	mediaReply(w, caps, err)
 }
 
@@ -45,17 +43,25 @@ func validMediaOffer(offer mediasignal.SessionDescription) bool {
 	return offer.Type == "offer" && offer.SDP != ""
 }
 
-func validStreamID(value string) bool {
+func parseStreamID(value string) (uint64, bool) {
 	id, err := strconv.ParseUint(value, 10, 64)
-	return err == nil && id != 0 && decimal(id) == value
+	return id, err == nil && id != 0 && decimal(id) == value
+}
+
+func sdpOf(d mediasignal.SessionDescription) screen.SessionDescription {
+	return screen.SessionDescription{Type: d.Type, SDP: d.SDP}
+}
+
+func wireSDP(d screen.SessionDescription) mediasignal.SessionDescription {
+	return mediasignal.SessionDescription{Type: d.Type, SDP: d.SDP}
 }
 
 func (h *handler) mediaPublish(w http.ResponseWriter, r *http.Request) {
 	if !h.origin(w, r) {
 		return
 	}
-	core, id := h.mediaSession(w, r)
-	if core == nil {
+	client := h.mediaScreen(w, r)
+	if client == nil {
 		return
 	}
 	var input mediasignal.PublishRequest
@@ -67,11 +73,11 @@ func (h *handler) mediaPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runMedia(w, r, func(ctx context.Context) (any, error) {
-		client, err := core.MediaSignaling(id)
+		id, answer, err := client.Share(ctx, sdpOf(input.Offer))
 		if err != nil {
 			return nil, err
 		}
-		return client.Publish(ctx, input.Offer, h.cfg.MediaFingerprint)
+		return mediasignal.PublishResponse{StreamID: decimal(id), Answer: wireSDP(answer)}, nil
 	})
 }
 
@@ -79,24 +85,25 @@ func (h *handler) mediaSubscribe(w http.ResponseWriter, r *http.Request) {
 	if !h.origin(w, r) {
 		return
 	}
-	core, id := h.mediaSession(w, r)
-	if core == nil {
+	client := h.mediaScreen(w, r)
+	if client == nil {
 		return
 	}
 	var input mediasignal.SubscribeRequest
 	if !readJSON(w, r, maxMediaRequest, &input) {
 		return
 	}
-	if !validMediaOffer(input.Offer) || !validStreamID(input.StreamID) || !requestID.MatchString(input.SubscriberID) {
+	stream, ok := parseStreamID(input.StreamID)
+	if !validMediaOffer(input.Offer) || !ok || !requestID.MatchString(input.SubscriberID) {
 		fail(w, http.StatusBadRequest, "Некорректный запрос просмотра")
 		return
 	}
 	runMedia(w, r, func(ctx context.Context) (any, error) {
-		client, err := core.MediaSignaling(id)
+		answer, err := client.Watch(ctx, stream, input.SubscriberID, sdpOf(input.Offer))
 		if err != nil {
 			return nil, err
 		}
-		return client.Subscribe(ctx, input.StreamID, input.SubscriberID, input.Offer, h.cfg.MediaFingerprint)
+		return mediasignal.SubscribeResponse{Answer: wireSDP(answer)}, nil
 	})
 }
 
@@ -107,27 +114,24 @@ func (h *handler) endMedia(w http.ResponseWriter, r *http.Request, stop bool) {
 	if !h.origin(w, r) {
 		return
 	}
-	core, id := h.mediaSession(w, r)
-	if core == nil {
+	client := h.mediaScreen(w, r)
+	if client == nil {
 		return
 	}
 	var input mediasignal.StreamRequest
 	if !readJSON(w, r, 1024, &input) {
 		return
 	}
-	if !validStreamID(input.StreamID) || (stop && input.SubscriberID != "") || (!stop && !requestID.MatchString(input.SubscriberID)) {
+	stream, ok := parseStreamID(input.StreamID)
+	if !ok || (stop && input.SubscriberID != "") || (!stop && !requestID.MatchString(input.SubscriberID)) {
 		fail(w, http.StatusBadRequest, "Некорректный идентификатор демонстрации")
 		return
 	}
 	runMedia(w, r, func(ctx context.Context) (any, error) {
 		if stop {
-			return nil, core.StopScreen(ctx, id, input.StreamID, h.cfg.MediaFingerprint)
+			return nil, client.StopSharing(ctx, stream)
 		}
-		client, err := core.MediaSignaling(id)
-		if err != nil {
-			return nil, err
-		}
-		return nil, client.Unsubscribe(ctx, input.StreamID, input.SubscriberID, h.cfg.MediaFingerprint)
+		return nil, client.StopWatching(ctx, stream, input.SubscriberID)
 	})
 }
 

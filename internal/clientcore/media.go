@@ -58,3 +58,12 @@ func (a *App) StopScreen(ctx context.Context, session uint64, streamID, pin stri
 	a.state.PlayNotification(voiceclient.NotificationScreenStopped)
 	return signaling.Stop(ctx, streamID, pin)
 }
+
+// ConnectedSession is the ID of the connected voice session, or 0 while
+// the client is not connected. It reads the state without copying it.
+func (a *App) ConnectedSession() uint64 {
+	if a.state.ConnectionStatus() != voiceclient.ConnectionConnected {
+		return 0
+	}
+	return a.state.SessionID()
+}

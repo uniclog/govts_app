@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -18,13 +19,18 @@ import (
 	"uniclog.io/sonoryx/apps/desktop/internal/apppopup"
 	"uniclog.io/sonoryx/apps/desktop/internal/clientupdate"
 	"uniclog.io/sonoryx/apps/desktop/internal/desktopwindow"
-	"uniclog.io/sonoryx/apps/desktop/internal/settings"
+	"uniclog.io/sonoryx/internal/clientsettings"
 	wailsui "uniclog.io/sonoryx/apps/desktop/internal/wails"
 	desktopassets "uniclog.io/sonoryx/assets/desktop"
+	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/audio"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/internal/logging"
 )
+
+//go:embed update-public-key.txt
+var rawUpdatePublicKey string
 
 func init() {
 	application.RegisterEvent[bool]("client-state-changed")
@@ -49,7 +55,7 @@ func main() {
 		log.Printf("file logging unavailable; continuing with console logging: %v", err)
 	}
 	defer stopLogging()
-	log.Printf("client starting: version=%s", applicationVersion())
+	log.Printf("client starting: version=%s", appversion.ClientVersion)
 	if slices.Contains(os.Args[1:], audio.SoundLogFlag) {
 		audio.SetSoundLog(true)
 		stopPlayoutLog := audio.StartPlayoutLog()
@@ -61,13 +67,22 @@ func main() {
 	}
 
 	desktopAudio := nativeaudio.NewController(log.Default())
-	client := clientapp.New(clientapp.Options{Logger: log.Default(), Audio: desktopAudio, OnConnectionEnded: desktopAudio.SyncPreview})
-	desktopAudio.AttachPipeline(client)
-	service := wailsui.NewService(client)
+	// The SDK owns the client, settings.json and the file queue; the desktop
+	// hands its own audio devices the preview hooks they need.
+	host, err := sdkhost.Open(sdkhost.Config{
+		DataDir: filepath.Join(configDir, "Sonoryx"), Audio: desktopAudio,
+		OnConnectionEnded: desktopAudio.SyncPreview, Logger: log.Default(),
+	})
+	if err != nil {
+		log.Fatalf("create client: %v", err)
+	}
+	sdkClient := host.Client.(*sdk.Client)
+	desktopAudio.AttachPipeline(host.Preview)
+	service := wailsui.NewService(sdkClient)
 	wailsui.ConfigureAudio(service, desktopAudio)
-	wailsui.ConfigureFileQueue(service, filepath.Join(configDir, "Sonoryx"))
-	updates := clientupdate.New(filepath.Join(configDir, "Sonoryx"), func() bool { return string(client.Snapshot().ConnectionStatus) == "connected" })
-	if err := wailsui.EnableDefaultSettings(service); err != nil {
+	updates := clientupdate.New(filepath.Join(configDir, "Sonoryx"), func() bool { return sdkClient.State().Status == sdk.StatusConnected })
+	// After ConfigureAudio: the saved audio devices go to the controller.
+	if err := wailsui.Attach(service, host); err != nil {
 		log.Printf("load settings: %v", err)
 	}
 	var window desktopwindow.Controller
@@ -115,20 +130,19 @@ func main() {
 		}
 		popup.Store(window)
 	})
-	clientupdate.RecordRecoveryStartup(applicationVersion())
-	if err := clientupdate.Initialize(updates, app, applicationVersion(), rawUpdatePublicKey); err != nil {
+	clientupdate.RecordRecoveryStartup(appversion.ClientVersion)
+	if err := clientupdate.Initialize(updates, app, appversion.ClientVersion, rawUpdatePublicKey); err != nil {
 		log.Printf("initialize updater: %v", err)
 	}
 
 	bridgeCtx, cancelBridge := context.WithCancel(context.Background())
-	stopBridge := wailsui.StartEventBridge(bridgeCtx, app, client)
+	stopBridge := wailsui.StartEventBridge(bridgeCtx, app, sdkClient)
 	stopServerStatus := wailsui.ConfigureServerStatuses(app, service)
 	wailsui.StartHotkeys(service)
 	var shutdownOnce sync.Once
 	shutdown := func() {
 		shutdownOnce.Do(func() {
 			window.Close()
-			wailsui.FlushParticipantVolumes(service)
 			wailsui.StopHotkeys(service)
 			popupLifecycle.Lock()
 			popupStopped = true
@@ -144,17 +158,15 @@ func main() {
 			desktopAudio.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if err := wailsui.CloseFileQueue(service, ctx); err != nil {
-				log.Printf("close file queue: %v", err)
-			}
-			if err := client.Close(ctx); err != nil {
+			// Stops transfers, closes the core and writes pending settings.
+			if err := sdkClient.Close(ctx); err != nil {
 				log.Printf("close client: %v", err)
 			}
 		})
 	}
 	app.OnShutdown(shutdown)
 
-	window.Install(app, client, service, fmt.Sprintf("SRX %s", applicationVersion()), desktopassets.Logo)
+	window.Install(app, sdkClient, service, fmt.Sprintf("SRX %s", appversion.ClientVersion), desktopassets.Logo)
 	wailsui.ConfigureHotkeyNotifications(service,
 		window.Hidden,
 		func(title, body string) error {

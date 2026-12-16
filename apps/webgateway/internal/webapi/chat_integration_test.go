@@ -29,14 +29,13 @@ import (
 	"uniclog.io/sonoryx/apps/server/testsupport/voice"
 	"uniclog.io/sonoryx/apps/webgateway/internal/config"
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
-	"uniclog.io/sonoryx/apps/webgateway/internal/webrtcaudio"
 	"uniclog.io/sonoryx/internal/appversion"
-	"uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/transport/udp"
+	"uniclog.io/sonoryx/sdk"
+	sdkchat "uniclog.io/sonoryx/sdk/chat"
 )
 
 func TestChatBetweenWebSocketAndSonoryxClient(t *testing.T) {
@@ -59,33 +58,39 @@ func TestChatBetweenWebSocketAndSonoryxClient(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	desktop := clientcore.New(clientcore.Options{Audio: webrtcaudio.NewBridge(),
-		IdentityPath: filepath.Join(dir, "desktop.seed"), PinsPath: pins})
+	// The other participant is a client on the public SDK.
+	desktopDir := filepath.Join(dir, "desktop")
+	if err := identity.CheckOrTrust(filepath.Join(desktopDir, "voice-pins.json"), endpoint, publicKey); err != nil {
+		t.Fatal(err)
+	}
+	desktop, err := sdk.New(sdk.Config{DataDir: desktopDir, Audio: sdk.NullAudio{}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = desktop.Close(context.Background()) })
-	if err := desktop.Connect(clientcore.ConnectOptions{Name: "Desktop", Server: endpoint}); err != nil {
+	if err := desktop.Connect(sdk.ConnectOptions{Name: "Desktop", Server: endpoint}); err != nil {
 		t.Fatal(err)
 	}
 	update, unsubscribe := desktop.Subscribe(ctx)
 	defer unsubscribe()
-	desktopView := desktop.Snapshot()
-	for desktopView.ConnectionStatus != clientcore.ConnectionConnected || desktopView.UserID == 0 {
+	desktopView := desktop.State()
+	for desktopView.Status != sdk.StatusConnected || desktopView.UserID == 0 {
 		select {
 		case _, ok := <-update:
 			if !ok {
 				t.Fatal("desktop client stopped before entering a channel")
 			}
-			desktopView = desktop.Snapshot()
+			desktopView = desktop.State()
 		case <-ctx.Done():
 			t.Fatalf("desktop did not connect: %v", ctx.Err())
 		}
 	}
 	channel := decimal(desktopView.ChannelID)
-	desktopContext := desktop.ChatContext() + "|" + signed(desktopView.UserID)
-	channelTarget := domain.ChatTarget{Kind: domain.ChatChannel, ID: int64(desktopView.ChannelID)}
-	sendDesktop := func(target domain.ChatTarget, tag byte, text string) {
+	channelTarget := sdkchat.Target{Kind: sdkchat.Channel, ID: int64(desktopView.ChannelID)}
+	sendDesktop := func(target sdkchat.Target, tag byte, text string) {
 		t.Helper()
-		if _, err := desktop.ChatRequest(ctx, desktopContext, protocol.ChatRequest{Operation: protocol.ChatSend,
-			Target: target, ClientID: [16]byte{tag}, Text: text}); err != nil {
+		if _, err := desktop.Chat().Do(ctx, sdkchat.Request{Operation: sdkchat.Send,
+			Target: target, ClientID: hex.EncodeToString([]byte{tag, 15: 0}), Text: text}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -224,13 +229,11 @@ func TestChatBetweenWebSocketAndSonoryxClient(t *testing.T) {
 	}) {
 		t.Fatal("browser did not see the new private conversation")
 	}
-	desktopDialogs, err := desktop.ChatRequest(ctx, desktopContext, protocol.ChatRequest{Operation: protocol.ChatDialogs})
+	desktopDialogs, err := desktop.Chat().Dialogs(ctx)
 	if err != nil || len(desktopDialogs.Dialogs) != 1 || signed(desktopDialogs.Dialogs[0].UserID) != browser.UserID {
 		t.Fatalf("desktop did not see the web conversation: %+v, %v", desktopDialogs, err)
 	}
-	privateHistory, err := desktop.ChatRequest(ctx, desktopContext, protocol.ChatRequest{
-		Operation: protocol.ChatHistory, Target: domain.ChatTarget{Kind: domain.ChatDirect, ID: desktopDialogs.Dialogs[0].UserID},
-	})
+	privateHistory, err := desktop.Chat().History(ctx, sdkchat.Target{Kind: sdkchat.Direct, ID: desktopDialogs.Dialogs[0].UserID}, 0)
 	if err != nil || len(privateHistory.Messages) != 1 || privateHistory.Messages[0].Text != "private browser message" {
 		t.Fatalf("desktop did not receive the private web message: %+v, %v", privateHistory, err)
 	}
@@ -456,4 +459,9 @@ func startChatUDP(t *testing.T, dir string) (string, ed25519.PublicKey, string) 
 		}
 	})
 	return raw.LocalAddr().String(), publicKey, pin
+}
+
+func validStreamID(value string) bool {
+	_, ok := parseStreamID(value)
+	return ok
 }

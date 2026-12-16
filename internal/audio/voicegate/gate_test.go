@@ -191,3 +191,5 @@ func BenchmarkMicrophoneFilterVADGate48k20ms(b *testing.B) {
 		gate.Process(frame, result)
 	}
 }
+
+func (g *Gate) State() State { return g.state }

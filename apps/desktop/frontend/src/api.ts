@@ -1,7 +1,7 @@
 import {Call, Events} from "@wailsio/runtime";
 import {Service} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
-export type FileTask = {id: string; context: string; direction: string; kind: number; targetId: string; name: string; size: number; offset: number; attachmentId: string; state: string; error: string};
+export type FileTask = {id: string; direction: string; target: {kind: "channel" | "direct"; id: string}; name: string; size: number; offset: number; attachmentId: string; state: string; error?: string};
 export type FileAttachment = {id: string; name: string; size: number; sha256: string; deleted: boolean};
 export type FileCapabilities = {maxFileBytes: number; chunkBytes: number; maxAttachments: number; uploadsEnabled: boolean; downloadsEnabled: boolean};
 export type FilePolicy = {MaxFileBytes: number; UserQuotaBytes: number; ServerQuotaBytes: number; UserBytesPerSecond: number; ServerBytesPerSecond: number; MaxTransfers: number; UploadTTL: number; Retention: number; MinFreeBytes: number; UploadsEnabled: boolean; DownloadsEnabled: boolean; Revision?: number};

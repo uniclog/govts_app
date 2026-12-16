@@ -6,7 +6,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-	clientapp "uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk"
 )
 
 type windowService interface {
@@ -27,7 +27,7 @@ type Controller struct {
 func (c *Controller) Hidden() bool { return c.hidden.Load() }
 func (c *Controller) Close()       { c.quitting.Store(true) }
 
-func (c *Controller) Install(app *application.App, client *clientapp.App, service windowService, title string, icon []byte) {
+func (c *Controller) Install(app *application.App, client *sdk.Client, service windowService, title string, icon []byte) {
 	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            title,
 		Frameless:        true,
