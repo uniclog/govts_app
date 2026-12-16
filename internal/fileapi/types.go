@@ -30,3 +30,6 @@ type FileAttachment struct {
 	Deleted   bool            `json:"deleted"`
 	Created   int64           `json:"created"`
 }
+
+// ChunkSize is the maximum payload of a file upload chunk.
+const ChunkSize = 4 << 20

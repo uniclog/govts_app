@@ -656,3 +656,7 @@ func TestServeUDPSkipsMalformedPacketAndAsksPlainClientsToUpgrade(t *testing.T) 
 		t.Fatal("ServeUDP() did not stop")
 	}
 }
+
+func FindRecipients(hub *Hub, packet protocol.VoicePacket) ([]Session, error) {
+	return hub.RecipientsFor(packet.SessionID)
+}

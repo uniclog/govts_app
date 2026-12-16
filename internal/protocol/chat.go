@@ -383,3 +383,11 @@ func takeAttachmentIDs(b []byte) ([]int64, []byte, error) {
 	}
 	return ids, b, nil
 }
+
+type FileAccess struct {
+	Port        uint16 `json:"port"`
+	Fingerprint string `json:"fingerprint"`
+	Credential  string `json:"credential"`
+	Expires     int64  `json:"expires"`
+	Schema      uint8  `json:"schema"`
+}

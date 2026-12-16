@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"uniclog.io/sonoryx/internal/fileops"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/domain"
@@ -234,7 +235,7 @@ func TestCompletionRecoversAfterPublishBeforeSQLCommit(t *testing.T) {
 	data := []byte("crash after rename")
 	u := f.create(t, data)
 	expectStatus(t, f.chunk(t, u, 0, data), 200)
-	if err := publishFile(f.s.uploadPath(u.ID), f.s.blobPath(u.SHA256)); err != nil {
+	if err := fileops.PublishFile(f.s.uploadPath(u.ID), f.s.blobPath(u.SHA256)); err != nil {
 		t.Fatal(err)
 	}
 	f.finish(t, u)

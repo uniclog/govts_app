@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -21,11 +22,15 @@ import (
 	"uniclog.io/sonoryx/internal/clientsettings"
 	wailsui "uniclog.io/sonoryx/apps/desktop/internal/wails"
 	desktopassets "uniclog.io/sonoryx/assets/desktop"
+	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/sdkhost"
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/internal/logging"
 )
+
+//go:embed update-public-key.txt
+var rawUpdatePublicKey string
 
 func init() {
 	application.RegisterEvent[bool]("client-state-changed")
@@ -50,7 +55,7 @@ func main() {
 		log.Printf("file logging unavailable; continuing with console logging: %v", err)
 	}
 	defer stopLogging()
-	log.Printf("client starting: version=%s", applicationVersion())
+	log.Printf("client starting: version=%s", appversion.ClientVersion)
 	if slices.Contains(os.Args[1:], audio.SoundLogFlag) {
 		audio.SetSoundLog(true)
 		stopPlayoutLog := audio.StartPlayoutLog()
@@ -125,8 +130,8 @@ func main() {
 		}
 		popup.Store(window)
 	})
-	clientupdate.RecordRecoveryStartup(applicationVersion())
-	if err := clientupdate.Initialize(updates, app, applicationVersion(), rawUpdatePublicKey); err != nil {
+	clientupdate.RecordRecoveryStartup(appversion.ClientVersion)
+	if err := clientupdate.Initialize(updates, app, appversion.ClientVersion, rawUpdatePublicKey); err != nil {
 		log.Printf("initialize updater: %v", err)
 	}
 
@@ -161,7 +166,7 @@ func main() {
 	}
 	app.OnShutdown(shutdown)
 
-	window.Install(app, sdkClient, service, fmt.Sprintf("SRX %s", applicationVersion()), desktopassets.Logo)
+	window.Install(app, sdkClient, service, fmt.Sprintf("SRX %s", appversion.ClientVersion), desktopassets.Logo)
 	wailsui.ConfigureHotkeyNotifications(service,
 		window.Hidden,
 		func(title, body string) error {

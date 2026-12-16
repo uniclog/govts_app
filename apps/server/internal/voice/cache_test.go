@@ -99,3 +99,11 @@ func TestRequestCacheCopiesPayload(t *testing.T) {
 		t.Fatalf("second Get() payload = %q, want %q", packetAgain.Payload, "music")
 	}
 }
+
+func (c *RequestCache) Len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.removeExpiredLocked(c.now())
+	return len(c.responses)
+}

@@ -144,14 +144,6 @@ func (c *RequestCache) RemoveExpired() int {
 	return c.removeExpiredLocked(c.now())
 }
 
-func (c *RequestCache) Len() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.removeExpiredLocked(c.now())
-	return len(c.responses)
-}
-
 func (c *RequestCache) removeExpiredLocked(now time.Time) int {
 	removed := 0
 	for key, entry := range c.responses {

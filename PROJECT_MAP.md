@@ -72,7 +72,7 @@ android, ios, linux, darwin и windows (`task sdk:check`, CI `sdk-portability`).
   `signature` для имени `GTS64.exe` — по нему обновляются клиенты, выпущенные
   до переименования в Sonoryx. Закрытый seed
   получает из `UPDATE_SIGNING_KEY`; ключ не хранится в Git. Открытый ключ
-  `apps/desktop/update-public-key.txt` встроен через `update_key.go`.
+  `apps/desktop/update-public-key.txt` встроен через `//go:embed` в `main.go`.
 - `cmd/release-version/` проверяет соответствие тега версии клиента и
   создаёт `build/config.generated.yml` из шаблона `build/config.yml`, подставляя
   `apps.desktop` из `version/version.json`. Исходный YAML не изменяется,
@@ -112,7 +112,8 @@ React UI
    прием пакетов, обновление состояния и сбор статистики. `internal/protocol/`
    описывает формат пакетов и полезных нагрузок;
    `internal/transport/udp/` читает/пишет датаграммы.
-4. `apps/server/internal/voice/hub.go` — источник истины о сессиях, каналах,
+4. `apps/server/internal/voice/hub.go` (с `hub_sessions.go`, `hub_channels.go`,
+   `hub_presence.go`, `hub_voice.go`) — источник истины о сессиях, каналах,
    участниках, потоках экрана и ревизии состояния. `control.go`,
    `delivery.go`, `events.go`, `snapshot.go` и `screen.go` обслуживают
    соответствующие операции. `apps/server/internal/server/config.go` загружает
@@ -128,7 +129,7 @@ VAD/voice gate → Opus-кодер формирует голосовой UDP-п�
 его участникам канала, не декодируя → клиентский jitter buffer, Opus-декодер
 и микшер передают звук в `malgo`-плеер. Основная сборка трактов находится в
 `internal/clientcore/session.go`. Ядро получает PCM через фабрику сессионных
-потоков (`internal/clientcore/audio.go`, `internal/audio/session.go`).
+потоков (`internal/clientcore/audio.go`, `internal/audio/audio.go`).
 Выбор устройства, горячее переключение, мониторинг и предпрослушивание
 принадлежат `apps/desktop/internal/nativeaudio/`. Предпрослушивание микрофона
 переиспользует обработку PCM из `internal/clientcore/preview.go`.

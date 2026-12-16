@@ -51,10 +51,6 @@ func newJitterBuffer(depth int) *jitterBuffer {
 	}
 }
 
-func (b *jitterBuffer) Push(frame audio.MediaFrame) []audio.MediaFrame {
-	return b.PushBatch([]audio.MediaFrame{frame})
-}
-
 // Insert every copy before deciding whether a gap requires PLC.
 func (b *jitterBuffer) PushBatch(frames []audio.MediaFrame) []audio.MediaFrame {
 	for _, frame := range frames {
@@ -113,10 +109,6 @@ func (b *jitterBuffer) Flush() []audio.MediaFrame {
 	}
 	b.started = true
 	return b.release(true)
-}
-
-func (b *jitterBuffer) Stats() jitterBufferStats {
-	return b.stats
 }
 
 func (b *jitterBuffer) release(flush bool) []audio.MediaFrame {
@@ -207,10 +199,6 @@ func newStreamJitterBuffers(depth int) *streamJitterBuffers {
 		depth:    depth,
 		bySender: make(map[uint64]jitterStream),
 	}
-}
-
-func (b *streamJitterBuffers) Push(frame audio.MediaFrame) []audio.MediaFrame {
-	return b.PushAt(frame, time.Now())
 }
 
 func (b *streamJitterBuffers) PushAt(
@@ -401,18 +389,6 @@ func (c *playoutClock) at(wall time.Time) time.Time {
 	}
 	elapsed := min(frameDuration, max(-frameDuration, wall.Sub(c.wall)))
 	return c.base.Add(elapsed)
-}
-
-// JitterLoop releases frames on its own 20 ms timer. JitterLoopWithClock is
-// the live form.
-func JitterLoop(
-	ctx context.Context,
-	mediaCh <-chan audio.MediaFrame,
-	orderedCh chan<- audio.MediaFrame,
-	depth int,
-	states ...*State,
-) error {
-	return JitterLoopWithClock(ctx, mediaCh, orderedCh, depth, nil, states...)
 }
 
 // JitterLoopWithClock releases each stream's due frame once per playout tick

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 )
 
 var (
@@ -181,4 +182,35 @@ func NewErrorPacket(
 		RequestID: requestID,
 		Payload:   []byte(message),
 	}
+}
+
+func ValidateEmptyLifecyclePayload(packetType uint8, payload []byte) error {
+	if packetType != PacketHeartbeat && packetType != PacketHeartbeatAck && packetType != PacketSessionInvalid {
+		return fmt.Errorf("packet type %d has no empty lifecycle payload contract", packetType)
+	}
+	if len(payload) != 0 {
+		return fmt.Errorf("packet type %d payload must be empty, got %d bytes", packetType, len(payload))
+	}
+	return nil
+}
+
+type PacketDirection uint8
+
+const (
+	DirectionClientToServer PacketDirection = iota + 1
+	DirectionServerToClient
+)
+
+type DatagramContext struct {
+	Direction  PacketDirection
+	KeyOwnerID uint64
+	Endpoint   netip.AddrPort
+}
+
+// DatagramCodec converts logical packets to and from their wire
+// representation. Implementations may add framing, authentication or
+// encryption without changing the UDP transport or packet-processing loops.
+type DatagramCodec interface {
+	Encode(ctx DatagramContext, packet VoicePacket) ([]byte, error)
+	Decode(ctx DatagramContext, datagram []byte) (VoicePacket, error)
 }
