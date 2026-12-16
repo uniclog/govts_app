@@ -37,4 +37,7 @@
 // The voice pipeline (RNNoise, VAD, Opus, jitter buffer, mixer) runs in Go.
 // RNNoise needs cgo; builds without it pass audio through unchanged, which
 // voice.NoiseSuppressionAvailable reports.
+//
+// The guide for Go developers is docs/go-sdk.md; sdk/examples/echobot is a
+// complete chat bot.
 package sdk
