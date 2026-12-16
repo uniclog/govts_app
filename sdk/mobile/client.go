@@ -8,6 +8,8 @@
 // in the shapes of package sdk and its feature packages (sdk.State,
 // chat.Page, files.Task, …); 64-bit IDs are
 // decimal strings, because session IDs use the whole unsigned range.
+//
+// The guide for Android developers is docs/android-sdk.md.
 package sonoryx
 
 import (
