@@ -16,8 +16,8 @@ import (
 	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
 	"uniclog.io/sonoryx/internal/auth"
-	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/identity"
+	"uniclog.io/sonoryx/sdk/servers"
 )
 
 type Config struct {
@@ -69,7 +69,7 @@ func Load(path string) (Config, error) {
 	if c.StateDir == "" || c.WebRoot == "" || c.TLSCertificate == "" || c.TLSKey == "" {
 		return c, fmt.Errorf("stateDir, webRoot and both TLS files are required")
 	}
-	endpoint, err := clientcore.ParseServerEndpoint(c.Server)
+	endpoint, err := servers.Parse(c.Server)
 	if err != nil {
 		return c, fmt.Errorf("resolve configured Sonoryx server: %w", err)
 	}

@@ -3,7 +3,7 @@ package webapi
 import (
 	"net/http"
 
-	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk/diag"
 )
 
 // statsView mirrors the desktop ConnectionStatsDTO fields the status popup
@@ -26,20 +26,8 @@ type statsView struct {
 }
 
 type voiceStatsView struct {
-	Incoming voiceDirectionView `json:"incoming"`
-	Outgoing voiceDirectionView `json:"outgoing"`
-}
-
-type voiceDirectionView struct {
-	Known    bool   `json:"known"`
-	Desired  byte   `json:"desired"`
-	Allowed  byte   `json:"allowed"`
-	Actual   byte   `json:"actual"`
-	Reason   byte   `json:"reason"`
-	Limited  bool   `json:"limited"`
-	Restored uint64 `json:"restored"`
-	Late     uint64 `json:"late"`
-	PLC      uint64 `json:"plc"`
+	Incoming diag.VoiceDirection `json:"incoming"`
+	Outgoing diag.VoiceDirection `json:"outgoing"`
 }
 
 func (h *handler) stats(w http.ResponseWriter, r *http.Request) {
@@ -47,29 +35,15 @@ func (h *handler) stats(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	stats := s.Core.ConnectionStats()
-	status := "disconnected"
-	switch stats.Status {
-	case clientcore.ConnectionConnected:
-		status = "connected"
-	case clientcore.ConnectionConnecting:
-		status = "connecting"
-	case clientcore.ConnectionReconnecting:
-		status = "reconnecting"
-	}
-	voice := stats.Voice
+	stats := s.Client.Diag().Stats()
 	jsonReply(w, http.StatusOK, statsView{
-		SessionID: decimal(stats.SessionID), Status: status,
+		SessionID: decimal(stats.SessionID), Status: stats.Status,
 		PingMS: stats.PingMS, PingVariationMS: stats.PingVariationMS, PingAvailable: stats.PingAvailable, PingVariationAvailable: stats.PingVariationAvailable,
 		IncomingLoss: stats.IncomingLoss, IncomingKnown: stats.IncomingKnown, OutgoingLoss: stats.OutgoingLoss, OutgoingKnown: stats.OutgoingKnown,
 		LossBurstsSingle: stats.LossBurstsSingle, LossBurstsDouble: stats.LossBurstsDouble, LossBurstsLong: stats.LossBurstsLong,
-		Voice: voiceStatsView{
-			Incoming: voiceDirectionView{Known: voice.RemoteKnown, Desired: voice.Remote.DesiredFrames, Allowed: voice.Remote.AllowedFrames, Actual: voice.RemoteActual,
-				Reason: voice.Remote.Reason, Limited: voice.RemoteLimited, Restored: voice.Incoming.Restored, Late: voice.Incoming.Late, PLC: voice.Incoming.PLC},
-			// Loss concealment runs only on received audio, so the outgoing direction has no PLC count (as on desktop).
-			Outgoing: voiceDirectionView{Known: status == "connected", Desired: voice.Local.DesiredFrames, Allowed: voice.Local.AllowedFrames, Actual: voice.Actual,
-				Reason: voice.Local.Reason, Limited: voice.Limited, Restored: voice.Outgoing.Restored, Late: voice.Outgoing.Late},
-		},
+		// Loss concealment runs only on received audio, so the outgoing
+		// direction has no PLC count (as on desktop).
+		Voice: voiceStatsView{Incoming: stats.Voice.Incoming, Outgoing: stats.Voice.Outgoing},
 	})
 }
 

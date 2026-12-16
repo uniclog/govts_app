@@ -18,7 +18,6 @@ const corePath = "uniclog.io/sonoryx/internal/clientcore"
 // core moves under sdk/internal, where the compiler keeps everyone else out.
 var coreImporters = []string{
 	"apps/server/internal/voice", // integration tests, through clientcore/testsupport
-	"apps/webgateway",            // stage 4: the web gateway moves onto the SDK
 	"cmd/voice-load",             // load generator; drives the core directly
 }
 

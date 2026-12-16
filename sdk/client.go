@@ -223,7 +223,7 @@ func (c *Client) Disconnect(ctx context.Context) error {
 func (c *Client) Close(ctx context.Context) error {
 	c.stopWatchers()
 	// Running transfers stop first: they use the connection the core closes.
-	return errors.Join(c.queue.Close(ctx), c.core.Close(ctx), c.profile.Flush())
+	return errors.Join(c.queue.Close(ctx), c.core.Close(ctx), c.profile.Close())
 }
 
 // FlushPreferences writes settings still waiting for their delayed save.

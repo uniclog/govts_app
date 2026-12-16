@@ -1,15 +1,18 @@
 package sdk
 
 import (
-	"uniclog.io/sonoryx/sdk/voice"
-
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/sdkhost"
+	"uniclog.io/sonoryx/sdk/internal/profile"
+	"uniclog.io/sonoryx/sdk/voice"
 )
 
 func openTestHost(t *testing.T, dir string) *sdkhost.Host {
@@ -88,5 +91,36 @@ func TestHostReportsDamagedSettings(t *testing.T) {
 	defer host.Client.(*Client).Close(context.Background())
 	if _, err := host.Settings.Load(); err == nil || errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("damaged load error = %v", err)
+	}
+}
+
+// A setter that races with Close must not write settings.json afterwards:
+// the web gateway may already have opened the same file for a new session.
+func TestCloseStopsSettingsWrites(t *testing.T) {
+	dir := t.TempDir()
+	host := openTestHost(t, dir)
+	client := host.Client.(*Client)
+	if err := client.Voice().SetMicrophoneGain(1.5); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "settings.json")
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Close did not write the pending change: %v", err)
+	}
+	if err := host.Settings.Update(func(s *clientsettings.Settings) { s.DisplayName = "late" }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Update after Close = %v, want ErrClosed", err)
+	}
+	_ = client.Voice().SetMicrophoneGain(0.5)
+	client.Voice().SetVADEnabled(true)
+	if err := client.FlushPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * profile.SaveDelay)
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, saved) {
+		t.Fatalf("settings changed after Close: %v\nbefore %s\nafter  %s", err, saved, after)
 	}
 }

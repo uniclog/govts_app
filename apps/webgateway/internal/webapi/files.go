@@ -9,18 +9,19 @@ import (
 	"strings"
 	"time"
 
-	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
 )
 
-func fileContext(core *clientcore.App) string {
-	return core.AccountChatContext()
+func validAttachmentID(id string) bool {
+	_, ok := attachmentID(id)
+	return ok
 }
 
-func validAttachmentID(id string) bool {
+// attachmentID parses a positive decimal ID in its canonical form.
+func attachmentID(id string) (int64, bool) {
 	value, err := strconv.ParseInt(id, 10, 64)
-	return err == nil && value > 0 && signed(value) == id
+	return value, err == nil && value > 0 && signed(value) == id
 }
 
 func (h *handler) attachment(w http.ResponseWriter, r *http.Request) {
@@ -33,8 +34,8 @@ func (h *handler) attachment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	expected := fileContext(s.Core)
-	client := s.Core.FileTransfers()
+	expected := s.Client.Chat().Context()
+	client := s.Files
 	headers := make(map[string]string)
 	if requestedRange := r.Header.Get("Range"); requestedRange != "" {
 		if !strings.HasPrefix(requestedRange, "bytes=") || strings.Contains(requestedRange, ",") {
@@ -72,12 +73,12 @@ func (h *handler) attachmentInfo(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	id := r.PathValue("id")
-	if !validAttachmentID(id) {
+	attachment, ok := attachmentID(r.PathValue("id"))
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	items, err := s.Core.FileTransfers().FileMetadata(r.Context(), fileContext(s.Core), []string{id})
+	items, err := s.Client.Files().Metadata(r.Context(), attachment)
 	if err != nil || len(items) != 1 || items[0].Deleted {
 		fail(w, http.StatusNotFound, "Вложение недоступно")
 		return
@@ -93,12 +94,12 @@ func (h *handler) attachmentPreview(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	id := r.PathValue("id")
-	if !validAttachmentID(id) {
+	attachment, ok := attachmentID(r.PathValue("id"))
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := s.Core.FileTransfers().FilePreview(r.Context(), fileContext(s.Core), id)
+	data, err := s.Client.Files().Preview(r.Context(), attachment)
 	if err != nil || len(data) == 0 {
 		fail(w, http.StatusNotFound, "Эскиз недоступен")
 		return
@@ -113,7 +114,7 @@ func (h *handler) fileCapabilities(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	settings, err := s.Core.FileTransfers().FileCapabilities(r.Context(), fileContext(s.Core))
+	settings, err := s.Client.Files().Limits(r.Context())
 	if err != nil {
 		fail(w, http.StatusNotFound, "Файлы недоступны")
 		return
@@ -150,7 +151,7 @@ func (h *handler) startUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Некорректные параметры вложения")
 		return
 	}
-	upload, err := s.Core.FileTransfers().StartUpload(r.Context(), fileContext(s.Core), fileapi.FileUpload{
+	upload, err := s.Files.StartUpload(r.Context(), s.Client.Chat().Context(), fileapi.FileUpload{
 		RequestID: request.RequestID, Kind: kind, TargetID: id, Name: request.Name, Size: request.Size, SHA256: request.SHA256,
 	})
 	if err != nil {
@@ -181,8 +182,8 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	client := s.Core.FileTransfers()
-	expected := fileContext(s.Core)
+	client := s.Files
+	expected := s.Client.Chat().Context()
 	var state fileapi.FileUpload
 	var err error
 	switch r.Method {

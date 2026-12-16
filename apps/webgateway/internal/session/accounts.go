@@ -26,7 +26,10 @@ type Account struct {
 	Name         string `json:"name"`
 	Digest       string `json:"tokenSHA256"`
 	identityPath string
-	digest       [32]byte
+	// dataDir holds the account's settings.json (audio settings and
+	// participant volumes) next to its seed.
+	dataDir string
+	digest  [32]byte
 }
 
 func validName(name string) bool {
@@ -100,7 +103,7 @@ func LoadAccounts(dir string) (map[string]Account, error) {
 		if err != nil || len(digest) != len(a.digest) {
 			return nil, fmt.Errorf("invalid credential digest for %q", id)
 		}
-		a.identityPath = filepath.Join(path, "identity")
+		a.identityPath, a.dataDir = filepath.Join(path, "identity"), path
 		seed, err := os.ReadFile(a.identityPath)
 		if err != nil {
 			return nil, fmt.Errorf("read identity for %q: %w", id, err)

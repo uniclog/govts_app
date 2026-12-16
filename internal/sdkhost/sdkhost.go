@@ -1,8 +1,9 @@
 // Package sdkhost lets the applications of this repository build their
 // client on package sdk while keeping what the public API leaves out: their
-// own audio backend, the hooks that backend needs for device previews, and
-// the whole settings file, including fields only they use. It hands out no
-// client core: everything else goes through the *sdk.Client.
+// own audio backend, the hooks that backend needs for device previews, the
+// file proxy of the web gateway and the whole settings file, including fields
+// only they use. It hands out no client core: everything else goes through
+// the *sdk.Client.
 //
 // Package sdk registers the constructor when it is linked; import sdk
 // alongside this package.
@@ -11,10 +12,13 @@ package sdkhost
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
+	"net/http"
 
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/fileapi"
 )
 
 // AudioBackend opens the devices of one voice session.
@@ -31,6 +35,24 @@ type Config struct {
 	Audio             AudioBackend
 	OnConnectionEnded func()
 	Logger            *log.Logger
+	// IdentityPath and PinsPath replace DataDir/client.seed and
+	// DataDir/voice-pins.json: the web gateway keeps each account's seed
+	// where it was provisioned and shares one pin file between accounts.
+	IdentityPath string
+	PinsPath     string
+}
+
+// FileProxy passes the browser's file requests of the web gateway to the
+// server: attachment downloads with their HTTP headers and resumable
+// uploads in the chunks the page sends. expected is the account chat
+// context (Client.Chat().Context()); a request fails when it changed.
+type FileProxy interface {
+	Request(ctx context.Context, expected, method, path string, body io.Reader, headers map[string]string) (*http.Response, func(), error)
+	StartUpload(ctx context.Context, expected string, input fileapi.FileUpload) (fileapi.FileUpload, error)
+	UploadStatus(ctx context.Context, expected, id string) (fileapi.FileUpload, error)
+	WriteChunk(ctx context.Context, expected, id string, offset int64, chunk []byte) (fileapi.FileUpload, error)
+	FinishUpload(ctx context.Context, expected, id string) (fileapi.FileUpload, error)
+	CancelUpload(ctx context.Context, expected, id string) error
 }
 
 // SettingsStore reads and writes settings.json through the client's own
@@ -62,6 +84,7 @@ type Host struct {
 	Client   any
 	Preview  PreviewPipeline
 	Settings SettingsStore
+	Files    FileProxy
 }
 
 var open func(Config) (*Host, error)

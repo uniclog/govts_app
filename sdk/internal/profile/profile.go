@@ -33,6 +33,10 @@ type Store struct {
 	loadErr error
 	// saveMu orders writes so a late timer cannot overwrite a newer flush.
 	saveMu sync.Mutex
+	// closed: Close wrote the last save. Later changes stay in memory, so a
+	// setter racing with Close cannot write the file after the client is gone
+	// (the web gateway may already have opened it for the same account).
+	closed bool
 }
 
 func defaults() clientsettings.Settings {
@@ -98,6 +102,9 @@ func (p *Store) Update(change func(*clientsettings.Settings)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	change(&p.data)
+	if p.closed {
+		return
+	}
 	if p.timer != nil {
 		p.timer.Stop()
 	}
@@ -108,7 +115,11 @@ func (p *Store) Update(change func(*clientsettings.Settings)) {
 func (p *Store) UpdateNow(change func(*clientsettings.Settings)) error {
 	p.mu.Lock()
 	change(&p.data)
+	closed := p.closed
 	p.mu.Unlock()
+	if closed {
+		return clientcore.ErrClosed
+	}
 	return p.Flush()
 }
 
@@ -137,6 +148,10 @@ func (p *Store) Flush() error {
 	p.saveMu.Lock()
 	defer p.saveMu.Unlock()
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
 	if p.timer != nil {
 		p.timer.Stop()
 		p.timer = nil
@@ -239,4 +254,24 @@ func (p *Store) SaveVolume(server string, sessionID uint64, value float32) {
 	if saved {
 		p.PushVolumes(server)
 	}
+}
+
+// Close writes pending changes for the last time. Afterwards changes stay in
+// memory, UpdateNow fails with clientcore.ErrClosed and Flush does nothing.
+func (p *Store) Close() error {
+	p.saveMu.Lock()
+	defer p.saveMu.Unlock()
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
+	if p.timer != nil {
+		p.timer.Stop()
+		p.timer = nil
+	}
+	data := clone(p.data)
+	p.mu.Unlock()
+	return p.file.Save(data)
 }

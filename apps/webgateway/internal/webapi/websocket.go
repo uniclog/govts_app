@@ -12,7 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/time/rate"
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
-	"uniclog.io/sonoryx/internal/clientcore"
+	"uniclog.io/sonoryx/sdk"
 )
 
 var requestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -46,11 +46,11 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(8192)
 	ctx, cancel := context.WithCancel(s.Context())
 	defer cancel()
-	updates, unsubscribe := s.Core.Subscribe(ctx)
+	updates, unsubscribe := s.Client.Subscribe(ctx)
 	defer unsubscribe()
-	events, unwatchEvents := s.Core.SubscribeEvents(ctx)
+	events, unwatchEvents := s.Client.Diag().SubscribeEvents(ctx)
 	defer unwatchEvents()
-	members, unwatchMembers := s.Core.SubscribeMembers(ctx)
+	members, unwatchMembers := s.Client.SubscribeMembers(ctx)
 	defer unwatchMembers()
 	results := make(chan result, 8)
 	commands := make(chan command, 8)
@@ -150,13 +150,13 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			entries := s.Core.EventsAfter(eventCursor)
+			entries := s.Client.Diag().Events(eventCursor)
 			if len(entries) == 0 {
 				continue
 			}
 			batch := eventBatch{Type: "events", Events: make([]eventView, 0, len(entries))}
 			for _, entry := range entries {
-				batch.Events = append(batch.Events, eventView{Sequence: decimal(entry.Sequence), Time: entry.Time, Kind: entry.Kind, Message: entry.Message})
+				batch.Events = append(batch.Events, eventView{Sequence: decimal(entry.Sequence), Time: time.UnixMilli(entry.TimeMS), Kind: entry.Kind, Message: entry.Message})
 			}
 			encoded, err := json.Marshal(batch)
 			if err != nil || write(encoded) != nil {
@@ -213,7 +213,7 @@ type memberJoined struct {
 	ChannelID string `json:"channelId"`
 }
 
-func memberJoinedView(event clientcore.MemberEvent) memberJoined {
+func memberJoinedView(event sdk.MemberEvent) memberJoined {
 	return memberJoined{Type: "member-joined", SessionID: decimal(event.SessionID), Name: event.Name, ChannelID: decimal(event.ChannelID)}
 }
 

@@ -1,27 +1,14 @@
 package webapi
 
 import (
-	"encoding/hex"
+	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 
-	"uniclog.io/sonoryx/internal/clientcore"
-	"uniclog.io/sonoryx/internal/domain"
-	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/admin"
 )
-
-var administration = map[string]protocol.AdminOperation{
-	"accounts": protocol.AdminAccounts, "permission": protocol.AdminSetPermission, "join-level": protocol.AdminSetJoinLevel,
-	"ban": protocol.AdminSetBan, "audit": protocol.AdminAudit,
-	"create-channel": protocol.AdminCreateChannel, "update-channel": protocol.AdminUpdateChannel,
-	"delete-channel": protocol.AdminDeleteChannel, "delete-account": protocol.AdminDeleteAccount,
-	"channel-join-level": protocol.AdminSetChannelJoinLevel,
-	// server-password answers next "1" while a password protects the server;
-	// the password itself is never returned.
-	"server-password": protocol.AdminServerPassword, "set-server-password": protocol.AdminSetServerPassword,
-}
 
 type channelSettings struct {
 	ParentID     string `json:"parentId"`
@@ -56,6 +43,29 @@ type auditEvent struct {
 	Detail       string `json:"detail"`
 }
 
+type adminInput struct {
+	Operation  string           `json:"operation"`
+	Cursor     string           `json:"cursor"`
+	ID         string           `json:"id"`
+	Permission uint8            `json:"permission"`
+	Enabled    bool             `json:"enabled"`
+	Level      uint16           `json:"level"`
+	Reason     string           `json:"reason"`
+	Password   string           `json:"password"`
+	Channel    *channelSettings `json:"channel"`
+}
+
+type adminResult struct {
+	Accounts []adminAccount `json:"accounts,omitempty"`
+	Audit    []auditEvent   `json:"audit,omitempty"`
+	Next     string         `json:"next"`
+}
+
+// canAdminister reports whether the viewer may open the administration panel.
+func canAdminister(state sdk.State) bool {
+	return state.Permissions&(admin.PermissionAdmin|admin.PermissionOwner) != 0
+}
+
 func (h *handler) admin(w http.ResponseWriter, r *http.Request) {
 	if !h.origin(w, r) {
 		return
@@ -64,86 +74,139 @@ func (h *handler) admin(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	if s.Core.Snapshot().Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) == 0 {
+	if !canAdminister(s.Client.State()) {
 		fail(w, http.StatusForbidden, "Нет прав администрирования")
 		return
 	}
-	var input struct {
-		Operation  string           `json:"operation"`
-		Cursor     string           `json:"cursor"`
-		ID         string           `json:"id"`
-		Permission uint8            `json:"permission"`
-		Enabled    bool             `json:"enabled"`
-		Level      uint16           `json:"level"`
-		Reason     string           `json:"reason"`
-		Password   string           `json:"password"`
-		Channel    *channelSettings `json:"channel"`
-	}
+	var input adminInput
 	if !readJSON(w, r, 8192, &input) {
 		return
 	}
-	operation, ok := administration[input.Operation]
-	if !ok {
+	run, known := administration(s.Client.Admin(), input)
+	if !known {
 		fail(w, http.StatusBadRequest, "Неизвестная операция")
 		return
 	}
-	request := protocol.AdminRequest{Operation: operation, Permission: input.Permission, Enabled: input.Enabled, Level: input.Level, Reason: input.Reason}
-	var err error
-	if input.Password != "" && operation != protocol.AdminSetServerPassword {
-		err = errCommand
-	}
-	request.Password = input.Password
-	if err == nil {
-		request.Cursor, err = parseAdminID(input.Cursor)
-	}
-	if err == nil {
-		request.TargetID, err = parseAdminID(input.ID)
-	}
-	if err == nil && input.Channel != nil {
-		channel := input.Channel
-		parent, parseErr := parseAdminID(channel.ParentID)
-		err = parseErr
-		app := domain.OpusApplicationVoIP
-		if channel.Application == "audio" {
-			app = domain.OpusApplicationAudio
-		} else if channel.Application != "voip" {
-			err = errCommand
-		}
-		request.Channel = protocol.AdminChannel{ParentID: parent, Name: channel.Name, Topic: channel.Topic,
-			Description: channel.Description, Position: channel.Position, MaxUsers: channel.MaxUsers, MinJoinLevel: channel.MinJoinLevel,
-			Bitrate: channel.Bitrate, Application: uint8(app)}
-	}
-	if err != nil {
+	if run == nil {
 		fail(w, http.StatusBadRequest, "Некорректные параметры")
 		return
 	}
-	reply, err := s.Core.Administer(r.Context(), request)
+	result, err := run(r.Context())
 	if err != nil {
-		var serverErr *clientcore.ServerRequestError
-		if errors.As(err, &serverErr) {
-			fail(w, http.StatusConflict, serverErr.Message)
+		if message, ok := sdk.ServerErrorMessage(err); ok {
+			fail(w, http.StatusConflict, message)
 		} else {
 			fail(w, http.StatusBadRequest, "Не удалось выполнить операцию")
 		}
 		return
 	}
-	result := struct {
-		Accounts []adminAccount `json:"accounts,omitempty"`
-		Audit    []auditEvent   `json:"audit,omitempty"`
-		Next     string         `json:"next"`
-	}{Next: decimal(reply.Next)}
-	for _, account := range reply.Accounts {
-		result.Accounts = append(result.Accounts, adminAccount{
-			ID: decimal(account.ID), Name: account.Name, Fingerprint: hex.EncodeToString(account.Fingerprint[:]), JoinLevel: account.JoinLevel,
-			Permissions: account.Permissions, Owner: account.Flags&protocol.AdminAccountOwner != 0,
-			Online: account.Flags&protocol.AdminAccountOnline != 0, Banned: account.Flags&protocol.AdminAccountBanned != 0, Reason: account.BanReason,
-		})
-	}
-	for _, event := range reply.Audit {
-		result.Audit = append(result.Audit, auditEvent{ID: decimal(event.ID), At: event.HappenedAtMS, Actor: event.Actor,
-			Action: event.Action, TargetUserID: decimal(event.TargetUserID), Detail: event.Detail})
-	}
 	jsonReply(w, http.StatusOK, result)
+}
+
+// administration turns a page request into an SDK call. It reports an unknown
+// operation with known false and invalid parameters with a nil call.
+func administration(client *admin.Client, input adminInput) (func(context.Context) (adminResult, error), bool) {
+	cursor, cursorErr := parseAdminID(input.Cursor)
+	id, idErr := parseAdminID(input.ID)
+	var channel admin.Channel
+	var channelErr error
+	if input.Channel != nil {
+		channel, channelErr = adminChannel(*input.Channel)
+	}
+	valid := cursorErr == nil && idErr == nil && channelErr == nil &&
+		(input.Password == "" || input.Operation == "set-server-password")
+	account := func(call func(context.Context) (admin.Account, error)) func(context.Context) (adminResult, error) {
+		return func(ctx context.Context) (adminResult, error) {
+			value, err := call(ctx)
+			return adminResult{Accounts: []adminAccount{accountView(value)}, Next: "0"}, err
+		}
+	}
+	done := func(call func(context.Context) error) func(context.Context) (adminResult, error) {
+		return func(ctx context.Context) (adminResult, error) { return adminResult{Next: "0"}, call(ctx) }
+	}
+	var run func(context.Context) (adminResult, error)
+	switch input.Operation {
+	case "accounts":
+		run = func(ctx context.Context) (adminResult, error) {
+			page, err := client.Accounts(ctx, cursor)
+			result := adminResult{Next: decimal(page.Next)}
+			for _, value := range page.Accounts {
+				result.Accounts = append(result.Accounts, accountView(value))
+			}
+			return result, err
+		}
+	case "audit":
+		run = func(ctx context.Context) (adminResult, error) {
+			page, err := client.Audit(ctx, cursor)
+			result := adminResult{Next: decimal(page.Next)}
+			for _, event := range page.Entries {
+				result.Audit = append(result.Audit, auditEvent{ID: decimal(event.ID), At: event.HappenedAtMS, Actor: event.Actor,
+					Action: event.Action, TargetUserID: decimal(event.TargetUserID), Detail: event.Detail})
+			}
+			return result, err
+		}
+	case "permission":
+		run = account(func(ctx context.Context) (admin.Account, error) {
+			return client.SetPermission(ctx, id, input.Permission, input.Enabled)
+		})
+	case "join-level":
+		run = account(func(ctx context.Context) (admin.Account, error) { return client.SetJoinLevel(ctx, id, input.Level) })
+	case "ban":
+		run = account(func(ctx context.Context) (admin.Account, error) {
+			return client.SetBan(ctx, id, input.Enabled, input.Reason)
+		})
+	case "delete-account":
+		run = done(func(ctx context.Context) error { return client.DeleteAccount(ctx, id) })
+	case "create-channel":
+		valid = valid && input.Channel != nil
+		run = func(ctx context.Context) (adminResult, error) {
+			created, err := client.CreateChannel(ctx, channel)
+			return adminResult{Next: decimal(created)}, err
+		}
+	case "update-channel":
+		valid = valid && input.Channel != nil
+		run = done(func(ctx context.Context) error { return client.UpdateChannel(ctx, id, channel) })
+	case "delete-channel":
+		run = done(func(ctx context.Context) error { return client.DeleteChannel(ctx, id) })
+	case "channel-join-level":
+		run = done(func(ctx context.Context) error { return client.SetChannelJoinLevel(ctx, id, input.Level) })
+	case "server-password":
+		// next is "1" while a password protects the server; the password
+		// itself is never returned.
+		run = func(ctx context.Context) (adminResult, error) {
+			protected, err := client.ServerPassword(ctx)
+			result := adminResult{Next: "0"}
+			if protected {
+				result.Next = "1"
+			}
+			return result, err
+		}
+	case "set-server-password":
+		run = done(func(ctx context.Context) error { return client.SetServerPassword(ctx, input.Password) })
+	default:
+		return nil, false
+	}
+	if !valid {
+		return nil, true
+	}
+	return run, true
+}
+
+func adminChannel(input channelSettings) (admin.Channel, error) {
+	parent, err := parseAdminID(input.ParentID)
+	if err != nil || (input.Application != admin.ChannelVoice && input.Application != admin.ChannelMusic) {
+		return admin.Channel{}, errCommand
+	}
+	return admin.Channel{ParentID: parent, Name: input.Name, Topic: input.Topic, Description: input.Description,
+		Position: input.Position, MaxUsers: input.MaxUsers, MinJoinLevel: input.MinJoinLevel,
+		Bitrate: input.Bitrate, Application: input.Application}, nil
+}
+
+func accountView(account admin.Account) adminAccount {
+	return adminAccount{
+		ID: decimal(account.ID), Name: account.Name, Fingerprint: account.Fingerprint, JoinLevel: account.JoinLevel,
+		Permissions: account.Permissions, Owner: account.Owner, Online: account.Online, Banned: account.Banned, Reason: account.BanReason,
+	}
 }
 
 func parseAdminID(value string) (uint64, error) {
@@ -179,24 +242,26 @@ func (h *handler) moderate(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Некорректный участник или канал")
 		return
 	}
-	var action, permission uint8
+	moderator := s.Client.Admin()
+	var permission uint8
+	var run func() error
 	switch input.Action {
 	case "kick":
-		action, permission = protocol.PacketKick, protocol.PrivilegeKick
+		permission, run = admin.PermissionKick, func() error { return moderator.Kick(r.Context(), target) }
 	case "ban":
-		action, permission = protocol.PacketBan, protocol.PrivilegeBan
+		permission, run = admin.PermissionBan, func() error { return moderator.Ban(r.Context(), target) }
 	case "move":
-		action, permission = protocol.PacketDrag, protocol.PrivilegeDrag
+		permission, run = admin.PermissionDrag, func() error { return moderator.Move(r.Context(), target, channel) }
 	}
-	if action == 0 || (action == protocol.PacketDrag) != (channel != 0) {
+	if run == nil || (input.Action == "move") != (channel != 0) {
 		fail(w, http.StatusBadRequest, "Некорректное действие")
 		return
 	}
-	if s.Core.Snapshot().Permissions&permission == 0 {
+	if s.Client.State().Permissions&permission == 0 {
 		fail(w, http.StatusForbidden, "У вас нет права на это действие")
 		return
 	}
-	if err := s.Core.Moderate(r.Context(), action, target, domain.ChannelID(channel)); err != nil {
+	if err := run(); err != nil {
 		fail(w, http.StatusConflict, "Sonoryx отклонил действие модератора")
 		return
 	}
@@ -211,16 +276,19 @@ func (h *handler) adminFiles(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	if s.Core.Snapshot().Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) == 0 {
+	if !canAdminister(s.Client.State()) {
 		fail(w, http.StatusForbidden, "Нет прав управления файлами")
 		return
 	}
-	cursor := r.URL.Query().Get("cursor")
-	if cursor != "" && !validAttachmentID(cursor) {
-		fail(w, http.StatusBadRequest, "Некорректный курсор")
-		return
+	var cursor uint64
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		if !validAttachmentID(raw) {
+			fail(w, http.StatusBadRequest, "Некорректный курсор")
+			return
+		}
+		cursor, _ = strconv.ParseUint(raw, 10, 64)
 	}
-	client := s.Core.FileTransfers()
+	files := s.Client.Admin()
 	if r.Method == http.MethodPost {
 		var input struct {
 			Action   string          `json:"action"`
@@ -249,14 +317,18 @@ func (h *handler) adminFiles(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "Неизвестная операция")
 			return
 		}
-		if _, err := client.FileAdmin(r.Context(), fileContext(s.Core), http.MethodPost, "", input); err != nil {
+		body, err := json.Marshal(input)
+		if err == nil {
+			_, err = files.FileSettings(r.Context(), 0, body)
+		}
+		if err != nil {
 			fail(w, http.StatusConflict, "Изменение отклонено. Обновите список и проверьте права")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	result, err := client.FileAdmin(r.Context(), fileContext(s.Core), http.MethodGet, cursor, nil)
+	result, err := files.FileSettings(r.Context(), cursor, nil)
 	if err != nil {
 		fail(w, http.StatusNotFound, "Файловая админка недоступна")
 		return
@@ -269,16 +341,17 @@ func (h *handler) fileRights(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	if s.Core.Snapshot().Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) == 0 {
+	if !canAdminister(s.Client.State()) {
 		fail(w, http.StatusForbidden, "Нет прав управления файлами")
 		return
 	}
-	id := r.PathValue("id")
-	if !validAttachmentID(id) {
+	raw := r.PathValue("id")
+	if !validAttachmentID(raw) {
 		http.NotFound(w, r)
 		return
 	}
-	rights, err := s.Core.FileTransfers().FileAccountRights(r.Context(), fileContext(s.Core), id)
+	id, _ := strconv.ParseUint(raw, 10, 64)
+	rights, err := s.Client.Admin().FileRights(r.Context(), id)
 	if err != nil {
 		fail(w, http.StatusNotFound, "Файловые права недоступны")
 		return
