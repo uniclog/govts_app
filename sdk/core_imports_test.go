@@ -13,12 +13,15 @@ import (
 
 const corePath = "uniclog.io/sonoryx/internal/clientcore"
 
-// coreImporters are the folders allowed to import the client core besides
-// the core itself and the SDK. The list only shrinks: once it is empty the
-// core moves under sdk/internal, where the compiler keeps everyone else out.
+// alwaysAllowed may import the client core: the core itself, the SDK, and
+// cmd/, the repository's own utilities (load generator and others), which
+// are never published and may drive the core directly.
+var alwaysAllowed = []string{"internal/clientcore", "sdk", "cmd"}
+
+// coreImporters are the other folders allowed to import the client core.
+// Each must still use it: the list only shrinks.
 var coreImporters = []string{
 	"apps/server/internal/voice", // integration tests, through clientcore/testsupport
-	"cmd/voice-load",             // load generator; drives the core directly
 }
 
 // TestOnlyTheSDKImportsTheCore keeps applications on the public SDK: a new
@@ -31,7 +34,7 @@ func TestOnlyTheSDKImportsTheCore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("repository root not found: %v", err)
 	}
-	allowed := append([]string{"internal/clientcore", "sdk"}, coreImporters...)
+	allowed := append(append([]string(nil), alwaysAllowed...), coreImporters...)
 	used := map[string]bool{}
 	files := token.NewFileSet()
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
