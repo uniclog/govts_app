@@ -1,6 +1,6 @@
 {
   "apps": {
-    "desktop": "0.20.0",
+    "desktop": "0.20.1",
     "server": "0.8.0",
     "webgateway": "0.3.0",
     "web": "0.2.0"

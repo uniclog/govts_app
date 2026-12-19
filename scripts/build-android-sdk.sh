@@ -16,6 +16,8 @@
 #   default output: bin/android-sdk.zip
 #   WORK_DIR  build folder (default: bin/android-sdk-build; must not be an
 #             ancestor of the system temp folder)
+#   REPO_DIR  checkout to build (default: the one this script lives in), e.g.
+#             an older release tag checked out elsewhere
 
 set -euo pipefail
 
@@ -42,7 +44,8 @@ case "$(uname -s)" in
   *) host_tag=linux-x86_64; exe=; native() { printf '%s' "$1"; } ;;
 esac
 
-repo=$(native "$(cd "$(dirname "$0")/.." && pwd)")
+repo=$(native "$(cd "${REPO_DIR:-$(dirname "$0")/..}" && pwd)")
+[ -f "$repo/go.mod" ] || die "not a Go module: $repo"
 out=${1:-$repo/bin/android-sdk.zip}
 work=${WORK_DIR:-$repo/bin/android-sdk-build}
 mkdir -p "$work" "$(dirname "$out")"
