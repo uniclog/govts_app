@@ -104,12 +104,13 @@ tasks:
       - GOOS=windows GOARCH=amd64 go build ./internal/... ./sdk/...
       - go test ./sdk/...
 
-  # gomobile needs the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_HOME)
-  # or Xcode, and golang.org/x/mobile/bind in go.mod (go get once).
+  # sdk:android needs the Android SDK with an NDK (ANDROID_HOME, optionally
+  # ANDROID_NDK_HOME), a JDK and bash; it builds RNNoise for Android and leaves
+  # go.mod alone. sdk:ios needs Xcode and golang.org/x/mobile/bind in go.mod.
   sdk:android:
-    desc: Build the Android library (sonoryx.aar) from sdk/mobile
+    desc: Build bin/android-sdk.zip (sonoryx.aar with RNNoise) from sdk/mobile
     cmds:
-      - go run golang.org/x/mobile/cmd/gomobile@{{.GOMOBILE_VERSION | default "latest"}} bind -target=android -androidapi 26 -javapkg io.uniclog -o bin/sdk/sonoryx.aar ./sdk/mobile
+      - bash scripts/build-android-sdk.sh
 
   sdk:ios:
     desc: Build the iOS framework (Sonoryx.xcframework) from sdk/mobile

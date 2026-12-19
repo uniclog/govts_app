@@ -27,24 +27,24 @@
 
 ## Сборка AAR
 
-Нужны Go из `go.mod`, Android SDK и NDK. Переменные окружения `ANDROID_HOME` и
-`ANDROID_NDK_HOME` указывают на них. Один раз добавьте в модуль пакет привязок
-gomobile:
+Готовая сборка прикладывается к каждому релизу на GitHub: `android-sdk.zip` содержит
+`sonoryx.aar`, `sonoryx-sources.jar` (исходники Java-обёрток с комментариями, удобно
+подключить для подсказок в Android Studio), это руководство и лицензии.
+Библиотека содержит нативный код для `arm64-v8a`, `armeabi-v7a`, `x86` и `x86_64`,
+минимальная версия Android — 8.0 (API 26).
 
-```powershell
-go get golang.org/x/mobile/bind
-```
-
-Сборка из корня репозитория:
+Собрать архив самому можно скриптом `scripts/build-android-sdk.sh` (Linux, macOS,
+Git Bash на Windows). Нужны Go из `go.mod`, JDK 17+ и Android SDK с NDK:
+`ANDROID_HOME` указывает на SDK, NDK берётся из `ANDROID_NDK_HOME` или самый новый
+из `$ANDROID_HOME/ndk`. Из корня репозитория:
 
 ```powershell
 task sdk:android
 ```
 
-Результат — `bin/sdk/sonoryx.aar` и `bin/sdk/sonoryx-sources.jar` (исходники
-Java-обёрток с комментариями, удобно подключить для подсказок в Android Studio).
-Библиотека содержит нативный код для `arm64-v8a`, `armeabi-v7a`, `x86` и `x86_64`,
-минимальная версия Android — 8.0 (API 26).
+Результат — `bin/android-sdk.zip`. Скрипт скачивает исходники RNNoise, собирает их
+под каждую ABI (готовые библиотеки `go-rnnoise` есть только для x86) и запускает
+`gomobile bind`; `go.mod` он не меняет.
 
 Проверка SDK без сборки AAR (сборка под все платформы и тесты):
 
