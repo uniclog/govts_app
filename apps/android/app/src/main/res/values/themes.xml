@@ -1,0 +1,8 @@
+<resources>
+    <!-- Window theme only; the UI itself is styled by Compose (ui/theme/Theme.kt).
+         The window colour is the dark theme's window so start-up does not flash grey. -->
+    <style name="Theme.Sonoryx" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+        <item name="android:colorBackground">@color/window</item>
+    </style>
+</resources>

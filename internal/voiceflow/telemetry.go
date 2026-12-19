@@ -487,9 +487,11 @@ func (e *Endpoint) Tick(now time.Time) (*protocol.VoiceSummary, *protocol.VoiceR
 			}
 		}
 		if len(r.Intervals) > 0 {
-			if e.rtt.Valid && now.Sub(e.rttAt) <= 10*time.Second {
+			// The RTT may be stamped by another goroutine after this tick's
+			// time was read; a negative age must not wrap into a huge one.
+			if age := max(0, now.Sub(e.rttAt)); e.rtt.Valid && age <= 10*time.Second {
 				r.RTT = e.rtt
-				r.RTT.AgeMS = uint32(now.Sub(e.rttAt) / time.Millisecond)
+				r.RTT.AgeMS = uint32(age / time.Millisecond)
 			}
 			report = &r
 			e.lastReport = now

@@ -318,3 +318,33 @@ func TestBudgetRecoveryRequiresSustainedHeadroom(t *testing.T) {
 		t.Fatal("low reserve did not limit copies")
 	}
 }
+
+// RTT is recorded with time.Now() on the control goroutine, while Tick runs
+// with the ticker's earlier time. The age must clamp to zero, not wrap.
+func TestTelemetryReportRTTStampedAfterTick(t *testing.T) {
+	now := time.Unix(1000, 0)
+	client := NewEndpoint(protocol.VoiceUpstream, now)
+	server := NewEndpoint(protocol.VoiceDownstream, now)
+	for seq := uint32(1); seq <= 200; seq++ {
+		now = now.Add(20 * time.Millisecond)
+		server.Sent(seq, true, true, now)
+		client.Receive(seq, now)
+	}
+	now = now.Add(time.Second)
+	summary, _ := server.Tick(now)
+	if err := client.AcceptSummary(*summary, now); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(200 * time.Millisecond)
+	client.RTT(protocol.VoiceRTTSample{ID: 1, Micros: 30000, Valid: true}, now.Add(5*time.Millisecond))
+	_, report := client.Tick(now)
+	if report == nil {
+		t.Fatal("no report")
+	}
+	if report.RTT.AgeMS != 0 || !report.RTT.Valid {
+		t.Fatalf("rtt = %+v", report.RTT)
+	}
+	if _, err := protocol.EncodeVoiceReport(*report); err != nil {
+		t.Fatal(err)
+	}
+}

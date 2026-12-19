@@ -27,4 +27,20 @@ if (-not $env:ANDROID_HOME) {
 $arguments = @((Join-Path $PSScriptRoot 'build-android-sdk.sh'))
 if ($Output) { $arguments += $Output }
 & $bash @arguments
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# The Android client in apps/android builds against app/libs/sonoryx.aar.
+$zip = if ($Output) { $Output } else { Join-Path $PSScriptRoot '..\bin\android-sdk.zip' }
+$libs = Join-Path $PSScriptRoot '..\apps\android\app\libs'
+New-Item -ItemType Directory -Force $libs | Out-Null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip))
+try {
+    foreach ($name in 'sonoryx.aar', 'sonoryx-sources.jar') {
+        $entry = $archive.GetEntry($name)
+        if ($entry) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $libs $name), $true) }
+    }
+} finally {
+    $archive.Dispose()
+}
+Write-Host "==> Copied sonoryx.aar to apps/android/app/libs"

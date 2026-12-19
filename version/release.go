@@ -19,6 +19,7 @@ type AppVersions struct {
 	Server     string `json:"server"`
 	WebGateway string `json:"webgateway"`
 	Web        string `json:"web"`
+	Android    string `json:"android"`
 }
 
 func Read() (Release, error) {

@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Russian is the default language, as in the web and desktop clients. -->
+<resources>
+    <string name="app_name">Sonoryx</string>
+
+    <string name="action_cancel">Отмена</string>
+    <string name="action_ok">Понятно</string>
+    <string name="action_save">Сохранить</string>
+
+    <!-- Login -->
+    <string name="login_hero_one">Голос, который</string>
+    <string name="login_hero_two">просто работает</string>
+    <string name="login_lead">Подключитесь к серверу по адресу или выберите из недавних. Каналы, права и комнаты — как вы привыкли.</string>
+    <string name="login_address">Адрес сервера</string>
+    <string name="login_name">Отображаемое имя</string>
+    <string name="login_name_placeholder">Ваше имя</string>
+    <string name="login_password">Пароль сервера (если есть)</string>
+    <string name="login_connect">Подключиться</string>
+    <string name="login_recent">Недавние серверы</string>
+    <string name="login_refresh">Обновить статус</string>
+    <string name="login_no_microphone">Без доступа к микрофону можно только слушать.</string>
+    <string name="login_version">Версия клиента: %1$s</string>
+
+    <string name="server_checking">Проверяем…</string>
+    <string name="server_online">Доступен</string>
+    <string name="server_offline">Нет ответа</string>
+    <string name="server_people">%1$d в сети</string>
+    <string name="server_favorite">В избранное</string>
+    <string name="server_unfavorite">Убрать из избранного</string>
+    <string name="server_rename">Переименовать</string>
+    <string name="server_alias">Название сервера</string>
+    <string name="server_delete">Удалить из списка</string>
+
+    <string name="error_password_required">Сервер требует пароль.</string>
+    <string name="error_password_incorrect">Неверный пароль.</string>
+    <string name="error_server_full">На сервере нет мест.</string>
+    <string name="error_rate_limited">Сервер временно ограничил подключения с этого адреса. Попробуйте позже.</string>
+    <string name="error_generic">Не удалось подключиться: %1$s</string>
+
+    <!-- Connecting -->
+    <string name="connecting_title">Подключаемся…</string>
+    <string name="connecting_waiting">Ожидаем ответ сервера</string>
+    <string name="connecting_waiting_hint">Сервер ещё не ответил. Клиент автоматически повторяет попытки подключения.</string>
+    <string name="connecting_lost">Связь потеряна</string>
+    <string name="connecting_lost_hint">Пытаемся восстановить соединение. После подключения вы вернётесь в канал.</string>
+    <string name="connecting_receiving">Получаем данные сервера</string>
+    <string name="connecting_receiving_hint">Соединение установлено. Ожидаем список каналов и состояние сервера.</string>
+    <string name="connecting_elapsed">Ожидание: %1$s</string>
+    <string name="connecting_cancel">Отменить подключение</string>
+    <string name="events_title">Журнал событий</string>
+    <string name="events_empty">События появятся после подключения</string>
+
+    <!-- Status -->
+    <string name="status_connected">В сети</string>
+    <string name="status_connecting">Подключение…</string>
+    <string name="status_reconnecting">Переподключение… Вы вернётесь в канал.</string>
+    <string name="connection_server">Сервер</string>
+
+    <!-- Dock -->
+    <string name="tab_channels">Каналы</string>
+    <string name="tab_voice">Голос</string>
+    <string name="tab_chat">Чат</string>
+    <string name="tab_settings">Настройки</string>
+    <string name="voice_mic">Микрофон</string>
+    <string name="voice_sound">Звук</string>
+    <string name="voice_away">Отошёл</string>
+    <string name="voice_here">Я на месте</string>
+    <string name="voice_leave">Выйти</string>
+
+    <!-- Channels -->
+    <string name="channels_search">Поиск каналов и людей</string>
+    <string name="channels_voice">Голосовые каналы</string>
+    <string name="channels_none">Нет доступных каналов или совпадений</string>
+    <string name="channel_mute">Отключить уведомления канала</string>
+    <string name="channel_unmute">Включить уведомления канала</string>
+    <string name="channel_muted">Уведомления канала отключены</string>
+
+    <!-- Stage -->
+    <string name="stage_voice_channel">Голосовой канал</string>
+    <string name="stage_quiet">В канале тихо</string>
+    <string name="stage_speaking">Говорят: %1$s</string>
+    <string name="stage_empty">В канале пока никого нет</string>
+    <string name="stage_pick">Выберите канал</string>
+    <string name="stage_pick_hint">Откройте список каналов и нажмите на нужный.</string>
+    <string name="unit_kbps">%1$d кбит/с</string>
+
+    <!-- People -->
+    <string name="people_you">вы</string>
+    <string name="people_you_short">Вы</string>
+    <string name="people_away">Отошёл</string>
+    <string name="people_mic_off">Микрофон выкл.</string>
+    <string name="people_sound_off">Звук выкл.</string>
+    <string name="people_speaking">Говорит</string>
+    <string name="people_in_voice">В голосе</string>
+    <string name="people_volume">Громкость пользователя</string>
+    <string name="people_message">Сообщение</string>
+    <string name="people_wake">Разбудить</string>
+    <string name="people_mute">Заглушить</string>
+    <string name="people_unmute">Включить звук</string>
+    <string name="people_move">Переместить в канал</string>
+    <string name="people_kick">Отключить</string>
+    <string name="people_ban">Заблокировать</string>
+    <string name="people_ban_confirm">Заблокировать %1$s?</string>
+    <string name="wake_blocked_title">«Разбудить» недоступно</string>
+    <string name="wake_blocked_body">Слишком много вызовов подряд. Пока таймер не дойдёт до нуля, разбудить участника нельзя.</string>
+    <string name="wake_blocked_in">Можно снова через %1$s</string>
+
+    <!-- Stats -->
+    <string name="stats_title">Статистика связи</string>
+    <string name="stats_network">Сеть</string>
+    <string name="stats_ping">Пинг</string>
+    <string name="stats_jitter">Разброс пинга</string>
+    <string name="stats_loss_in">Потери входящих</string>
+    <string name="stats_loss_out">Потери исходящих</string>
+    <string name="stats_versions">Версии</string>
+    <string name="stats_client">Клиент</string>
+    <string name="stats_rnnoise_on">есть</string>
+    <string name="stats_rnnoise_off">нет в сборке</string>
+
+    <!-- Chat -->
+    <string name="chat_tab_channel">Канал</string>
+    <string name="chat_tab_dialogs">Личные</string>
+    <string name="chat_tab_events">События</string>
+    <string name="chat_channel_title">Чат канала: %1$s</string>
+    <string name="chat_direct_title">Личные сообщения: %1$s</string>
+    <string name="chat_waiting_channel">Ожидание подключения к каналу</string>
+    <string name="chat_empty">Сообщений пока нет</string>
+    <string name="chat_placeholder">Написать сообщение…</string>
+    <string name="chat_waiting">Ожидание подключения</string>
+    <string name="chat_send">Отправить</string>
+    <string name="chat_sending">Отправляется…</string>
+    <string name="chat_retry">Повторить</string>
+    <string name="chat_deleted">Сообщение удалено</string>
+    <string name="chat_attachment">Вложение</string>
+    <string name="chat_new_message">Новое сообщение</string>
+    <string name="chat_pinned">Закреплённое сообщение</string>
+    <string name="chat_pin">Закрепить</string>
+    <string name="chat_unpin">Открепить</string>
+    <string name="chat_copy">Копировать текст</string>
+    <string name="chat_delete">Удалить</string>
+    <string name="chat_delete_confirm">Удалить сообщение?</string>
+    <string name="chat_jump">К новым сообщениям</string>
+    <string name="chat_back">К списку личных переписок</string>
+    <string name="chat_online">В сети</string>
+    <string name="chat_offline">Не в сети</string>
+    <string name="chat_dialog_search">Поиск собеседника</string>
+    <string name="chat_dialogs_empty">Личных переписок пока нет</string>
+    <string name="chat_dialogs_hint">Чтобы написать участнику, нажмите на него и выберите «Сообщение».</string>
+    <string name="chat_dialogs_no_match">Никого не найдено</string>
+    <string name="chat_open_link">Вы уверены, что хотите перейти по этому адресу?</string>
+    <string name="chat_open_link_go">Перейти</string>
+
+    <!-- Server key -->
+    <string name="key_title">Ключ сервера изменился</string>
+    <string name="key_hint">Подключение приостановлено. Сервер мог быть переустановлен или подменён. Сверьте новый отпечаток с администратором, прежде чем доверять ключу.</string>
+    <string name="key_previous">Прежний отпечаток (SHA-256)</string>
+    <string name="key_new">Новый отпечаток (SHA-256)</string>
+    <string name="key_trust">Доверять новому ключу</string>
+    <string name="key_cancel">Отключиться</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_interface">Интерфейс</string>
+    <string name="settings_theme">Тема</string>
+    <string name="settings_text_size">Размер текста</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="theme_light">Светлая</string>
+    <string name="theme_navy">Синяя</string>
+    <string name="theme_beige">Бежевая</string>
+    <string name="theme_brown">Коричневая</string>
+    <string name="theme_purple">Фиолетовая</string>
+    <string name="settings_microphone">Микрофон</string>
+    <string name="settings_gain">Усиление микрофона</string>
+    <string name="settings_noise">Шумоподавление</string>
+    <string name="settings_noise_hint">RNNoise убирает фоновый шум из голоса</string>
+    <string name="settings_noise_missing">Эта сборка SDK без RNNoise</string>
+    <string name="settings_noise_strength">Сила шумоподавления</string>
+    <string name="settings_vad">Голосовой порог</string>
+    <string name="settings_vad_hint">Передавать звук, только когда вы говорите</string>
+    <string name="settings_vad_level">Уровень</string>
+    <string name="settings_vad_speech">Речь</string>
+    <string name="settings_vad_hybrid">Вместе</string>
+    <string name="settings_vad_sensitivity">Чувствительность порога</string>
+    <string name="settings_away">«Отошёл»</string>
+    <string name="settings_mute_on_away">Выключать микрофон</string>
+    <string name="settings_deafen_on_away">Выключать звук</string>
+    <string name="settings_sounds">Звуки</string>
+    <string name="settings_sound_volume">Громкость сигналов</string>
+    <string name="settings_sound_pack">Набор сигналов</string>
+    <string name="pack_short">Короткие</string>
+    <string name="pack_soft">Мягкие</string>
+    <string name="pack_low">Низкие</string>
+    <string name="pack_double">Двойные</string>
+    <string name="pack_signal">Сигнал</string>
+    <string name="settings_notifications">Уведомления</string>
+    <string name="settings_member_notifications">Вход в канал</string>
+    <string name="settings_member_notifications_hint">Сообщать, когда кто-то заходит в ваш канал, пока приложение свёрнуто</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel">Голосовая связь</string>
+    <string name="notification_title">Sonoryx: на связи</string>
+    <string name="notification_text">%1$s</string>
+    <string name="notify_channel_messages">Сообщения</string>
+    <string name="notify_channel_presence">Участники</string>
+    <string name="notify_arrived">Теперь в канале «%1$s»</string>
+    <!-- Phone layout v2 -->
+    <string name="header_settings">Настройки</string>
+    <string name="stage_people">%1$d в канале</string>
+    <string name="stage_hint">Нажмите на человека: громкость, сообщение, разбудить</string>
+    <string name="status_idle">в канале</string>
+    <string name="status_speaking">говорит</string>
+    <string name="status_mic_off">микрофон выкл.</string>
+    <string name="status_sound_off">звук выкл.</string>
+    <string name="status_away">отошёл</string>
+    <string name="status_you">вы</string>
+    <string name="channels_title">Каналы</string>
+    <string name="channels_online">%1$d в сети</string>
+    <string name="channels_count">%1$d в канале</string>
+    <string name="channels_empty_room">пусто</string>
+    <string name="channels_locked">нужен доступ</string>
+    <string name="channels_here">Вы здесь</string>
+    <string name="channels_hint">Нажатие — перейти в канал. Удержание — кто внутри и уведомления.</string>
+    <string name="chat_title">Чат</string>
+    <string name="output_title">Куда выводить звук</string>
+    <string name="output_hint">Bluetooth и проводные наушники включаются сами, как только подключены.</string>
+    <string name="output_speaker">Громкая связь</string>
+    <string name="output_speaker_hint">Телефон лежит на столе</string>
+    <string name="output_earpiece">Ушной динамик</string>
+    <string name="output_earpiece_hint">Как в обычном звонке</string>
+    <string name="output_bluetooth">Bluetooth</string>
+    <string name="output_wired">Проводные наушники</string>
+    <string name="output_connected">Подключены</string>
+    <string name="output_absent">Не подключены</string>
+    <string name="output_done">Готово</string>
+    <string name="output_change">Звук: %1$s. Изменить</string>
+    <string name="unit_ms">%1$d мс</string>
+
+    <!-- Files -->
+    <string name="action_close">Закрыть</string>
+    <string name="chat_attach">Прикрепить</string>
+    <string name="chat_attach_photo">Фото и видео</string>
+    <string name="chat_attach_file">Файл</string>
+    <string name="chat_attach_limit">Не больше %1$d файлов в сообщении</string>
+    <string name="chat_files">Файлов: %1$d</string>
+    <string name="file_download">Скачать</string>
+    <string name="file_open">Открыть</string>
+    <string name="file_saved">Скачано. Нажмите, чтобы открыть</string>
+    <string name="file_saved_downloads">В «Загрузках». Нажмите, чтобы открыть</string>
+    <string name="file_unavailable">Файл удалён</string>
+    <string name="file_state_queued">В очереди</string>
+    <string name="file_state_running">%1$d %%</string>
+    <string name="file_state_paused">Пауза</string>
+    <string name="file_state_verifying">Проверка</string>
+    <string name="file_state_ready">Готов к отправке</string>
+    <string name="file_state_done">Готово</string>
+    <string name="file_state_cancelled">Отменено</string>
+    <string name="file_state_error">Ошибка</string>
+    <string name="transfers_title">Передачи файлов</string>
+    <string name="transfers_empty">Передач пока нет</string>
+    <string name="transfer_pause">Пауза</string>
+    <string name="transfer_resume">Продолжить</string>
+    <string name="transfer_cancel">Отменить</string>
+    <string name="transfer_remove">Убрать из списка</string>
+
+    <!-- Screens -->
+    <string name="screen_share">Показать экран</string>
+    <string name="screen_stop">Остановить</string>
+    <string name="screen_starting">Запускаем показ экрана…</string>
+    <string name="screen_you_share">Вы показываете экран</string>
+    <string name="screen_shares">%1$s показывает экран</string>
+    <string name="screen_watch">Смотреть</string>
+    <string name="screen_error">Экран: %1$s</string>
+    <string name="screen_trust_title">Новый медиасервер</string>
+    <string name="screen_trust_changed">Ключ медиасервера изменился</string>
+    <string name="screen_trust_hint">Экраны идут через медиасервер %1$s. Сверьте его ключ с администратором и доверьтесь ему.</string>
+    <string name="chat_actions">Действия с сообщением</string>
+</resources>
