@@ -90,11 +90,11 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      - name: Install Android NDK
+      - name: Install Android NDK and platform
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" "platforms;android-37.1" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
       - name: Build Android SDK
@@ -104,11 +104,73 @@ jobs:
           go mod download github.com/MarcosTypeAP/go-rnnoise
           bash scripts/build-android-sdk.sh dist/android-sdk.zip
 
+      - name: Build Android client
+        working-directory: apps/android
+        run: |
+          mkdir -p app/libs
+          unzip -o -j ../../dist/android-sdk.zip sonoryx.aar -d app/libs
+          # The tag was validated by the desktop job's release-version check;
+          # versionCodeOf in app/build.gradle.kts rejects anything but 1.2.3.
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease "-PversionName=${GITHUB_REF_NAME#v}"
+          mkdir -p ../../dist/apk
+          for abi in arm64-v8a armeabi-v7a; do
+            cp "app/build/outputs/apk/release/app-$abi-release-unsigned.apk" "../../dist/apk/Sonoryx-$abi.apk"
+          done
+
       - name: Upload Android SDK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-sdk
           path: dist/android-sdk.zip
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload unsigned Android client
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-android
+          path: dist/apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-android:
+    needs: build-android
+    runs-on: ubuntu-latest
+    # The release environment holds the ANDROID_* signing secrets; only this
+    # job sees them, and it runs no project code.
+    environment: release
+
+    steps:
+      - name: Download unsigned Android client
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-android
+          path: dist
+
+      - name: Sign Android client
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          [ -x "$apksigner" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0" > /dev/null
+          for apk in dist/*.apk; do
+            "$apksigner" sign --ks "$keystore" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" --key-pass env:ANDROID_KEY_PASSWORD "$apk"
+            "$apksigner" verify "$apk"
+          done
+          rm -f dist/*.idsig
+
+      - name: Upload signed Android client
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: dist/*.apk
           if-no-files-found: error
           retention-days: 1
 
@@ -162,7 +224,7 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: [sign, build-android]
+    needs: [sign, build-android, sign-android]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -180,6 +242,21 @@ jobs:
           name: android-sdk
           path: dist
 
+      - name: Download Android client
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+          path: dist
+
+      - name: Add Android checksums
+        shell: pwsh
+        run: |
+          $sums = foreach ($name in 'Sonoryx-arm64-v8a.apk', 'Sonoryx-armeabi-v7a.apk') {
+            $hash = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $sums | Add-Content -Encoding ascii dist/SHA256SUMS
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,7 +270,7 @@ jobs:
             gh release create $tag --title $tag --draft --generate-notes --verify-tag
             if ($LASTEXITCODE -ne 0) { throw 'release creation failed' }
           }
-          gh release upload $tag dist/SRX64.exe dist/SRX64.exe.zst dist/SRX64.exe.signature dist/SRX64.zip dist/android-sdk.zip dist/SHA256SUMS --clobber
+          gh release upload $tag dist/SRX64.exe dist/SRX64.exe.zst dist/SRX64.exe.signature dist/SRX64.zip dist/android-sdk.zip dist/Sonoryx-arm64-v8a.apk dist/Sonoryx-armeabi-v7a.apk dist/SHA256SUMS --clobber
           if ($LASTEXITCODE -ne 0) { throw 'release asset upload failed' }
           gh release edit $tag --title $tag --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'release publication failed' }
