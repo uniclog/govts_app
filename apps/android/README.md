@@ -24,8 +24,10 @@ APK лежат в `app/build/outputs/apk/debug/`, по одному на арх�
 
 Релиз: `.\gradlew.bat assembleRelease`. Чтобы он был подписан, положите рядом
 `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); файл
-и ключи в `.gitignore`. Без него получится `app-*-release-unsigned.apk`. Версия: `-PversionName=1.2.3`
-(`versionCode` выводится из неё), без свойства `0.1.0`.
+и ключи в `.gitignore`. Без него получится `app-*-release-unsigned.apk`.
+
+Версия: поле `apps.android` в `version/version.json`
+(`versionCode` выводится из неё: `0.1.0` → `1000`). Для нового релиза поднимите его.
 
 В релизе GitHub (`.github/workflows/release.yml`, тег `v*`) CI собирает SDK и APK из
 того же коммита, задача `sign-android` подписывает их ключом из секретов окружения

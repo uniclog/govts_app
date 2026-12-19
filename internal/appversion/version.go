@@ -14,6 +14,7 @@ var (
 	ClientVersion        = release.Apps.Desktop
 	ServerVersion        = release.Apps.Server
 	WebGatewayVersion    = release.Apps.WebGateway
+	AndroidVersion       = release.Apps.Android
 	MinimumServerVersion = release.MinServerVersion
 )
 
@@ -37,6 +38,7 @@ func mustReadRelease() releaseversion.Release {
 		{"apps.server", config.Apps.Server},
 		{"apps.webgateway", config.Apps.WebGateway},
 		{"apps.web", config.Apps.Web},
+		{"apps.android", config.Apps.Android},
 		{"minServerVersion", config.MinServerVersion},
 	} {
 		if _, err := Parse(field.value); err != nil {

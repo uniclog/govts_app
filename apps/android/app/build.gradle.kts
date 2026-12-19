@@ -17,10 +17,10 @@ android {
         applicationId = "io.uniclog.sonoryx.app"
         minSdk = 26
         targetSdk = 37
-        // A release passes -PversionName=1.2.3 (from the tag); Studio builds stay 0.1.0.
-        val release = providers.gradleProperty("versionName").orNull
-        versionName = release ?: "0.1.0"
-        versionCode = release?.let(::versionCodeOf) ?: 1
+        // apps.android in version/version.json is the one source of the version.
+        val release = androidVersion()
+        versionName = release
+        versionCode = versionCodeOf(release)
     }
 
     // Release signing from keystore.properties (not in version control):
@@ -89,9 +89,16 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
-// 1.2.3 -> 1_002_003: every release tag gets a larger code than the last one.
+fun androidVersion(): String {
+    val file = rootProject.file("../../version/version.json")
+    @Suppress("UNCHECKED_CAST")
+    val apps = (groovy.json.JsonSlurper().parse(file) as Map<String, Any?>)["apps"] as Map<String, Any?>
+    return apps["android"] as? String ?: error("apps.android is missing in $file")
+}
+
+// 1.2.3 -> 1_002_003: every bump of apps.android gets a larger code.
 fun versionCodeOf(name: String): Int {
-    val parts = name.split('.').map { it.toIntOrNull() ?: error("versionName must look like 1.2.3, got '$name'") }
-    require(parts.size == 3 && parts.all { it in 0..999 }) { "versionName must look like 1.2.3, got '$name'" }
+    val parts = name.split('.').map { it.toIntOrNull() ?: error("apps.android must look like 1.2.3, got '$name'") }
+    require(parts.size == 3 && parts.all { it in 0..999 }) { "apps.android must look like 1.2.3, got '$name'" }
     return parts[0] * 1_000_000 + parts[1] * 1_000 + parts[2]
 }
