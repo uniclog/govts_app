@@ -11,6 +11,7 @@
     "build:gateway": "powershell.exe -NoProfile -File scripts/build-gateway.ps1",
     "build:web": "npm --prefix apps/web ci --ignore-scripts && npm --prefix apps/web run build",
     "build:webgateway": "powershell.exe -NoProfile -File scripts/build-webgateway.ps1",
+    "build:android": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-sdk.ps1",
     "build-all": "npm run build:server && npm run build:webgateway",
 
     "deploy:server": "powershell.exe -NoProfile -File scripts/deploy-server.ps1",

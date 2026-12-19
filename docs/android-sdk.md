@@ -39,9 +39,14 @@ Git Bash на Windows). Нужны Go из `go.mod`, JDK 17+ и Android SDK с N
 из `$ANDROID_HOME/ndk`. Из корня репозитория:
 
 ```powershell
-task sdk:android
+npm run build:android
 ```
 
+На Windows команда запускает скрипт через Git Bash; если `ANDROID_HOME` не задан,
+берётся папка Android Studio по умолчанию `%LOCALAPPDATA%\Android\Sdk`.
+Пример если sdk установлен в другом месте: 
+`[Environment]::SetEnvironmentVariable('ANDROID_HOME', 'D:\_android\AndroidSdk', 'User')`
+Вместо npm можно использовать `task sdk:android`. 
 Результат — `bin/android-sdk.zip`. Скрипт скачивает исходники RNNoise, собирает их
 под каждую ABI (готовые библиотеки `go-rnnoise` есть только для x86) и запускает
 `gomobile bind`; `go.mod` он не меняет.
