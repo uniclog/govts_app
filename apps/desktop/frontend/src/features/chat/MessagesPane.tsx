@@ -41,12 +41,12 @@ export function MessagesPane({friends, participants, active, connected, localNam
         {person && store && !gone ? <ChatPanel key={`${store.context}:${target.id}`} store={store} target={target} earlier={earlier} localName={localName}
                 title={dialog?.displayName ?? participants.find((p) => p.userId === userId)?.displayName ?? person.name}
                 online={userId ? online : undefined} active={active} connected={person.contact ? true : connected} onBack={() => onPerson(null)}
-                actions={dialog?.state === "friend" ? <FriendMenu key={person.contact} contact={person.contact} name={dialog.displayName} run={run} onRenamed={() => void friends.store?.latest(target)}/>
+                actions={dialog?.state === "friend" ? <FriendMenu key={person.contact} contact={person.contact} name={dialog.displayName} run={run} onRemoved={() => friends.store?.forgetContact(person.contact)} onRenamed={() => void friends.store?.latest(target)}/>
                     : invitable ? <button className="chat-back" type="button" title={m.friends.addShort} aria-label={m.friends.addShort} disabled={!connected} onClick={() => ready ? void run(() => friends.invite(userId)) : setManaging(true)}><Icon name="userPlus"/></button> : undefined}
                 footer={dialog?.state === "request" ? <div className="friend-request">
                     <strong>{m.friends.requestFrom(dialog.displayName)}</strong><small>{m.friends.requestHint}</small>
                     <div><button className="friend-button is-primary" type="button" onClick={() => void run(() => desktopAPI.friendsContact("add", person.contact))}>{m.friends.accept}</button>
-                        <button className="friend-button" type="button" onClick={() => void run(() => desktopAPI.friendsContact("remove", person.contact))}>{m.friends.decline}</button>
+                        <button className="friend-button" type="button" onClick={() => void run(async () => { await desktopAPI.friendsContact("remove", person.contact); friends.store?.forgetContact(person.contact); })}>{m.friends.decline}</button>
                         <button className="friend-button is-danger" type="button" onClick={() => void run(() => desktopAPI.friendsContact("block", person.contact))}>{m.friends.block}</button></div>
                 </div> : undefined}/>
             : <DialogList friends={friends} server={connected ? friends.server : null} participants={participants} active={active} connected={connected} onOpen={onPerson}
@@ -59,7 +59,7 @@ export function MessagesPane({friends, participants, active, connected, localNam
     </>;
 }
 
-function FriendMenu({contact, name, run, onRenamed}: {contact: string; name: string; run: (operation: () => Promise<unknown>) => Promise<void>; onRenamed: () => void}) {
+function FriendMenu({contact, name, run, onRemoved, onRenamed}: {contact: string; name: string; run: (operation: () => Promise<unknown>) => Promise<void>; onRemoved: () => void; onRenamed: () => void}) {
     const {m} = useLocale();
     const [open, setOpen] = useState<{x: number; y: number}>();
     const [asking, setAsking] = useState<"rename" | "remove" | "block">();
@@ -96,7 +96,11 @@ function FriendMenu({contact, name, run, onRenamed}: {contact: string; name: str
             <form className="friend-form" onSubmit={(event) => {
                 event.preventDefault();
                 dialog.current?.close();
-                void run(async () => { await desktopAPI.friendsContact(asking, contact, draft); if (asking === "rename") onRenamed(); });
+                void run(async () => {
+                    await desktopAPI.friendsContact(asking, contact, draft);
+                    if (asking === "rename") onRenamed();
+                    if (asking === "remove") onRemoved();
+                });
             }}>
                 <h2>{asking === "rename" ? m.friends.rename : asking === "block" ? `${m.friends.block}: ${name}?` : `${m.friends.remove}?`}</h2>
                 {asking === "rename" && <input autoFocus value={draft} maxLength={32} aria-label={m.friends.name} onChange={(event) => setDraft(event.target.value)}/>}

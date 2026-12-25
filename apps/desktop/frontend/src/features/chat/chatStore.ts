@@ -312,7 +312,10 @@ export class ChatStore {
         this.announce(received);
         const sorted = [...messages.values()].sort((a, b) => compare(a.id, b.id));
         if (older && sorted.length > 500) { c.messages = sorted.slice(0, 500); c.olderWindow = true; }
-        else c.messages = sorted.slice(-500);
+        else {
+            if (this.local && sorted.length > 500) c.hasOlder = true;
+            c.messages = sorted.slice(-500);
+        }
         // A snapshot read before the server applied a reaction must not undo it on screen.
         for (const pending of this.reacting.values()) if (pending.conversation === c) c.messages = c.messages.map((entry) => entry.id === pending.id ? withReaction(entry, pending.emoji, pending.add) : entry);
         c.readId = maxID(c.readId, page.readId);
@@ -386,6 +389,15 @@ export class ChatStore {
         }
     }
 
+    forgetContact(id: string) {
+        const key = keyOf({kind: "direct", id});
+        this.conversations.delete(key);
+        this.readQueue.delete(key);
+        this.dialogLatest.delete(id);
+        this.pinsStale.delete(key);
+        delete this.restoredDrafts[key];
+    }
+
     async refreshDialogs(more = false, background = false) {
         if (this.listing || this.disposed || !this.connected) return;
         this.listing = true;
@@ -401,7 +413,14 @@ export class ChatStore {
             this.dialogHasMore = page.hasMore;
             this.dialogCursor = page.cursor;
             if (page.hasMore) this.invalidate();
-            this.dialogs = [...result.values()].sort((a, b) => compare(b.latestId, a.latestId)).slice(0, 256);
+            if (this.local) {
+                for (const previous of this.dialogs) {
+                    if (!result.has(previous.userId)) this.forgetContact(previous.userId);
+                }
+                this.dialogs = [...result.values()];
+            } else {
+                this.dialogs = [...result.values()].sort((a, b) => compare(b.latestId, a.latestId)).slice(0, 256);
+            }
             this.dialogError = "";
             this.dialogsLoaded = true;
             // The list shows at once; reading the text for a popup can take a few paced requests.
@@ -437,7 +456,7 @@ export class ChatStore {
             if (c?.loaded && (this.watched.has(keyOf(target)) || compare(c.messages[c.messages.length - 1]?.id ?? "0", d.latestId) >= 0)) continue;
             updated.push({target, since});
         }
-        while (this.dialogLatest.size > 1024) this.dialogLatest.delete(this.dialogLatest.keys().next().value!);
+        while (!this.local && this.dialogLatest.size > 1024) this.dialogLatest.delete(this.dialogLatest.keys().next().value!);
         const received: ChatMessageDTO[] = [];
         // A burst from many people costs a few reads; the popup shows the latest message anyway.
         for (const {target, since} of updated.slice(0, 3)) {
@@ -480,13 +499,14 @@ export class ChatStore {
         if (!retry) { c.pending.push(pending); c.draft = ""; }
         this.notify();
         try {
-            this.merge(c, await this.request("send", target, {clientId: pending.clientId, text: pending.text, ...(pending.attachmentIds?.length ? {attachmentIds: pending.attachmentIds} : {})}));
+            const sent = await this.request("send", target, {clientId: pending.clientId, text: pending.text, ...(pending.attachmentIds?.length ? {attachmentIds: pending.attachmentIds} : {})});
+            this.merge(c, sent);
             if (pending.attachmentIds?.length) this.confirmAttachments(pending.attachmentIds);
             c.error = "";
+            return sent.messages?.find((m) => m.clientId === pending.clientId)?.id;
         }
         catch (e) { if (!this.disposed) { pending.state = "error"; pending.error = chatError(e); } }
-        finally { this.notify(); }
-        this.invalidate();
+        finally { this.notify(); this.invalidate(); }
     }
 
     async remove(target: ChatTarget, id: string, attachmentId?: string) {
@@ -671,10 +691,12 @@ export class ChatStore {
 type Row = {key: string; message: ChatMessageDTO; past: boolean};
 // Joins two histories by time and keeps the order of each. Messages of the second wait
 // until the first is loaded back to their time, or they would jump when it is.
-export function mergeRows(c: Conversation, past?: Conversation): Row[] {
-    const own = c.messages.map((message) => ({key: message.id, message, past: false}));
+export function mergeRows(c: Conversation, past?: Conversation, byTime = false): Row[] {
+    // The cursor and pagination stay in arrival order even for delayed messages.
+    const messages = byTime ? [...c.messages].sort((a, b) => a.sentAtMs - b.sentAtMs) : c.messages;
+    const own = messages.map((message) => ({key: message.id, message, past: false}));
     if (!past?.messages.length || !c.loaded) return own;
-    const from = c.hasOlder ? c.messages[0]?.sentAtMs ?? 0 : 0;
+    const from = c.hasOlder ? messages[0]?.sentAtMs ?? 0 : 0;
     const rows: Row[] = [];
     let next = 0;
     for (const message of past.messages) {

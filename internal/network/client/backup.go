@@ -187,9 +187,14 @@ func (s *store) add(b Backup, owner network.ID, now time.Time) error {
 			if p.Key.IsZero() || p.Key == owner || network.CheckName(p.Name) != nil {
 				continue
 			}
-			if _, err := tx.Exec(`INSERT INTO people(key, name, friend, blocked, added) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET friend=max(friend, excluded.friend),
+			if _, err := tx.Exec(`INSERT INTO people(key, name, friend, blocked, added) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET friend=max(friend, excluded.friend), blocked=max(blocked, excluded.blocked),
 				name=CASE WHEN name='' THEN excluded.name ELSE name END`, p.Key[:], p.Name, !p.Blocked, p.Blocked, now.UnixMilli()); err != nil {
 				return err
+			}
+			if p.Blocked {
+				if err := stopSending(tx, p.Key); err != nil {
+					return err
+				}
 			}
 		}
 		var homes int

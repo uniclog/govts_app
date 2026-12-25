@@ -185,6 +185,14 @@ start_server() {
         extra_args+=(-network-bootstrap)
         echo "Sonoryx network: this server is a root"
       fi
+      if [[ -n "${NETWORK_ROOTS:-}" ]]; then
+        local -a network_roots
+        local relay
+        IFS=, read -ra network_roots <<< "$NETWORK_ROOTS"
+        for relay in "${network_roots[@]}"; do
+          extra_args+=(-network-root "$relay")
+        done
+      fi
       if [[ "$NETWORK_PANEL_PORT" != "0" ]]; then
         extra_args+=(-network-panel "127.0.0.1:$NETWORK_PANEL_PORT")
         echo "Network panel: 127.0.0.1:$NETWORK_PANEL_PORT on this server only"

@@ -22,11 +22,11 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
-	"uniclog.io/sonoryx/internal/fileops"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
+	"uniclog.io/sonoryx/internal/fileops"
 )
 
 type fileSessions interface {
@@ -63,6 +63,7 @@ type fileStore interface {
 }
 
 type Server struct {
+	peopleCache                        peopleCache
 	store                              fileStore
 	hub                                fileSessions
 	config                             atomic.Pointer[Config]

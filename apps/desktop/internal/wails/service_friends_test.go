@@ -48,6 +48,28 @@ func TestFriendsUseTheChat(t *testing.T) {
 	if first.ClientID != "c1" || first.Status != "waiting" || first.SenderID != s.Friends().Contact || first.RecipientID != bob {
 		t.Errorf("sent %+v", first)
 	}
+	if retry := do(ChatRequestDTO{Operation: "send", Text: "hi", ClientID: "c1"}).Messages[0]; retry.ID != first.ID {
+		t.Error("duplicate after a lost response")
+	}
+	retry := ChatRequestDTO{Context: friendsContext, Operation: "send", Kind: "direct", TargetID: " " + strings.ToUpper(bob) + " ", Text: "hi", ClientID: "c1"}
+	if page, err := s.Chat(retry); err != nil || len(page.Messages) != 1 || page.Messages[0].ID != first.ID {
+		t.Errorf("retry with equivalent contact: %+v, %v", page, err)
+	}
+	retry.TargetID, retry.Text = bob, "different text"
+	if _, err := s.Chat(retry); err == nil {
+		t.Error("client ID reused for different text")
+	}
+	retry.Text, retry.AttachmentIDs = "hi", []string{"unknown"}
+	if _, err := s.Chat(retry); err == nil {
+		t.Error("client ID reused for different attachments")
+	}
+	other := friendsService(t).Friends().Contact
+	if _, err := s.Chat(ChatRequestDTO{Context: friendsContext, Operation: "react", Kind: "direct", TargetID: other, Cursor: first.ID, Text: "🔥", Forward: true}); err == nil {
+		t.Fatal("reacted in the wrong dialog")
+	}
+	if got := do(ChatRequestDTO{Operation: "history"}).Messages[0]; len(got.Reactions) != 0 || got.ClientID != "c1" {
+		t.Fatalf("wrong history: %+v", got)
+	}
 	for range friendchat.PageSize + 10 {
 		do(ChatRequestDTO{Operation: "send", Text: "more"})
 	}

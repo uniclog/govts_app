@@ -72,13 +72,18 @@ func (c *Client) sendDue(sending *sync.WaitGroup) (time.Time, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	home := c.homeConn()
+	// Only queued, unconfirmed messages need a connection marker.
+	if len(c.accepted) > 0 {
+		accepted := make(map[int64]*Conn)
+		for _, o := range queue {
+			if home != nil && !o.stored && c.accepted[o.seq] == home {
+				accepted[o.seq] = home
+			}
+		}
+		c.accepted = accepted
+	}
 	if home == nil {
 		return next, nil // a new connection wakes us
-	}
-	for seq, conn := range c.accepted {
-		if conn != home {
-			delete(c.accepted, seq)
-		}
 	}
 	later := func(t time.Time) bool {
 		if !now.Before(t) {
@@ -180,9 +185,11 @@ func (c *Client) sendOne(home *Conn, user network.User, o outgoing) error {
 		}
 		return err
 	}
-	c.mu.Lock()
-	c.accepted[o.seq] = home
-	c.mu.Unlock()
+	if !o.stored && state == wire.StateQueued {
+		c.mu.Lock()
+		c.accepted[o.seq] = home
+		c.mu.Unlock()
+	}
 	if o.stored { // it was sent again; the status does not change
 		return c.store.postpone(o.seq, time.Now().Add(c.config.Repeat))
 	}

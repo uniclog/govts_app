@@ -14,7 +14,9 @@ param(
         }
         $true
     })]
-    [string]$ServerIp
+    [string]$ServerIp,
+
+    [string[]]$NetworkExtraRoots = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,5 +36,5 @@ foreach ($artifact in 'sonoryx-server', 'sonoryx-webgateway-linux-amd64.tar.gz')
     }
 }
 
-& (Join-Path $PSScriptRoot 'deploy-server.ps1') -Target $Target
+& (Join-Path $PSScriptRoot 'deploy-server.ps1') -Target $Target -NetworkExtraRoots $NetworkExtraRoots
 & (Join-Path $PSScriptRoot 'deploy-webgateway.ps1') -Target $Target

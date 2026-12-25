@@ -272,7 +272,11 @@ func TestFriendsInBrowsers(t *testing.T) {
 		task = queue[i]
 		return task.State == "ready"
 	})
-	ann.chat(bobContact, friendchat.Request{Operation: "send", AttachmentIDs: []string{task.AttachmentID}, ClientID: "c2"})
+	uploadMessage := friendchat.Request{Operation: "send", AttachmentIDs: []string{task.AttachmentID}, ClientID: "c2"}
+	uploaded := ann.chat(bobContact, uploadMessage).Messages[0]
+	if retry := ann.chat(bobContact, uploadMessage).Messages[0]; retry.ID != uploaded.ID {
+		t.Fatal("upload retried as a second message")
+	}
 	var file string
 	bob.wait("the file", func() bool {
 		page := bob.chat(annContact, friendchat.Request{Operation: "history", Cursor: "0"})

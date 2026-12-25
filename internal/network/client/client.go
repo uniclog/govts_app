@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -251,6 +252,11 @@ var ErrOwnKey = errors.New("this is your own contact")
 // AddContact adds a friend, accepts a request or unblocks. An empty name
 // leaves the one the contact has.
 func (c *Client) AddContact(key network.ID, name string) error {
+	return c.AddContactWithUnblock(key, name, true)
+}
+
+// AddContactWithUnblock lets invitation handlers preserve an explicit block.
+func (c *Client) AddContactWithUnblock(key network.ID, name string, allowUnblock bool) error {
 	if key == c.ID() {
 		return ErrOwnKey
 	}
@@ -260,7 +266,7 @@ func (c *Client) AddContact(key network.ID, name string) error {
 	if err := network.CheckName(name); err != nil {
 		return err
 	}
-	return c.changePeople(key, c.store.addFriend(key, name, time.Now()))
+	return c.changePeople(key, c.store.acceptFriend(key, name, time.Now(), allowUnblock))
 }
 
 func (c *Client) changePeople(key network.ID, err error) error {
@@ -301,7 +307,23 @@ func (c *Client) History(peer network.ID, before int64, limit int) ([]Note, erro
 }
 
 func (c *Client) MarkRead(peer network.ID) error {
-	changed, err := c.store.markRead(peer)
+	return c.MarkReadThrough(peer, math.MaxInt64)
+}
+
+func (c *Client) Contact(peer network.ID) (Contact, error) {
+	all, err := loadContacts(c.store.db, &peer)
+	if err != nil || len(all) == 0 {
+		return Contact{Key: peer}, err
+	}
+	return all[0], nil
+}
+
+func (c *Client) ByNumber(peer network.ID, cursor int64, forward bool, limit int) ([]Note, error) {
+	return c.store.byNumber(peer, cursor, forward, limit)
+}
+
+func (c *Client) MarkReadThrough(peer network.ID, through int64) error {
+	changed, err := c.store.markRead(peer, through)
 	if err != nil || !changed {
 		return err
 	}
@@ -334,15 +356,28 @@ func (c *Client) React(number int64, emoji string, on bool) (Note, error) {
 
 // Send saves a message to a friend and sends it when it can.
 func (c *Client) Send(to network.ID, text string, files ...network.File) (Note, error) {
-	if err := network.CheckContent(text, files); err != nil {
-		return Note{}, err
+	note, _, err := c.SendOnce(to, SendRequest{Text: text}, files...)
+	return note, err
+}
+
+func (c *Client) SentByClient(to network.ID, req SendRequest) (Note, error) {
+	return c.store.sentByClient(c.store.db, to, req)
+}
+
+// SendOnce reports whether the message was created by this request.
+func (c *Client) SendOnce(to network.ID, req SendRequest, files ...network.File) (Note, bool, error) {
+	if len(req.ClientID) > 128 {
+		return Note{}, false, errors.New("invalid client message ID")
 	}
-	note, err := c.store.addText(to, text, files, time.Now())
-	if err == nil {
+	if err := network.CheckContent(req.Text, files); err != nil {
+		return Note{}, false, err
+	}
+	note, created, err := c.store.addTextOnce(to, req, files, time.Now())
+	if err == nil && created {
 		c.tell(Event{Kind: EventMessage, Peer: to, Note: &note})
 		wake(c.sending)
 	}
-	return note, err
+	return note, created, err
 }
 
 // Resend tries a failed message once more.

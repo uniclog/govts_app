@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,15 @@ func testStore(t *testing.T) *store {
 	must(t, err)
 	t.Cleanup(func() { _ = s.close() })
 	return s
+}
+
+func (s *store) addFriend(key network.ID, name string, now time.Time) error {
+	return s.acceptFriend(key, name, now, true)
+}
+
+func (s *store) addText(peer network.ID, text string, files []network.File, now time.Time) (Note, error) {
+	note, _, err := s.addTextOnce(peer, SendRequest{Text: text}, files, now)
+	return note, err
 }
 
 func userRecord(t *testing.T, keys *network.ChatKeys, now time.Time) network.User {
@@ -308,5 +318,166 @@ func TestBackup(t *testing.T) {
 		if p.Friend != (p.Key == bob) || p.Blocked != (p.Key == eve) {
 			t.Errorf("%+v", p)
 		}
+	}
+}
+
+func TestUpgradePreservesMessagesAndPendingSends(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			owner, bob := testKeys(t, 1).ID(), testKeys(t, 2).ID()
+			path := filepath.Join(t.TempDir(), "friends.db")
+			db, err := openStore(path, owner)
+			must(t, err)
+			now := time.Now()
+			must(t, db.addFriend(bob, "Bob", now))
+			original, err := db.addText(bob, "preserve", nil, now)
+			must(t, err)
+			// Recreate the previous schema around a real queued message.
+			ddl := []string{"DROP INDEX messages_client", "DROP INDEX messages_read", "DROP INDEX messages_number", "ALTER TABLE messages DROP COLUMN client_id"}
+			if version == 1 {
+				ddl = append(ddl, "DROP TABLE reactions", "DROP INDEX messages_time", "CREATE INDEX messages_time ON messages(peer,time,number) WHERE deleted=0", "ALTER TABLE messages DROP COLUMN files")
+			}
+			for _, statement := range append(ddl, fmt.Sprintf("PRAGMA user_version=%d", version)) {
+				_, err = db.db.Exec(statement)
+				must(t, err)
+			}
+			must(t, db.close())
+			if _, err := openStore(path, bob); !errors.Is(err, ErrOtherUser) {
+				t.Fatalf("wrong owner: %v", err)
+			}
+			upgraded, err := openStore(path, owner)
+			must(t, err)
+			defer upgraded.close()
+			people, err := upgraded.contacts()
+			must(t, err)
+			if len(people) != 1 || people[0].Last == nil || people[0].Last.ID != original.ID || people[0].Last.Text != "preserve" {
+				t.Fatalf("history changed: %+v", people)
+			}
+			queue, _, err := upgraded.unsent(now)
+			must(t, err)
+			if len(queue) != 1 {
+				t.Fatalf("pending: %d", len(queue))
+			}
+			_, err = upgraded.react(original.Number, "🔥", true, now)
+			must(t, err)
+		})
+	}
+}
+
+func TestDelayedDeliveryAndReadCursor(t *testing.T) {
+	s, bob, now := testStore(t), testKeys(t, 2).ID(), time.Now()
+	must(t, s.addFriend(bob, "Bob", now))
+	first, err := s.receive(incoming(bob, now, "first"), now)
+	must(t, err)
+	late, err := s.receive(incoming(bob, now.Add(-time.Hour), "late"), now)
+	must(t, err)
+	changed, err := s.markRead(bob, first.note.Number)
+	must(t, err)
+	newer, err := s.byNumber(bob, first.note.Number, true, 50)
+	must(t, err)
+	if !changed || len(newer) != 1 || newer[0].Text != "late" || newer[0].Read {
+		t.Fatalf("late delivery: %+v", newer)
+	}
+	older, err := s.byNumber(bob, late.note.Number, false, 50)
+	must(t, err)
+	if len(older) != 1 || !older[0].Read || older[0].Text != "first" {
+		t.Fatalf("previous page: %+v", older)
+	}
+	contacts, err := s.contacts()
+	must(t, err)
+	p := contacts[0]
+	if p.Unread != 1 || p.LatestNumber != late.note.Number || p.Last.Text != "first" {
+		t.Fatalf("preview: %+v", p)
+	}
+}
+
+func TestConcurrentRetriesAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "friends.db")
+	owner, bob, now := testKeys(t, 1).ID(), testKeys(t, 2).ID(), time.Now()
+	s, err := openStore(path, owner)
+	must(t, err)
+	must(t, s.addFriend(bob, "Bob", now))
+	req := SendRequest{ClientID: "retry", Text: "hello", TransferIDs: []string{"upload-1"}}
+	files := []network.File{{ID: 1, Server: owner, Name: "sun.png"}}
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			n, _, err := s.addTextOnce(bob, req, files, now)
+			if err != nil || n.Number != 1 {
+				t.Errorf("send: %+v %v", n, err)
+			}
+		})
+	}
+	wg.Wait()
+	must(t, s.close())
+	again, err := openStore(path, owner)
+	must(t, err)
+	defer again.close()
+	n, created, err := again.addTextOnce(bob, req, files, now)
+	must(t, err)
+	queue, _, err := again.unsent(now)
+	must(t, err)
+	if created || n.Number != 1 || n.ClientID != "retry" || len(queue) != 1 {
+		t.Fatalf("duplicate: %+v queue=%d", n, len(queue))
+	}
+	if len(n.Files) != 1 || n.Files[0].Name != files[0].Name {
+		t.Fatalf("lost attachment: %+v", n.Files)
+	}
+	different := req
+	different.TransferIDs = []string{"upload-2"}
+	if _, err := again.sentByClient(again.db, bob, different); !errors.Is(err, ErrClientIDConflict) {
+		t.Fatalf("different upload: %v", err)
+	}
+	_, err = again.deleteNote(n.Number)
+	must(t, err)
+	if _, _, err := again.addTextOnce(bob, req, files, now); !errors.Is(err, ErrClientIDConflict) {
+		t.Fatalf("retry after deletion: %v", err)
+	}
+}
+
+func TestRestoreBlockStopsPendingAndRejectsInvite(t *testing.T) {
+	s, bob, now := testStore(t), testKeys(t, 2).ID(), time.Now()
+	must(t, s.addFriend(bob, "Bob", now))
+	_, err := s.addText(bob, "queued", nil, now)
+	must(t, err)
+	backup := Backup{People: []BackupPerson{{Key: bob, Blocked: true}}}
+	must(t, s.add(backup, testKeys(t, 1).ID(), now))
+	if err := s.acceptFriend(bob, "Bob", now, false); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("blocked invitation: %v", err)
+	}
+	queue, _, err := s.unsent(now)
+	must(t, err)
+	if len(queue) != 0 {
+		t.Fatal("blocked send still queued")
+	}
+}
+
+func TestAcceptedMarkersFollowOutbox(t *testing.T) {
+	s, bob, now := testStore(t), testKeys(t, 2).ID(), time.Now()
+	must(t, s.addFriend(bob, "Bob", now))
+	msg, err := s.addText(bob, "hello", nil, now)
+	must(t, err)
+	queue, _, err := s.unsent(now)
+	must(t, err)
+	conn := &Conn{}
+	id := network.ID{3}
+	c := Client{
+		store:    s,
+		servers:  map[network.ID]server{id: {Relay: network.Relay{ID: id}, home: 1}},
+		links:    map[network.ID]*link{id: {conn: conn}},
+		accepted: map[int64]*Conn{queue[0].seq: conn, 77: conn},
+	}
+	var sending sync.WaitGroup
+	_, err = c.sendDue(&sending)
+	must(t, err)
+	if len(c.accepted) != 1 || c.accepted[queue[0].seq] != conn {
+		t.Fatal("incorrect markers")
+	}
+	_, err = s.receive(receiptFor(bob, now, msg.ID), now)
+	must(t, err)
+	_, err = c.sendDue(&sending)
+	must(t, err)
+	if len(c.accepted) != 0 {
+		t.Fatal("marker survived delivery")
 	}
 }

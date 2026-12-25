@@ -57,6 +57,9 @@ param(
     # By default only the main Sonoryx host is one.
     [switch]$NetworkRoot,
 
+    # Append backup bootstrap addresses in the same order on every node.
+    [string[]]$NetworkExtraRoots = @(),
+
     # Local TCP port of the network panel on the server; 0 disables it.
     [ValidateRange(0, 65535)]
     [int]$NetworkPanelPort = 9100
@@ -94,6 +97,24 @@ if (-not $PSBoundParameters.ContainsKey('NetworkRoot')) {
 }
 if ($NetworkRoot -and -not $Network) {
     throw 'NetworkRoot needs Network'
+}
+
+$networkRoots = ''
+if ($NetworkExtraRoots.Count -gt 0) {
+    if (-not $Network) { throw 'NetworkExtraRoots needs Network' }
+    $roots = @(Get-Content -LiteralPath (Join-Path $repoRoot 'internal/network/bootstrap.txt') |
+        ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) + $NetworkExtraRoots
+    if ($roots.Count -gt 16) { throw 'Too many bootstrap servers' }
+    $rootKeys = @{}
+    foreach ($relay in $roots) {
+        if ($relay -cnotmatch '\Asono-relay:(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})#([a-zA-Z2-7]{56})\z' -or
+            [int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 65535) {
+            throw 'Invalid bootstrap address, expected sono-relay:host:port#key'
+        }
+        if ($rootKeys.ContainsKey($Matches[2])) { throw 'Duplicate bootstrap server' }
+        $rootKeys[$Matches[2]] = $true
+    }
+    $networkRoots = $roots -join ','
 }
 
 if ($VoicePort -eq $MediaPort) {
@@ -141,7 +162,7 @@ $publicStatusValue = if ($PublicStatus) { '1' } else { '0' }
 $mediaAdaptiveValue = if ($MediaAdaptive) { '1' } else { '0' }
 $networkValue = if ($Network) { '1' } else { '0' }
 $networkRootValue = if ($NetworkRoot) { '1' } else { '0' }
-$remoteCommand = "chmod 0755 '$remoteScriptUpload' && mv -f '$remoteScriptUpload' '$remoteScript' && APP_DIR='$RemoteDir' CONFIG='$ConfigPath' DB_PATH='$DatabasePath' PUBLIC_IP='$PublicIp' VOICE_PORT='$VoicePort' MEDIA_PORT='$MediaPort' FILE_PORT='$FilePort' MEDIA_MIN_PORT='$MediaMinPort' MEDIA_MAX_PORT='$MediaMaxPort' TMUX_SESSION='$TmuxSession' VOICE_REDUNDANCY='$voiceRedundancyValue' VOICE_UPLINK_REDUNDANCY='$voiceUplinkRedundancyValue' PUBLIC_STATUS='$publicStatusValue' MEDIA_ADAPTIVE='$mediaAdaptiveValue' NETWORK='$networkValue' NETWORK_ROOT='$networkRootValue' NETWORK_PANEL_PORT='$networkPanelPort' '$remoteScript' '$remoteBinary'"
+$remoteCommand = "chmod 0755 '$remoteScriptUpload' && mv -f '$remoteScriptUpload' '$remoteScript' && APP_DIR='$RemoteDir' CONFIG='$ConfigPath' DB_PATH='$DatabasePath' PUBLIC_IP='$PublicIp' VOICE_PORT='$VoicePort' MEDIA_PORT='$MediaPort' FILE_PORT='$FilePort' MEDIA_MIN_PORT='$MediaMinPort' MEDIA_MAX_PORT='$MediaMaxPort' TMUX_SESSION='$TmuxSession' VOICE_REDUNDANCY='$voiceRedundancyValue' VOICE_UPLINK_REDUNDANCY='$voiceUplinkRedundancyValue' PUBLIC_STATUS='$publicStatusValue' MEDIA_ADAPTIVE='$mediaAdaptiveValue' NETWORK='$networkValue' NETWORK_ROOT='$networkRootValue' NETWORK_ROOTS='$networkRoots' NETWORK_PANEL_PORT='$networkPanelPort' '$remoteScript' '$remoteBinary'"
 Write-Host "Remote command ($Target): $remoteCommand"
 & ssh -- $Target $remoteCommand
 if ($LASTEXITCODE -ne 0) {

@@ -73,6 +73,8 @@ type networkHub struct {
 	people map[network.ID]network.ID
 }
 
+func (h networkHub) PeopleRevision() uint64 { return uint64(len(h.people)) }
+
 func (h networkHub) People() map[network.ID]network.ID { return h.people }
 
 func TestPeopleAreKnownOnlyByTheirContacts(t *testing.T) {
@@ -103,6 +105,15 @@ func TestPeopleAreKnownOnlyByTheirContacts(t *testing.T) {
 	}
 	if id := keys.ID(); bytes.Contains(response.Body.Bytes(), []byte(hex.EncodeToString(id[:]))) {
 		t.Error("the key is in the list")
+	}
+	if cached := f.call("GET", "/files/v1/people", 0, nil, nil); !bytes.Equal(cached.Body.Bytes(), response.Body.Bytes()) {
+		t.Fatal("unchanged directory not reused")
+	}
+	delete(hub.people, keys.ID())
+	updated := f.call("GET", "/files/v1/people", 0, nil, nil)
+	list.People = nil
+	if err := json.Unmarshal(updated.Body.Bytes(), &list); err != nil || len(list.People) != 0 {
+		t.Fatalf("detached contact remains: %v %v", list.People, err)
 	}
 	if code := f.call("GET", "/files/v1/people", 0, nil, map[string]string{"X-Govts-Session": "0"}).Code; code != 404 {
 		t.Errorf("a guest gets %d", code)

@@ -50,8 +50,14 @@ func (s *store) initialize() error {
 		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 			return err
 		}
+		const pendingMail = `CREATE INDEX IF NOT EXISTS pending_mail ON mail(owner,seq) WHERE ct IS NOT NULL`
+		const pendingSends = `CREATE INDEX IF NOT EXISTS outgoing_pending ON outgoing(sender) WHERE done=0`
 		if version == storeVersion {
-			return nil
+			if _, err := tx.Exec(pendingMail); err != nil {
+				return err
+			}
+			_, err := tx.Exec(pendingSends)
+			return err
 		}
 		if version != 0 {
 			return fmt.Errorf("unsupported schema version %d", version)
@@ -68,6 +74,7 @@ func (s *store) initialize() error {
 			`CREATE INDEX outgoing_next ON outgoing(done, next)`,
 			// copies are the mailboxes that have confirmed the message.
 			`CREATE TABLE copies (message INTEGER NOT NULL REFERENCES outgoing(seq) ON DELETE CASCADE, mailbox BLOB NOT NULL, PRIMARY KEY(message, mailbox)) WITHOUT ROWID`,
+			pendingMail, pendingSends,
 			fmt.Sprintf(`PRAGMA user_version = %d`, storeVersion),
 		} {
 			if _, err := tx.Exec(statement); err != nil {

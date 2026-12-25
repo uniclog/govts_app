@@ -167,7 +167,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     }, []);
     const c = store.conversation(target);
     const past = earlier?.store.conversation(earlier.target);
-    const rows = mergeRows(c, past);
+    const rows = mergeRows(c, past, store.context === friendsContext);
     const hasOlder = c.hasOlder || !!past?.hasOlder, loading = c.loading || !!past?.loading;
     const pastPending = !!past && !past.loaded && !past.error;
     const pins = store.pinsSupported ? c.pinned : [];
@@ -279,7 +279,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     }, [store, target, pinUnavailable]);
     useEffect(() => {
         if (active && connected && visible && atBottom.current) markRead();
-    }, [lastID, loading, active, connected, visible, store, target.id, target.kind, earlier]);
+    }, [lastID, c.cursor, loading, active, connected, visible, store, target.id, target.kind, earlier]);
     const bytes = textEncoder.encode(c.draft).length;
     const valid = (c.draft.trim().length > 0 || ready.length > 0) && bytes <= 1000 && !c.draft.includes("\0") && ready.length === uploads.length && ready.length <= 4 && !staging;
     const send = () => { if (!connected || !valid) return; setEmojiPanel(undefined); void store.send(target, c.draft, undefined, ready.map((t) => t.attachmentId)); };
@@ -292,7 +292,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         // Messages of the friend come first: older ones of the server show under them.
         if (c.hasOlder || !earlier) await store.sync(target, true);
         else await earlier.store.sync(earlier.target, true);
-        const now = mergeRows(c, past);
+        const now = mergeRows(c, past, store.context === friendsContext);
         // A failed/no-op load must not affect the next incoming message's scroll.
         if (firstID === now[0]?.key && lastID === now[now.length - 1]?.key) {
             previousHeight.current = null; previousAnchor.current = null;

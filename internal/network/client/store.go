@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,7 @@ import (
 // so every write is synced.
 type store struct{ db *sql.DB }
 
-const storeVersion = 2
+const storeVersion = 3
 
 const (
 	maxRequests        = 50
@@ -32,10 +33,11 @@ const (
 
 var (
 	// ErrOtherUser means the database belongs to another key.
-	ErrOtherUser = errors.New("the contacts belong to another key")
-	ErrNoContact = errors.New("there is no such contact")
-	ErrBlocked   = errors.New("the contact is blocked")
-	ErrNoMessage = errors.New("there is no such message")
+	ErrOtherUser        = errors.New("the contacts belong to another key")
+	ErrNoContact        = errors.New("there is no such contact")
+	ErrBlocked          = errors.New("the contact is blocked")
+	ErrNoMessage        = errors.New("there is no such message")
+	ErrClientIDConflict = errors.New("client message ID already used for a different message")
 )
 
 func openStore(path string, owner network.ID) (*store, error) {
@@ -69,41 +71,58 @@ func (s *store) initialize(owner network.ID) error {
 		if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 			return err
 		}
-		if version == storeVersion {
-			known, err := getMeta(tx, metaOwner)
-			if err == nil && !slices.Equal(known, owner[:]) {
-				return ErrOtherUser
-			}
-			return err
-		}
-		if version != 0 {
+		if version < 0 || version > storeVersion {
 			return fmt.Errorf("unsupported schema version %d", version)
 		}
-		for _, statement := range []string{
-			`CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID`,
-			// A person who is neither a friend nor blocked has sent a request.
-			// heard is when they last wrote anything, body and sig their record.
-			`CREATE TABLE people (key BLOB PRIMARY KEY, name TEXT NOT NULL DEFAULT '', self_name TEXT NOT NULL DEFAULT '', friend INTEGER NOT NULL DEFAULT 0,
+		if version > 0 {
+			known, err := getMeta(tx, metaOwner)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(known, owner[:]) {
+				return ErrOtherUser
+			}
+		}
+		if version == storeVersion {
+			return nil
+		}
+		var statements []string
+		if version == 0 {
+			statements = append(statements,
+				`CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID`,
+				// A person who is neither a friend nor blocked has sent a request.
+				// heard is when they last wrote anything, body and sig their record.
+				`CREATE TABLE people (key BLOB PRIMARY KEY, name TEXT NOT NULL DEFAULT '', self_name TEXT NOT NULL DEFAULT '', friend INTEGER NOT NULL DEFAULT 0,
 				blocked INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL, heard INTEGER NOT NULL DEFAULT 0, body BLOB, sig BLOB) WITHOUT ROWID`,
-			// A deleted message leaves its number: a late copy must not bring
-			// it back.
-			`CREATE TABLE messages (number INTEGER PRIMARY KEY AUTOINCREMENT, peer BLOB NOT NULL, mine INTEGER NOT NULL, id BLOB NOT NULL, type TEXT NOT NULL, text TEXT NOT NULL,
-				files TEXT NOT NULL DEFAULT '[]', time INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(peer, mine, id))`,
-			`CREATE INDEX messages_time ON messages(peer, time, number) WHERE deleted=0 AND type<>'reaction'`,
-			// by_me tells who reacts, mine and id whose message it is on. One
-			// that is taken back stays: an older message may come later.
-			`CREATE TABLE reactions (peer BLOB NOT NULL, mine INTEGER NOT NULL, id BLOB NOT NULL, by_me INTEGER NOT NULL, emoji TEXT NOT NULL, active INTEGER NOT NULL, time INTEGER NOT NULL,
-				PRIMARY KEY(peer, mine, id, by_me, emoji)) WITHOUT ROWID`,
-			// id is the number of the text, ids are what a receipt confirms. ct
-			// is made once: servers know a message by its hash.
-			`CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, peer BLOB NOT NULL, receipt INTEGER NOT NULL, id BLOB NOT NULL, ids TEXT NOT NULL DEFAULT '[]', sent INTEGER NOT NULL,
+				// A deleted message leaves its number: a late copy must not bring
+				// it back.
+				`CREATE TABLE messages (number INTEGER PRIMARY KEY AUTOINCREMENT, peer BLOB NOT NULL, mine INTEGER NOT NULL, id BLOB NOT NULL, type TEXT NOT NULL, text TEXT NOT NULL,
+				time INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(peer, mine, id))`,
+				// id is the number of the text, ids are what a receipt confirms. ct
+				// is made once: servers know a message by its hash.
+				`CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, peer BLOB NOT NULL, receipt INTEGER NOT NULL, id BLOB NOT NULL, ids TEXT NOT NULL DEFAULT '[]', sent INTEGER NOT NULL,
 				expires INTEGER NOT NULL, msg BLOB UNIQUE, ct BLOB, stored INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, UNIQUE(peer, receipt, id))`,
-			// home is the place among the user's Discovery servers, or 0. A
-			// former server is checked until the time in until.
-			`CREATE TABLE servers (id BLOB PRIMARY KEY, addr TEXT NOT NULL, home INTEGER NOT NULL DEFAULT 0, mailbox INTEGER NOT NULL DEFAULT 0, until INTEGER NOT NULL DEFAULT 0,
+				// home is the place among the user's Discovery servers, or 0. A
+				// former server is checked until the time in until.
+				`CREATE TABLE servers (id BLOB PRIMARY KEY, addr TEXT NOT NULL, home INTEGER NOT NULL DEFAULT 0, mailbox INTEGER NOT NULL DEFAULT 0, until INTEGER NOT NULL DEFAULT 0,
 				seen INTEGER NOT NULL DEFAULT 0, ticket_until INTEGER NOT NULL DEFAULT 0, body BLOB, sig BLOB) WITHOUT ROWID`,
-			fmt.Sprintf(`PRAGMA user_version = %d`, storeVersion),
-		} {
+			)
+		}
+		if version < 2 {
+			statements = append(statements,
+				`ALTER TABLE messages ADD COLUMN files TEXT NOT NULL DEFAULT '[]'`,
+				`DROP INDEX IF EXISTS messages_time`,
+				`CREATE INDEX messages_time ON messages(peer, time, number) WHERE deleted=0 AND type<>'reaction'`,
+				`CREATE TABLE reactions (peer BLOB NOT NULL, mine INTEGER NOT NULL, id BLOB NOT NULL, by_me INTEGER NOT NULL, emoji TEXT NOT NULL, active INTEGER NOT NULL, time INTEGER NOT NULL,
+					PRIMARY KEY(peer, mine, id, by_me, emoji)) WITHOUT ROWID`)
+		}
+		statements = append(statements,
+			`ALTER TABLE messages ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`,
+			`CREATE UNIQUE INDEX messages_client ON messages(peer, client_id) WHERE client_id<>''`,
+			`CREATE INDEX messages_read ON messages(peer, mine, read, deleted)`,
+			`CREATE INDEX messages_number ON messages(peer, number) WHERE deleted=0 AND type<>'reaction'`,
+			fmt.Sprintf("PRAGMA user_version = %d", storeVersion))
+		for _, statement := range statements {
 			if _, err := tx.Exec(statement); err != nil {
 				return err
 			}
@@ -194,30 +213,56 @@ type Contact struct {
 	Added          int64
 	Unread         int
 	Last           *Note
+	LatestNumber   int64 // largest local number, independent of the sender's clock
 }
 
 // Request reports whether a stranger waits for an answer.
 func (c Contact) Request() bool { return !c.Friend && !c.Blocked }
 
-func (s *store) contacts() ([]Contact, error) {
-	rows, err := s.db.Query(`SELECT key, name, self_name, friend, blocked, added, (SELECT count(*) FROM messages WHERE peer=key AND mine=0 AND read=0 AND deleted=0) FROM people
-		WHERE friend OR blocked OR EXISTS (SELECT 1 FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction')`)
+func (s *store) contacts() (all []Contact, err error) {
+	// Unread counts and previews must belong to the same snapshot.
+	err = s.tx(func(tx *sql.Tx) error {
+		all, err = loadContacts(tx, nil)
+		return err
+	})
+	return all, err
+}
+
+// loadContacts reads all previews in one query, or just the current conversation.
+func loadContacts(q querier, peer *network.ID) ([]Contact, error) {
+	filter := ""
+	var args []any
+	if peer != nil {
+		filter = "key=? AND "
+		args = append(args, peer[:])
+	}
+	rows, err := q.Query(`SELECT key, name, self_name, friend, blocked, added,
+		(SELECT count(*) FROM messages WHERE peer=key AND mine=0 AND read=0 AND deleted=0),
+		coalesce((SELECT max(number) FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction'),0)
+		FROM people WHERE `+filter+`(friend OR blocked OR EXISTS (SELECT 1 FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction'))`, args...)
 	all, err := scanAll(rows, err, func(rows *sql.Rows) (c Contact, err error) {
 		var key []byte
-		err = rows.Scan(&key, &c.Name, &c.SelfName, &c.Friend, &c.Blocked, &c.Added, &c.Unread)
+		err = rows.Scan(&key, &c.Name, &c.SelfName, &c.Friend, &c.Blocked, &c.Added, &c.Unread, &c.LatestNumber)
 		c.Key = toID(key)
 		return c, err
 	})
-	for i := range all {
-		if err != nil {
-			break
-		}
-		var last []Note
-		if last, err = s.history(all[i].Key, 0, 1); len(last) > 0 {
-			all[i].Last = &last[0]
-		}
+	if err != nil || len(all) == 0 || peer != nil {
+		return all, err
 	}
-	return all, err
+	rows, err = q.Query(`SELECT ` + noteColumns + ` FROM messages WHERE number IN
+		(SELECT (SELECT number FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction' ORDER BY time DESC, number DESC LIMIT 1) FROM people)`)
+	last, err := scanAll(rows, err, scanNote)
+	if err != nil {
+		return nil, err
+	}
+	byPeer := make(map[network.ID]*Note, len(last))
+	for i := range last {
+		byPeer[last[i].Peer] = &last[i]
+	}
+	for i := range all {
+		all[i].Last = byPeer[all[i].Key]
+	}
+	return all, nil
 }
 
 type person struct {
@@ -234,12 +279,21 @@ func findPerson(q querier, key network.ID) (p person, known bool, err error) {
 	return p, err == nil, err
 }
 
-// addFriend adds a person or accepts their request. Only now do they learn
-// that their messages have arrived.
-func (s *store) addFriend(key network.ID, name string, now time.Time) error {
+// Only after acceptance does a stranger learn that the messages arrived.
+func (s *store) acceptFriend(key network.ID, name string, now time.Time, allowUnblock bool) error {
 	return s.tx(func(tx *sql.Tx) error {
+		p, _, err := findPerson(tx, key)
+		if err != nil {
+			return err
+		}
+		if p.blocked && !allowUnblock {
+			return ErrBlocked
+		}
 		if err := putFriend(tx, key, name, now); err != nil {
 			return err
+		}
+		if p.friend {
+			return nil
 		}
 		rows, err := tx.Query(`SELECT id FROM messages WHERE peer=? AND mine=0 AND deleted=0`, key[:])
 		ids, err := scanAll(rows, err, scanNoteID)
@@ -354,18 +408,19 @@ func (s *store) saveRecord(key network.ID, signed network.Signed) error {
 // Note is a message in the history.
 type Note struct {
 	// Number grows with every message on this device.
-	Number int64
-	ID     network.NoteID
-	Peer   network.ID
-	Mine   bool
-	Type   network.MessageType
-	Text   string
-	Files  []network.File
+	Number   int64
+	ClientID string
+	ID       network.NoteID
+	Peer     network.ID
+	Mine     bool
+	Type     network.MessageType
+	Text     string
+	Files    []network.File
 	// Reactions are in the order of the table of emoji.
 	Reactions []Reaction
-	Time   int64
-	Status Status // of the user's own message
-	Read   bool
+	Time      int64
+	Status    Status // of the user's own message
+	Read      bool
 }
 
 // Reaction is an emoji on a message and who has put it.
@@ -375,12 +430,12 @@ type Reaction struct {
 	Theirs bool
 }
 
-const noteColumns = `number, id, peer, mine, type, text, files, time, status, read,
+const noteColumns = `number, id, peer, mine, type, text, files, time, status, read, client_id,
 	(SELECT json_group_array(json_array(emoji, by_me)) FROM reactions r WHERE r.peer=messages.peer AND r.mine=messages.mine AND r.id=messages.id AND active)`
 
 func scanNote(rows *sql.Rows) (n Note, err error) {
 	var id, peer, files, reactions []byte
-	if err = rows.Scan(&n.Number, &id, &peer, &n.Mine, &n.Type, &n.Text, &files, &n.Time, &n.Status, &n.Read, &reactions); err != nil {
+	if err = rows.Scan(&n.Number, &id, &peer, &n.Mine, &n.Type, &n.Text, &files, &n.Time, &n.Status, &n.Read, &n.ClientID, &reactions); err != nil {
 		return n, err
 	}
 	copy(n.ID[:], id)
@@ -434,8 +489,23 @@ func (s *store) note(q querier, where string, args ...any) (Note, error) {
 	return all[0], nil
 }
 
-func (s *store) markRead(peer network.ID) (bool, error) {
-	result, err := s.db.Exec(`UPDATE messages SET read=1 WHERE peer=? AND mine=0 AND read=0`, peer[:])
+// byNumber pages both ways in arrival order, including late deliveries.
+func (s *store) byNumber(peer network.ID, cursor int64, forward bool, limit int) ([]Note, error) {
+	query := `SELECT ` + noteColumns + ` FROM messages WHERE peer=? AND deleted=0 AND type<>'reaction'`
+	if forward {
+		query += " AND number>? ORDER BY number LIMIT ?"
+	} else {
+		if cursor == 0 {
+			cursor = math.MaxInt64
+		}
+		query += " AND number<? ORDER BY number DESC LIMIT ?"
+	}
+	rows, err := s.db.Query(query, peer[:], cursor, limit)
+	return scanAll(rows, err, scanNote)
+}
+
+func (s *store) markRead(peer network.ID, through int64) (bool, error) {
+	result, err := s.db.Exec(`UPDATE messages SET read=1 WHERE peer=? AND mine=0 AND read=0 AND deleted=0 AND number<=?`, peer[:], through)
 	if err != nil {
 		return false, err
 	}
@@ -464,13 +534,61 @@ func (s *store) deleteNote(number int64) (note Note, err error) {
 
 // ---- Sending ----
 
-// addText saves a new message and puts it in the queue.
-func (s *store) addText(peer network.ID, text string, files []network.File, now time.Time) (note Note, err error) {
+// SendRequest identifies a local send even after the upload queue has been cleared.
+type SendRequest struct {
+	ClientID    string
+	Text        string
+	TransferIDs []string
+}
+
+// Only the local database stores transfer IDs. fillText decodes network.File
+// so the recipient never sees the sender's queue identifiers.
+type savedFile struct {
+	network.File
+	TransferID string `json:"transferId,omitempty"`
+}
+
+func (s *store) sentByClient(q querier, peer network.ID, req SendRequest) (Note, error) {
+	var number int64
+	var deleted bool
+	var text string
+	var files []byte
+	err := q.QueryRow(`SELECT number, deleted, text, files FROM messages WHERE peer=? AND client_id<>'' AND client_id=?`, peer[:], req.ClientID).Scan(&number, &deleted, &text, &files)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Note{}, ErrNoMessage
+	}
+	if err != nil {
+		return Note{}, err
+	}
+	if deleted || text != req.Text {
+		return Note{}, ErrClientIDConflict
+	}
+	var saved []savedFile
+	if err := json.Unmarshal(files, &saved); err != nil {
+		return Note{}, err
+	}
+	if !slices.EqualFunc(saved, req.TransferIDs, func(f savedFile, id string) bool { return f.TransferID == id }) {
+		return Note{}, ErrClientIDConflict
+	}
+	return s.note(q, `number=?`, number)
+}
+
+func (s *store) addTextOnce(peer network.ID, req SendRequest, files []network.File, now time.Time) (note Note, created bool, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
-		note, err = s.addMessage(tx, peer, network.MessageText, text, files, now)
+		if req.ClientID != "" {
+			if len(req.TransferIDs) != len(files) {
+				return errors.New("missing upload identifiers")
+			}
+			note, err = s.sentByClient(tx, peer, req)
+			if !errors.Is(err, ErrNoMessage) {
+				return err
+			}
+		}
+		note, err = s.addMessage(tx, peer, network.MessageText, req, files, now)
+		created = err == nil
 		return err
 	})
-	return note, err
+	return note, created && err == nil, err
 }
 
 // react saves a reaction to a message and puts it in the queue. It travels
@@ -485,7 +603,7 @@ func (s *store) react(number int64, emoji string, on bool, now time.Time) (note 
 		if err != nil {
 			return err
 		}
-		if _, err := s.addMessage(tx, note.Peer, network.MessageReaction, string(text), nil, now); err != nil {
+		if _, err := s.addMessage(tx, note.Peer, network.MessageReaction, SendRequest{Text: string(text)}, nil, now); err != nil {
 			return err
 		}
 		if err := putReaction(tx, note.Peer, true, reaction, now.UnixMilli()); err != nil {
@@ -503,7 +621,7 @@ func putReaction(tx *sql.Tx, peer network.ID, byMe bool, r network.Reaction, at 
 	return err
 }
 
-func (s *store) addMessage(tx *sql.Tx, peer network.ID, kind network.MessageType, text string, files []network.File, now time.Time) (Note, error) {
+func (s *store) addMessage(tx *sql.Tx, peer network.ID, kind network.MessageType, req SendRequest, files []network.File, now time.Time) (Note, error) {
 	p, _, err := findPerson(tx, peer)
 	switch {
 	case err != nil:
@@ -513,13 +631,20 @@ func (s *store) addMessage(tx *sql.Tx, peer network.ID, kind network.MessageType
 	case !p.friend:
 		return Note{}, ErrNoContact
 	}
-	list, err := json.Marshal(append([]network.File{}, files...))
+	saved := make([]savedFile, len(files))
+	for i, file := range files {
+		saved[i].File = file
+		if req.ClientID != "" {
+			saved[i].TransferID = req.TransferIDs[i]
+		}
+	}
+	list, err := json.Marshal(saved)
 	if err != nil {
 		return Note{}, err
 	}
 	id := network.NewNoteID()
-	if _, err := tx.Exec(`INSERT INTO messages(peer, mine, id, type, text, files, time, status, read) VALUES(?,1,?,?,?,?,?,?,1)`,
-		peer[:], id[:], kind, text, string(list), now.UnixMilli(), Waiting); err != nil {
+	if _, err := tx.Exec(`INSERT INTO messages(peer, mine, id, type, text, files, time, status, read, client_id) VALUES(?,1,?,?,?,?,?,?,1,?)`,
+		peer[:], id[:], kind, req.Text, string(list), now.UnixMilli(), Waiting, req.ClientID); err != nil {
 		return Note{}, err
 	}
 	if err := queueText(tx, peer, id, now.UnixMilli(), now); err != nil {

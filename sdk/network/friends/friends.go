@@ -30,13 +30,14 @@ import (
 )
 
 var (
-	ErrOwnContact    = client.ErrOwnKey
-	ErrNoContact     = client.ErrNoContact
-	ErrBlocked       = client.ErrBlocked
-	ErrNoMessage     = client.ErrNoMessage
-	ErrWrongPassword = client.ErrWrongPassword
-	ErrDamagedBackup = client.ErrDamagedBackup
-	ErrShortPassword = client.ErrShortPassword
+	ErrOwnContact       = client.ErrOwnKey
+	ErrNoContact        = client.ErrNoContact
+	ErrBlocked          = client.ErrBlocked
+	ErrNoMessage        = client.ErrNoMessage
+	ErrClientIDConflict = client.ErrClientIDConflict
+	ErrWrongPassword    = client.ErrWrongPassword
+	ErrDamagedBackup    = client.ErrDamagedBackup
+	ErrShortPassword    = client.ErrShortPassword
 	// ErrOtherIdentity: the device has another key than the data or the copy.
 	ErrOtherIdentity = errors.New("the device has another key")
 )
@@ -94,11 +95,12 @@ const TypeText = "text"
 // Message is a message in the history.
 type Message struct {
 	// Number is unique on this device and grows with every message.
-	Number  int64  `json:"number"`
-	Contact string `json:"contact"`
-	Mine    bool   `json:"mine"`
-	Type    string `json:"type"`
-	Text    string `json:"text"`
+	Number   int64  `json:"number"`
+	ClientID string `json:"clientId,omitempty"`
+	Contact  string `json:"contact"`
+	Mine     bool   `json:"mine"`
+	Type     string `json:"type"`
+	Text     string `json:"text"`
 	// Files are up to MaxFiles; Client.Download and Client.Image take their
 	// place in this list.
 	Files     []File     `json:"files"`
@@ -126,11 +128,12 @@ type Contact struct {
 	Name    string `json:"name"`
 	// SelfName is what the person calls themselves. Nobody has checked it:
 	// show it as such.
-	SelfName string       `json:"selfName"`
-	State    ContactState `json:"state"`
-	AddedMS  int64        `json:"added"`
-	Unread   int          `json:"unread"`
-	Last     *Message     `json:"last,omitempty"`
+	SelfName     string       `json:"selfName"`
+	State        ContactState `json:"state"`
+	AddedMS      int64        `json:"added"`
+	Unread       int          `json:"unread"`
+	LatestNumber int64        `json:"latestNumber,omitempty"`
+	Last         *Message     `json:"last,omitempty"`
 }
 
 // Server is one of the user's servers.
@@ -331,20 +334,34 @@ func (c *Client) Contacts() ([]Contact, error) {
 	slices.SortStableFunc(people, func(a, b client.Contact) int { return int(max(-1, min(1, lastTime(b)-lastTime(a)))) })
 	all := make([]Contact, 0, len(people))
 	for _, p := range people {
-		view := Contact{Contact: network.FormatContact(p.Key), Name: p.Name, SelfName: p.SelfName, State: Friend, AddedMS: p.Added, Unread: p.Unread}
-		switch {
-		case p.Blocked:
-			view.State = Blocked
-		case p.Request():
-			view.State = Request
-		}
-		if p.Last != nil {
-			last := messageFrom(*p.Last)
-			view.Last = &last
-		}
-		all = append(all, view)
+		all = append(all, contactFrom(p))
 	}
 	return all, nil
+}
+
+func contactFrom(p client.Contact) Contact {
+	view := Contact{Contact: network.FormatContact(p.Key), Name: p.Name, SelfName: p.SelfName, State: Friend, AddedMS: p.Added, Unread: p.Unread, LatestNumber: p.LatestNumber}
+	switch {
+	case p.Blocked:
+		view.State = Blocked
+	case p.Request():
+		view.State = Request
+	}
+	if p.Last != nil {
+		last := messageFrom(*p.Last)
+		view.Last = &last
+	}
+	return view
+}
+
+// LookupContact returns one contact's details without loading previews.
+func (c *Client) LookupContact(contact string) (Contact, error) {
+	key, err := network.ParseContact(contact)
+	if err != nil {
+		return Contact{}, err
+	}
+	p, err := c.core.Contact(key)
+	return contactFrom(p), err
 }
 
 func lastTime(c client.Contact) int64 {
@@ -358,6 +375,11 @@ func lastTime(c client.Contact) int64 {
 // leaves the one the contact has.
 func (c *Client) AddContact(contact, name string) error {
 	return with(contact, func(key network.ID) error { return c.core.AddContact(key, name) })
+}
+
+// AcceptContact adds a friend only if there is no explicit block.
+func (c *Client) AcceptContact(contact, name string) error {
+	return with(contact, func(key network.ID) error { return c.core.AddContactWithUnblock(key, name, false) })
 }
 
 func (c *Client) RenameContact(contact, name string) error {
@@ -384,14 +406,34 @@ func with(contact string, do func(network.ID) error) error {
 // closed at any time: the message leaves after the next Open. transferIDs are
 // uploads for this friend that are ready; with them the text may be empty.
 func (c *Client) Send(contact, text string, transferIDs ...string) (message Message, err error) {
+	return c.SendOnce(contact, "", text, transferIDs...)
+}
+
+// SendOnce uses a caller's ID to recognize retries, even after reopening the database.
+// Reusing the ID with different text or uploads returns ErrClientIDConflict.
+func (c *Client) SendOnce(contact, clientID, text string, transferIDs ...string) (message Message, err error) {
 	err = with(contact, func(key network.ID) error {
+		req := client.SendRequest{ClientID: clientID, Text: text, TransferIDs: transferIDs}
 		files, err := c.readyFiles(network.FormatContact(key), transferIDs)
 		if err != nil {
+			// A concurrent send may already have consumed the uploaded files.
+			if clientID != "" {
+				note, lookupErr := c.core.SentByClient(key, req)
+				if lookupErr == nil {
+					message = messageFrom(note)
+					return nil
+				}
+				if !errors.Is(lookupErr, ErrNoMessage) {
+					return lookupErr
+				}
+			}
 			return err
 		}
-		note, err := c.core.Send(key, text, files...)
+		note, created, err := c.core.SendOnce(key, req, files...)
 		if err == nil {
-			c.markSent(transferIDs)
+			if created && len(transferIDs) > 0 {
+				c.markSent(transferIDs)
+			}
 			message = messageFrom(note)
 		}
 		return err
@@ -432,6 +474,25 @@ func (c *Client) History(contact string, before int64, limit int) ([]Message, er
 	return all, err
 }
 
+// ByNumber reads in arrival order, ascending for new messages and descending for older ones.
+func (c *Client) ByNumber(contact string, cursor int64, forward bool, limit int) ([]Message, error) {
+	key, err := network.ParseContact(contact)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := c.core.ByNumber(key, cursor, forward, max(1, min(limit, 1000)))
+	all := make([]Message, len(notes))
+	for i, note := range notes {
+		all[i] = messageFrom(note)
+	}
+	return all, err
+}
+
+// MarkReadThrough leaves later arrivals unread.
+func (c *Client) MarkReadThrough(contact string, through int64) error {
+	return with(contact, func(key network.ID) error { return c.core.MarkReadThrough(key, through) })
+}
+
 // MarkRead marks all messages of a contact as read. The contact is not told.
 func (c *Client) MarkRead(contact string) error { return with(contact, c.core.MarkRead) }
 
@@ -447,7 +508,7 @@ func (c *Client) DeleteHistory(contact string) error { return with(contact, c.co
 func (c *Client) Backup(password string) ([]byte, error) { return c.core.Backup(password) }
 
 func messageFrom(n client.Note) Message {
-	message := Message{Number: n.Number, Contact: network.FormatContact(n.Peer), Mine: n.Mine, Type: string(n.Type), Text: n.Text, TimeMS: n.Time, Status: MessageStatus(n.Status), Read: n.Read, Files: []File{}, Reactions: []Reaction{}}
+	message := Message{Number: n.Number, ClientID: n.ClientID, Contact: network.FormatContact(n.Peer), Mine: n.Mine, Type: string(n.Type), Text: n.Text, TimeMS: n.Time, Status: MessageStatus(n.Status), Read: n.Read, Files: []File{}, Reactions: []Reaction{}}
 	for _, f := range n.Files {
 		message.Files = append(message.Files, File{Name: f.Name, Size: f.Size})
 	}

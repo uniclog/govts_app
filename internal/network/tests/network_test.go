@@ -654,12 +654,14 @@ func TestUnconfirmedMailComesAgain(t *testing.T) {
 		var mu sync.Mutex
 		var got []network.MsgID
 		conn, err := client.Dial(t.Context(), home.relay, keys, 0, client.Events{Mail: func(c *client.Conn, m wire.Mail) {
+			if ack {
+				if err := c.Ack(m.Msg); err != nil {
+					t.Errorf("ack: %v", err)
+				}
+			}
 			mu.Lock()
 			got = append(got, m.Msg)
 			mu.Unlock()
-			if ack {
-				_ = c.Ack(m.Msg)
-			}
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -670,13 +672,22 @@ func TestUnconfirmedMailComesAgain(t *testing.T) {
 		}
 		count := func() int { mu.Lock(); defer mu.Unlock(); return len(got) }
 		waitFor(t, usual, fmt.Sprintf("%d messages", want), func() bool { return count() >= want })
-		time.Sleep(200 * time.Millisecond)
+		// The node processes commands in order. Wait for a reply after the
+		// last Ack before replacing this connection, even on a slow disk.
+		ctx, cancel := context.WithTimeout(t.Context(), usual)
+		defer cancel()
+		if _, err := conn.Servers(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if !ack || want == 0 {
+			time.Sleep(200 * time.Millisecond) // watch for unexpected deliveries
+		}
 		if n := count(); n != want {
 			t.Errorf("got %d messages, want %d", n, want)
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		return got
+		return slices.Clone(got)
 	}
 	first := receive(false, 20)
 	all := receive(true, 45)

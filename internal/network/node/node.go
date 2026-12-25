@@ -199,6 +199,7 @@ type Node struct {
 	account            func(context.Context, network.ID) (exists, banned bool, err error)
 	files              func(context.Context, network.ID) (wire.Files, error)
 	store              *store     // nil without these roles
+	peopleRevision     uint64     // changes when a chat key is attached or detached
 	usersMu            sync.Mutex // held while hosted changes
 	hosted             map[network.ID]hosted
 	sessions           map[network.ID]*session

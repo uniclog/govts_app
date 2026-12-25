@@ -9,20 +9,33 @@ export type Person = {contact: string; userId: string; name: string};
 
 export const isContact = (text: string) => /^sono:[a-z2-7]{40,80}$/i.test(text.trim());
 
-// People of voice servers the user has invited, "<scope>|<user id>". Their
-// answer makes them a friend without another question.
-const invitedKey = "sonoryx.friendInvites";
-function invites(): string[] {
+// A reply must follow a confirmed invitation in this account's server history.
+const invitedKey = "sonoryx.friendInviteMessages";
+function invites(): [string, string][] {
     try {
         const saved = JSON.parse(localStorage.getItem(invitedKey) ?? "[]");
-        return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === "string") : [];
+        return Array.isArray(saved) ? saved.filter((entry) => Array.isArray(entry) && typeof entry[0] === "string"
+            && typeof entry[1] === "string" && /^\d+$/.test(entry[1])) : [];
     } catch { return []; }
 }
-export function setInvited(scope: string, userId: string, invited: boolean) {
-    const entry = `${scope}|${userId}`, rest = invites().filter((other) => other !== entry);
-    try { localStorage.setItem(invitedKey, JSON.stringify(invited ? [...rest, entry].slice(-256) : rest)); } catch { /* The friend is then accepted by hand. */ }
+export function setInvited(scope: string, userId: string, messageId?: string) {
+    const key = `${scope}|${userId}`;
+    const rest = invites().filter(([other]) => other !== key);
+    try {
+        localStorage.setItem(invitedKey, JSON.stringify(messageId ? [...rest, [key, messageId]].slice(-256) : rest));
+        return true;
+    } catch { return false; }
 }
-export const isInvited = (scope: string, userId: string) => invites().includes(`${scope}|${userId}`);
+export function isInvited(scope: string, userId: string, replyId: string) {
+    const sent = invites().find(([key]) => key === `${scope}|${userId}`)?.[1];
+    return !!sent && /^\d+$/.test(replyId) && BigInt(replyId) > BigInt(sent);
+}
+
+// Several replies can render together. Consume the invitation before the first
+// asynchronous contact update so only one card can accept automatically.
+export function takeInvitation(scope: string, userId: string, replyId: string) {
+    return isInvited(scope, userId, replyId) && setInvited(scope, userId);
+}
 
 // Accounts of voice servers whose owners became friends by an invitation there,
 // "<scope>|<user id>" to contact. A server itself knows only those who get
@@ -52,7 +65,7 @@ export type Friends = {
     reload: () => Promise<void>;
     invite: (userId: string) => Promise<void>;
     // Adds the person who sent an invitation; userId is "" outside the voice server's chat.
-    accept: (contact: string, name: string, userId: string) => Promise<void>;
+    accept: (contact: string, name: string, userId: string, isReply: boolean) => Promise<void>;
 };
 
 export const FriendsContext = createContext<Friends | null>(null);
@@ -101,18 +114,17 @@ export function useFriends(server: ChatStore | null, connected: boolean, onMessa
 
     const invite = useCallback(async (userId: string) => {
         if (!server || !contact) return;
-        setInvited(channelNotificationScope(server.context), userId, true);
-        await server.send({kind: "direct", id: userId}, contact);
+        const sent = await server.send({kind: "direct", id: userId}, contact);
+        if (sent) setInvited(channelNotificationScope(server.context), userId, sent);
     }, [server, contact]);
-    const accept = useCallback(async (other: string, name: string, userId: string) => {
+    const accept = useCallback(async (other: string, name: string, userId: string, isReply: boolean) => {
         const scope = server ? channelNotificationScope(server.context) : "";
-        if (server && userId) saveAccount(scope, userId, other);
         await desktopAPI.friendsContact("add", other, name);
         store?.changed();
         if (!server || !userId) return;
         // The answer to an invitation carries the own contact; an answer needs no other.
-        if (!isInvited(scope, userId)) await server.send({kind: "direct", id: userId}, contact);
-        setInvited(scope, userId, false);
+        saveAccount(scope, userId, other);
+        if (!isReply) await server.send({kind: "direct", id: userId}, contact);
     }, [server, store, contact]);
     const dialogs = store?.dialogs;
     const dialog = useCallback((id: string) => dialogs?.find((d) => d.userId === id), [dialogs]);

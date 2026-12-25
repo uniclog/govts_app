@@ -253,6 +253,9 @@ func (n *Node) changeUser(key network.ID, change func(*hosted) error) error {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.hosted[key].account != h.account {
+		n.peopleRevision++
+	}
 	if gone {
 		delete(n.hosted, key)
 	} else {

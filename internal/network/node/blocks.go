@@ -214,6 +214,13 @@ type UserInfo struct {
 	Waiting      int // messages not sent yet
 }
 
+// PeopleRevision identifies changes to the attached accounts.
+func (n *Node) PeopleRevision() uint64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.peopleRevision
+}
+
 // People returns the accounts of the attached users by the keys their contacts
 // know them by.
 func (n *Node) People() map[network.ID]network.ID {

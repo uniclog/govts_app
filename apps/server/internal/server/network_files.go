@@ -45,6 +45,13 @@ func newNetworkFiles(hub *voice.Hub, store *persist.Store) *networkFiles {
 	return &networkFiles{Hub: hub, store: store, sessions: map[uint64]networkFileSession{}}
 }
 
+func (f *networkFiles) PeopleRevision() uint64 {
+	if n := f.node.Load(); n != nil {
+		return n.PeopleRevision() + 1
+	}
+	return 0
+}
+
 // People returns the accounts whose owners get personal messages here, by the
 // keys their contacts know.
 func (f *networkFiles) People() map[network.ID]network.ID {

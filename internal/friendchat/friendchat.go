@@ -203,7 +203,7 @@ func (s *Chat) ChangeContact(action, contact, name string) error {
 	switch action {
 	case "add":
 		s.shareName(client)
-		return client.AddContact(contact, name)
+		return client.AcceptContact(contact, name)
 	case "rename":
 		return client.RenameContact(contact, name)
 	case "remove":
@@ -305,10 +305,29 @@ func (s *Chat) Do(r Request) (page Page, err error) {
 			return page, errors.New("invalid chat cursor")
 		}
 	}
-	names := s.people(client)
+	names := names{own: client.Contact(), ownName: s.ownName()}
 	page = Page{UserID: names.own, LatestID: "0", ReadID: "0", Cursor: "0", Messages: []Message{}, Dialogs: []Dialog{}}
 	if r.Operation != string(chat.Dialogs) && r.Kind != string(chat.Direct) {
 		return page, errors.New("invalid chat target")
+	}
+	if r.Operation != string(chat.Dialogs) {
+		if r.Operation != string(chat.Read) && !(r.Operation == string(chat.Changes) && r.Forward) {
+			p, err := client.LookupContact(r.TargetID)
+			if err != nil {
+				return page, err
+			}
+			names.person = p
+			r.TargetID = p.Contact
+		}
+		if r.Operation == string(chat.React) || r.Operation == "resend" {
+			m, err := client.Message(cursor)
+			if err != nil {
+				return page, err
+			}
+			if m.Contact != r.TargetID {
+				return page, friends.ErrNoMessage
+			}
+		}
 	}
 	one := func(m friends.Message, err error) (Page, error) {
 		if err == nil && m.Contact != r.TargetID {
@@ -321,11 +340,16 @@ func (s *Chat) Do(r Request) (page Page, err error) {
 	}
 	switch chat.Operation(r.Operation) {
 	case chat.Dialogs:
-		for _, p := range names.people {
-			dialog := Dialog{UserID: p.Contact, DisplayName: names.of(p.Contact), LatestID: "0", ReadID: "0", Unread: uint32(p.Unread), State: string(p.State)}
+		people, err := client.Contacts()
+		if err != nil {
+			return page, err
+		}
+		for _, p := range people {
+			names.person = p
+			dialog := Dialog{UserID: p.Contact, DisplayName: names.displayName(), LatestID: "0", ReadID: "0", Unread: uint32(p.Unread), State: string(p.State)}
 			if p.Last != nil {
 				last := names.message(*p.Last)
-				dialog.LatestID, dialog.Last = last.ID, &last
+				dialog.LatestID, dialog.Last = strconv.FormatInt(p.LatestNumber, 10), &last
 			}
 			page.Dialogs = append(page.Dialogs, dialog)
 		}
@@ -354,11 +378,7 @@ func (s *Chat) Do(r Request) (page Page, err error) {
 		for i, id := range r.AttachmentIDs {
 			ids[i] = strings.TrimPrefix(id, uploadID)
 		}
-		page, err = one(client.Send(r.TargetID, r.Text, ids...))
-		if err == nil {
-			page.Messages[0].ClientID = r.ClientID
-		}
-		return page, err
+		return one(client.SendOnce(r.TargetID, r.ClientID, r.Text, ids...))
 	case "resend":
 		if err := client.Resend(cursor); err != nil {
 			return page, err
@@ -367,7 +387,7 @@ func (s *Chat) Do(r Request) (page Page, err error) {
 	case chat.React:
 		return one(client.React(cursor, r.Text, r.Forward))
 	case chat.Read:
-		return page, client.MarkRead(r.TargetID)
+		return page, client.MarkReadThrough(r.TargetID, cursor)
 	case chat.Delete:
 		m, err := client.Message(cursor)
 		if err == nil && m.Contact != r.TargetID {
@@ -389,41 +409,24 @@ func (s *Chat) Do(r Request) (page Page, err error) {
 
 type names struct {
 	own, ownName string
-	people       []friends.Contact
+	person       friends.Contact
 }
 
-func (s *Chat) people(client *friends.Client) names {
-	people, err := client.Contacts()
-	if err != nil {
-		log.Printf("read contacts: %v", err)
-	}
-	return names{own: client.Contact(), ownName: s.ownName(), people: people}
-}
-
-func (n names) person(contact string) friends.Contact {
-	for _, p := range n.people {
-		if p.Contact == contact {
-			return p
-		}
-	}
-	return friends.Contact{Contact: contact}
-}
-
-func (n names) of(contact string) string {
-	p := n.person(contact)
+func (n names) displayName() string {
+	p := n.person
 	switch {
 	case p.Name != "":
 		return p.Name
 	case p.SelfName != "":
 		return p.SelfName
 	}
-	key := strings.TrimPrefix(contact, "sono:")
+	key := strings.TrimPrefix(p.Contact, "sono:")
 	return key[:min(8, len(key))] + "…"
 }
 
 func (n names) message(m friends.Message) Message {
 	number := strconv.FormatInt(m.Number, 10)
-	view := Message{ID: number, Revision: "0", SenderID: m.Contact, RecipientID: n.own, ChannelID: "0", SenderName: n.of(m.Contact), Text: m.Text, SentAtMS: m.TimeMS, Status: string(m.Status)}
+	view := Message{ID: number, ClientID: m.ClientID, Revision: "0", SenderID: m.Contact, RecipientID: n.own, ChannelID: "0", SenderName: n.displayName(), Text: m.Text, SentAtMS: m.TimeMS, Status: string(m.Status)}
 	if m.Type != friends.TypeText {
 		view.Unknown = true
 	}
@@ -446,36 +449,23 @@ func (n names) message(m friends.Message) Message {
 }
 
 func (n names) history(client *friends.Client, page Page, contact string, cursor int64, forward bool) (Page, error) {
-	var all []friends.Message
+	limit := PageSize
 	if forward {
-		for before, more := int64(0), true; more; {
-			part, err := client.History(contact, before, PageSize)
-			if err != nil {
-				return page, err
-			}
-			more = len(part) == PageSize
-			for _, m := range part {
-				if m.Number <= cursor {
-					more = false
-					break
-				}
-				all, before = append(all, m), m.Number
-			}
-		}
-	} else {
-		part, err := client.History(contact, cursor, PageSize+1)
-		if err != nil {
-			return page, err
-		}
-		page.HasMore = len(part) > PageSize
-		all = part[:min(len(part), PageSize)]
+		// Catch up a burst in one request while bounding each reply.
+		limit = 500
 	}
-	slices.Reverse(all)
-	person := n.person(contact)
+	part, err := client.ByNumber(contact, cursor, forward, limit+1)
+	if err != nil {
+		return page, err
+	}
+	page.HasMore = len(part) > limit
+	all := part[:min(len(part), limit)]
+	if !forward {
+		slices.Reverse(all)
+	}
+	person := n.person
 	page.Unread = uint32(person.Unread)
-	if person.Last != nil {
-		page.LatestID = strconv.FormatInt(person.Last.Number, 10)
-	}
+	page.LatestID = strconv.FormatInt(person.LatestNumber, 10)
 	page.Cursor = strconv.FormatInt(cursor, 10)
 	if len(all) > 0 {
 		edge := all[0]
