@@ -44,6 +44,10 @@ npm run deploy-all -- -ServerIp 203.0.113.10
 
 Этот адрес используется для SSH обоих компонентов и как публичный IP для WebRTC Sonoryx. Отдельный `deploy-server.ps1` принимает `-PublicIp`, если адрес для WebRTC отличается от адреса SSH.
 
+Команда `npm run deploy-all -- -network-bootstrap` явно включает роль bootstrap. Без параметра она включается автоматически для основного сервера. Для нового bootstrap добавьте его адрес и ключ в общий список узлов.
+
+Панель Sono-Net по умолчанию слушает только `127.0.0.1:19100` на сервере. Чтобы открыть её на своём компьютере, запустите `ssh -N -L 19100:127.0.0.1:19100 user@server` и перейдите на http://127.0.0.1:19100. Выбрать другой порт можно командой `npm run deploy-all -- -NetworkPanelPort 19101`. Значение `0` отключает панель.
+
 Команды `powershell.exe -File .\scripts\build-server.ps1` и `powershell.exe -File .\scripts\deploy-server.ps1` тоже доступны. Десктоп собирается через `npm run build:desktop` и получает подписанные обновления из GitHub Releases. Версии приложений заданы в [version.json](../version/version.json).
 
 ## Ручной запуск на Linux после копирования файлов

@@ -138,6 +138,16 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	if config.VoicePort < 1 || config.VoicePort > 65535 {
 		return fmt.Errorf("invalid UDP port %d: must be 1..65535", config.VoicePort)
 	}
+	// Reserve the panel before opening the database or reporting readiness.
+	// Serving must still wait until the deployment is activated.
+	var panelListener net.Listener
+	if config.Network.PanelAddress != "" {
+		panelListener, err = panel.Listen(config.Network.PanelAddress)
+		if err != nil {
+			return fmt.Errorf("network panel: %w", err)
+		}
+		defer panelListener.Close()
+	}
 	var voiceTiming *voice.VoiceTiming
 	if config.VoiceTimingPath != "" {
 		voiceTiming, err = voice.OpenVoiceTiming(config.VoiceTimingPath)
@@ -359,21 +369,17 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		networkNode.Start()
 		log.Printf("network enabled; other servers can use -network-relay %q", network.Relay{Addr: fmt.Sprintf("<address>:%d", mediaPort), ID: networkNode.ID()})
 	}
-	if networkNode != nil && config.Network.PanelAddress != "" {
-		listener, err := panel.Listen(config.Network.PanelAddress)
-		if err != nil {
-			return fmt.Errorf("network panel: %w", err)
-		}
+	if networkNode != nil && panelListener != nil {
 		panelCtx, stopPanel := context.WithCancel(ctx)
 		panelStopped := make(chan struct{})
 		go func() {
 			defer close(panelStopped)
-			if err := panel.New(networkNode, panel.Config{}).Serve(panelCtx, listener); err != nil {
+			if err := panel.New(networkNode, panel.Config{}).Serve(panelCtx, panelListener); err != nil {
 				log.Printf("network panel stopped: %v", err)
 			}
 		}()
 		defer func() { stopPanel(); <-panelStopped }()
-		log.Printf("network panel: http://%s", listener.Addr())
+		log.Printf("network panel: http://%s", panelListener.Addr())
 	}
 	console := NewConsole(hub, os.Stdin, os.Stdout, ConsoleInfo{
 		StartedAt:     startedAt,

@@ -16,7 +16,14 @@ param(
     })]
     [string]$ServerIp,
 
-    [string[]]$NetworkExtraRoots = @()
+    [string[]]$NetworkExtraRoots = @(),
+
+    # Keep the host-specific default unless the caller explicitly sets the role.
+    [Alias('network-bootstrap')]
+    [switch]$NetworkBootstrap,
+
+    [ValidateRange(0, 65535)]
+    [int]$NetworkPanelPort
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,5 +43,12 @@ foreach ($artifact in 'sonoryx-server', 'sonoryx-webgateway-linux-amd64.tar.gz')
     }
 }
 
-& (Join-Path $PSScriptRoot 'deploy-server.ps1') -Target $Target -NetworkExtraRoots $NetworkExtraRoots
+$serverOptions = @{}
+if ($PSBoundParameters.ContainsKey('NetworkBootstrap')) {
+    $serverOptions.NetworkRoot = $NetworkBootstrap
+}
+if ($PSBoundParameters.ContainsKey('NetworkPanelPort')) {
+    $serverOptions.NetworkPanelPort = $NetworkPanelPort
+}
+& (Join-Path $PSScriptRoot 'deploy-server.ps1') -Target $Target -NetworkExtraRoots $NetworkExtraRoots @serverOptions
 & (Join-Path $PSScriptRoot 'deploy-webgateway.ps1') -Target $Target

@@ -62,7 +62,7 @@ param(
 
     # Local TCP port of the network panel on the server; 0 disables it.
     [ValidateRange(0, 65535)]
-    [int]$NetworkPanelPort = 9100
+    [int]$NetworkPanelPort = 19100
 )
 
 $ErrorActionPreference = 'Stop'
@@ -122,6 +122,9 @@ if ($VoicePort -eq $MediaPort) {
 }
 if ($FilePort -ne 0 -and $FilePort -eq $MediaPort) {
     throw 'FilePort and MediaPort must be different TCP ports'
+}
+if ($Network -and $NetworkPanelPort -ne 0 -and $NetworkPanelPort -in @($MediaPort, $FilePort)) {
+    throw 'NetworkPanelPort must differ from MediaPort and FilePort'
 }
 if ($MediaMinPort -gt $MediaMaxPort) {
     throw 'MediaMinPort must not exceed MediaMaxPort'

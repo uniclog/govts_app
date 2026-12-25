@@ -544,7 +544,7 @@ function renderServers() {
   if (!server) parts.push(el('p', {}, 'Этот сервер не прислал отчёт: у него старая версия или другой список корней.'))
   else {
     const rows = [['Состояние', server.lost ? `✕ Не отвечает, последний отчёт в ${clock(server.seen)}` : 'Работает'],
-      ['Адрес', (server.addrs || []).join(', ') || 'Нет, подключиться снаружи нельзя'], ['Роли', (server.roles || []).join(', ')],
+      ['Адрес', (server.addrs || []).join(', ') || 'Внешний адрес пока не подтверждён другим сервером'], ['Роли', (server.roles || []).join(', ')],
       ['Версия', server.version || '–'], ['Запущен', new Date(server.started).toLocaleString('ru')]]
     if (server.cut) rows.push(['Отчёт', 'Неполный: не все связи и маршруты поместились'])
     parts.push(table(['', ''], rows))
