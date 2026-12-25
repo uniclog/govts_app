@@ -144,7 +144,7 @@ func newClient(dataDir string, logger *log.Logger, dev AudioDevice, options clie
 	c.diag = diag.New(core)
 	c.sound = sound.New(core, c.profile, dev)
 	c.voice = voice.New(core, c.profile, dev, c.currentServer)
-	c.servers = servers.New(core, c.profile, c.currentServer)
+	c.servers = servers.New(core, c.profile, c.currentServer, options.PinsPath)
 	return c
 }
 

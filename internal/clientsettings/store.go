@@ -93,6 +93,9 @@ type RecentServer struct {
 	Version     string `json:"version,omitempty"`
 	Favorite    bool   `json:"favorite"`
 	LastVisited int64  `json:"lastVisited"`
+	// HTTPSPort is where the server's part in the Sonoryx network listens. Zero
+	// means unknown or none.
+	HTTPSPort uint16 `json:"httpsPort,omitempty"`
 }
 
 const (

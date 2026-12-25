@@ -4,6 +4,7 @@ import (
 	"uniclog.io/sonoryx/sdk/voice"
 
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,9 @@ func TestServerHistoryAndRememberedVolumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	bob := newTestClient(t)
+	if _, err := alice.Servers().NetworkAddress(server); err == nil {
+		t.Error("the network address of an unknown server")
+	}
 	if err := alice.SetDisplayName("Alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +126,10 @@ func TestServerHistoryAndRememberedVolumes(t *testing.T) {
 	defer alice.Close(context.Background())
 	if got := alice.Servers().List(); len(got) != 1 || got[0].Alias != "Home" || !got[0].Favorite || got[0].Current {
 		t.Fatalf("history after restart = %+v", got)
+	}
+	// The network address is known without a connection.
+	if relay, err := alice.Servers().NetworkAddress(server); err != nil || !strings.HasPrefix(relay, "sono-relay:127.0.0.1:") {
+		t.Errorf("network address %q, %v", relay, err)
 	}
 	if err := alice.Connect(ConnectOptions{Server: server}); err != nil {
 		t.Fatal(err)

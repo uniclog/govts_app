@@ -112,7 +112,7 @@ func (c *Client) recordVisits(server string) {
 			}
 			recorded = view.SessionID
 			c.profile.Update(func(s *clientsettings.Settings) {
-				s.RecentServers = clientsettings.VisitServer(s.RecentServers, server, view.ServerInfo.Version, time.Now())
+				s.RecentServers = clientsettings.VisitServer(s.RecentServers, server, view.ServerInfo.Version, view.ServerInfo.MediaPort, time.Now())
 			})
 		}
 	}()

@@ -26,6 +26,9 @@
 //   - Client.Diag ([sdk/diag]): network and voice statistics, microphone
 //     levels, the event log.
 //
+// Personal messages are apart from all this: [sdk/network/friends] needs
+// neither a Client nor a connection to a voice space.
+//
 // The platform supplies three things:
 //
 //   - an [AudioDevice] ([sdk/device]): PCM capture and playback at

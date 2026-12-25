@@ -422,6 +422,24 @@ class SecureKeyStore(private val prefs: SharedPreferences, private val cipher: K
 | `flushPreferences()` | записать отложенные настройки |
 | `servers(): String` | история серверов ([Server](#server)[]): избранные, затем 30 последних |
 | `setServerFavorite(address, favorite)`, `setServerAlias(address, alias)`, `deleteServer(address)` | правка истории |
+| `serverNetworkAddress(address): String` | адрес сервера для `Friends.addServer`; нужен хотя бы один прошлый вход |
+
+### Личные сообщения
+
+Класс `Friends` работает без `Client` и без входа в пространство. Создай его через `Sonoryx.newFriends(dataDir, keys, listener)` с теми же `dataDir` и `KeyStore`. Изменения приходят в `FriendsListener.onFriendsEvent`: JSON с полями `kind` (`message`, `status`, `contacts`, `state`), `contact` и `message`.
+
+| Метод | Описание |
+|---|---|
+| `contact(): String` | свой контакт `sono:…` |
+| `state(): String` | подключения, серверы и `replaced`, если ключ работает на другом устройстве |
+| `addServer(server)`, `removeServer(server)`, `takeOver()` | серверы и возврат работы на это устройство |
+| `contacts(): String` | друзья, запросы (`request`) и заблокированные |
+| `addContact(contact, name)`, `renameContact(contact, name)`, `removeContact(contact)`, `block(contact)`, `unblock(contact)` | добавить или принять запрос, изменить, удалить |
+| `send(contact, text): String`, `resend(number)` | отправить; повторить неудачное |
+| `history(contact, before, limit): String` | сообщения перед номером `before`, новые первыми; `0` — с конца |
+| `markRead(contact)`, `deleteMessage(number)`, `deleteHistory(contact)` | только на этом устройстве |
+| `backup(password): ByteArray` | копия ключа, контактов и серверов без истории |
+| `Sonoryx.restoreFriends(dataDir, keys, copied, password, replace)` | восстановление; сначала закрой `Friends` и `Client`. При `replace` метод `saveSeed` должен заменить старый ключ |
 
 ### Чат
 

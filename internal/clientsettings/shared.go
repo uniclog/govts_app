@@ -31,9 +31,9 @@ func SortServers(list []RecentServer) {
 }
 
 // VisitServer records a visit to server (any spelling of its address) with
-// the server's version, sorts the history and keeps the favorites and the
+// the server's version and HTTPS port, sorts the history and keeps the favorites and the
 // MaxRecentServers most recent others. It may reuse list's array.
-func VisitServer(list []RecentServer, server, version string, at time.Time) []RecentServer {
+func VisitServer(list []RecentServer, server, version string, httpsPort uint16, at time.Time) []RecentServer {
 	address := ServerKey(server)
 	index := -1
 	for i := range list {
@@ -48,6 +48,7 @@ func VisitServer(list []RecentServer, server, version string, at time.Time) []Re
 	}
 	list[index].LastVisited = at.UnixMilli()
 	list[index].Version = version
+	list[index].HTTPSPort = httpsPort
 	SortServers(list)
 	unpinned := 0
 	kept := list[:0]
