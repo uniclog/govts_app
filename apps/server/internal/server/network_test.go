@@ -35,13 +35,17 @@ func runConfig(t *testing.T, enabled bool) RunConfig {
 	defer udpConn.Close()
 	defer tcp.Close()
 	directory := t.TempDir()
+	networkConfig := NetworkConfig{Enabled: enabled}
+	if enabled { // instead of the built-in list: tests must not enter the real network
+		networkConfig.Bootstraps = []network.Relay{{Addr: "127.0.0.1:1", ID: network.ID{1}}}
+	}
 	return RunConfig{
 		Version: "1.0.0", DatabasePath: filepath.Join(directory, "server.db"),
 		VoiceIdentityPath: filepath.Join(directory, "voice.seed"), MediaIdentity: filepath.Join(directory, "media"),
 		VoicePort: udpConn.LocalAddr().(*net.UDPAddr).Port, MediaPort: tcp.Addr().(*net.TCPAddr).Port,
 		MediaMinPort: 21400, MediaMaxPort: 21410, MaxSessions: 10,
 		VoiceReserves: VoiceReserveConfig{RecipientKiB: 128, GlobalKiB: 8192, ControlRecipientKiB: 64, ControlGlobalKiB: 4096},
-		Network:       NetworkConfig{Enabled: enabled},
+		Network:       networkConfig,
 	}
 }
 

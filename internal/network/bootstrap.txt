@@ -5,3 +5,5 @@
 # A server prints its line when it starts with -network-bootstrap. The first
 # three are the roots of the search trees. All servers must have the same order,
 # so add new ones at the end and release a new version for everyone.
+
+sono-relay:sono.uniclog.duckdns.org:9002#aevs3cvp3bmnbyoybqaqgd6ac6crczpvrxhxnouuj2kjjk2xvff2wz2w
