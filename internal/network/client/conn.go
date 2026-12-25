@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -37,6 +38,11 @@ type Conn struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 
+	host    string // what the user has connected to
+	filesMu sync.Mutex
+	files   wire.Files
+	filesAt time.Time
+
 	mu      sync.Mutex
 	waiting map[wire.RequestID]chan wire.Frame
 	pending []wire.Frame // events not handled yet
@@ -53,7 +59,12 @@ func Dial(ctx context.Context, relay network.Relay, keys *network.ChatKeys, vers
 	if err != nil {
 		return nil, err
 	}
-	c := &Conn{ws: ws, user: keys.ID(), waiting: map[wire.RequestID]chan wire.Frame{}, arrived: make(chan struct{}, 1)}
+	host, _, err := net.SplitHostPort(relay.Addr)
+	if err != nil {
+		ws.Drop()
+		return nil, err
+	}
+	c := &Conn{ws: ws, host: host, user: keys.ID(), waiting: map[wire.RequestID]chan wire.Frame{}, arrived: make(chan struct{}, 1)}
 	if err := c.greet(ctx, relay.ID, keys, version); err != nil {
 		ws.Drop()
 		return nil, err

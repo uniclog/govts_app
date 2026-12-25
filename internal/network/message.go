@@ -32,8 +32,9 @@ var (
 type MessageType string
 
 const (
-	MessageText    MessageType = "text"
-	MessageReceipt MessageType = "receipt"
+	MessageText     MessageType = "text"
+	MessageReceipt  MessageType = "receipt"
+	MessageReaction MessageType = "reaction"
 )
 
 // NoteID is the sender's own number of a message. Only the two people see it.
@@ -56,8 +57,11 @@ type Message struct {
 	From ID          `json:"from"`
 	To   ID          `json:"to"`
 	Sent int64       `json:"sent"`
-	// Text belongs to MessageText.
-	Text string `json:"text,omitempty"`
+	// Text and Files belong to MessageText. One of them may be missing.
+	Text  string `json:"text,omitempty"`
+	Files []File `json:"files,omitempty"`
+	// Reaction belongs to MessageReaction.
+	Reaction *Reaction `json:"reaction,omitempty"`
 	// Name is what the sender calls themselves. Nobody has checked it.
 	Name string `json:"name,omitempty"`
 	// IDs are the received messages, for MessageReceipt.
@@ -65,7 +69,9 @@ type Message struct {
 }
 
 // Known reports whether this version understands the message.
-func (m Message) Known() bool { return m.Type == MessageText || m.Type == MessageReceipt }
+func (m Message) Known() bool {
+	return m.Type == MessageText || m.Type == MessageReceipt || m.Type == MessageReaction
+}
 
 func (m Message) check() error {
 	if m.Type == "" || len(m.Type) > maxTypeName {
@@ -79,21 +85,42 @@ func (m Message) check() error {
 	}
 	switch m.Type {
 	case MessageText:
-		if err := CheckText(m.Text); err != nil {
+		if err := CheckContent(m.Text, m.Files); err != nil {
 			return err
 		}
-		if len(m.IDs) > 0 {
-			return invalid("a text with message numbers")
+		if len(m.IDs) > 0 || m.Reaction != nil {
+			return invalid("a text with parts of another message")
 		}
+	case MessageReaction:
+		if m.Reaction == nil || m.Text != "" || len(m.Files) > 0 || len(m.IDs) > 0 {
+			return invalid("wrong parts of a reaction")
+		}
+		return m.Reaction.check()
 	case MessageReceipt:
 		if len(m.IDs) == 0 || len(m.IDs) > MaxReceiptIDs || slices.Contains(m.IDs, NoteID{}) {
 			return invalid("wrong message numbers")
 		}
-		if m.Text != "" {
+		if m.Text != "" || len(m.Files) > 0 || m.Reaction != nil {
 			return invalid("a receipt with a text")
 		}
 	}
 	return nil
+}
+
+// CheckContent reports whether a message can be sent.
+func CheckContent(text string, files []File) error {
+	if len(files) > MaxFiles {
+		return invalid("too many files")
+	}
+	for _, file := range files {
+		if err := file.check(); err != nil {
+			return err
+		}
+	}
+	if text == "" && len(files) > 0 {
+		return nil
+	}
+	return CheckText(text)
 }
 
 // CheckText reports whether a text can be sent.

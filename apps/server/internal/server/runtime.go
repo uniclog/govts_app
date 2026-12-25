@@ -187,7 +187,8 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	activation := make(chan struct{})
 	fileConfig := config.Files
 	fileConfig.activation = activation
-	stopFiles, err := startFileServer(ctx, cancel, store, hub, fileConfig, policyGate)
+	files := newNetworkFiles(hub, store)
+	stopFiles, err := startFileServer(ctx, cancel, store, files, fileConfig, policyGate)
 	if err != nil {
 		return fmt.Errorf("files: %w", err)
 	}
@@ -276,11 +277,13 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 					}
 					return err == nil, account.Banned, err
 				},
+				Files: files.access,
 			})
 			if err != nil {
 				return fmt.Errorf("network: %w", err)
 			}
 			defer networkNode.Close()
+			files.node.Store(networkNode)
 			config.Network.logBootstrap(bootstraps, networkNode.ID(), mediaPort)
 			httpsHandler = withNetwork(networkNode, handler)
 		}

@@ -1,6 +1,10 @@
 package network
 
-import "time"
+import (
+	"time"
+
+	"uniclog.io/sonoryx/internal/domain"
+)
 
 // The numbers of the protocol live here, so that changing one after a test
 // takes a single edit. All times on the wire are Unix milliseconds.
@@ -24,8 +28,16 @@ const (
 	MaxUserDiscovery = 3
 	MaxUserMailbox   = 2
 
-	// MaxCiphertext fits the longest message even when JSON escapes all of it.
-	MaxCiphertext = 4096
+	// maxMessageBody and MaxCiphertext fit the longest message with all its
+	// files even when JSON escapes everything it may.
+	maxMessageBody = 5632
+	MaxCiphertext  = 8192
+
+	// MaxFiles is as many as a message in the voice space has.
+	MaxFiles    = domain.MaxChatAttachments
+	maxFileAddr = 128
+	maxFileName = 128
+	maxFilePin  = 128
 	MaxText       = 1000
 	MaxSenderName = 64
 	MaxReceiptIDs = 50

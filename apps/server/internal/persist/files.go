@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
 )
 
@@ -192,6 +193,15 @@ func (s *Store) CheckpointFile(ctx context.Context, id string, old, next int64) 
 	return err
 }
 
+// friendFile selects the files that a person keeps here for friends, who may
+// have no account on this server. They are encrypted, addressed to their owner
+// and belong to no message, so they are attached at once and only the owner
+// takes them back.
+const friendFile = `(kind=2 AND target_id=user_id)`
+
+// forFriends reports whether the upload is such a file.
+func forFriends(u FileUpload) bool { return u.Kind == domain.ChatDirect && u.TargetID == u.UserID }
+
 func (s *Store) CompleteFile(ctx context.Context, id string) (FileUpload, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -217,7 +227,10 @@ func (s *Store) CompleteFile(ctx context.Context, id string) (FileUpload, error)
 		return u, err
 	}
 	u.State = "ready"
-	_, err = tx.ExecContext(ctx, `UPDATE file_uploads SET state='ready',attachment_id=?,updated=? WHERE id=?`, u.AttachmentID, time.Now().UnixMilli(), id)
+	if forFriends(u) {
+		u.State = "attached"
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE file_uploads SET state=?,attachment_id=?,updated=? WHERE id=?`, u.State, u.AttachmentID, time.Now().UnixMilli(), id)
 	if err != nil {
 		return u, err
 	}
@@ -233,7 +246,7 @@ func (s *Store) FileAttachment(ctx context.Context, id int64) (a FileAttachment,
 
 func (s *Store) CancelFile(ctx context.Context, id string) error {
 	now := time.Now().UnixMilli()
-	r, err := s.db.ExecContext(ctx, `UPDATE file_uploads SET state='cancelled',updated=?,terminal_at=? WHERE id=? AND state IN('uploading','verifying','ready')`, now, now, id)
+	r, err := s.db.ExecContext(ctx, `UPDATE file_uploads SET state='cancelled',updated=?,terminal_at=? WHERE id=? AND (state IN('uploading','verifying','ready') OR (state='attached' AND `+friendFile+`))`, now, now, id)
 	if err != nil {
 		return err
 	}
@@ -257,7 +270,7 @@ func (s *Store) ExpireFiles(ctx context.Context, ttl, retention time.Duration) e
 		return err
 	}
 	// Message/channel/account deletion revokes file references even with soft-deleted users.
-	_, err = tx.ExecContext(ctx, `UPDATE file_attachments SET deleted=1 WHERE deleted=0 AND (upload_id IN(SELECT id FROM file_uploads WHERE state IN('expired','cancelled')) OR user_id IN(SELECT id FROM users WHERE deleted=1) OR (kind=1 AND target_id NOT IN(SELECT id FROM channels)) OR (kind=2 AND target_id IN(SELECT id FROM users WHERE deleted=1)) OR (upload_id IN(SELECT id FROM file_uploads WHERE state='attached') AND id NOT IN(SELECT attachment_id FROM chat_message_files)))`)
+	_, err = tx.ExecContext(ctx, `UPDATE file_attachments SET deleted=1 WHERE deleted=0 AND (upload_id IN(SELECT id FROM file_uploads WHERE state IN('expired','cancelled')) OR user_id IN(SELECT id FROM users WHERE deleted=1) OR (kind=1 AND target_id NOT IN(SELECT id FROM channels)) OR (kind=2 AND target_id IN(SELECT id FROM users WHERE deleted=1)) OR (upload_id IN(SELECT id FROM file_uploads WHERE state='attached') AND NOT `+friendFile+` AND id NOT IN(SELECT attachment_id FROM chat_message_files)))`)
 	if err != nil {
 		return err
 	}

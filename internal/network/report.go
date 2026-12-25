@@ -31,8 +31,11 @@ const (
 
 // bodyLimit bounds a signed body before it is decoded.
 func bodyLimit(label string) int {
-	if label == labelReport {
+	switch label {
+	case labelReport:
 		return maxReportBody
+	case labelMessage:
+		return maxMessageBody
 	}
 	return MaxRecordBody
 }

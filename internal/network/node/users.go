@@ -293,7 +293,7 @@ func read[T any](frame wire.Frame) (T, error) {
 // answer comes later or is not needed.
 func (n *Node) command(s *session, frame wire.Frame) (answer any, kind string, err error) {
 	switch frame.Type {
-	case "attach", "detach", "servers", "resolve", "send":
+	case "attach", "detach", "servers", "resolve", "send", "files":
 		if !n.discovery {
 			return nil, "", &wire.Error{Code: codeUnsupported, Text: "this server has no Discovery role"}
 		}
@@ -318,6 +318,9 @@ func (n *Node) command(s *session, frame wire.Frame) (answer any, kind string, e
 		servers := n.known.mailboxes(maxServersList, time.Now())
 		n.mu.Unlock()
 		return wire.ServersList{Servers: servers}, "servers_list", nil
+	case "files":
+		files, err := n.filesFor(s)
+		return files, "files_access", err
 	case "resolve":
 		return nil, "", n.resolveFor(s, frame)
 	case "send":
@@ -394,6 +397,27 @@ func (n *Node) attach(s *session, frame wire.Frame) (network.Signed, error) {
 	}
 	now := time.Now()
 	return network.SignTicket(n.key, network.Ticket{User: s.key, Issued: now.UnixMilli(), Expires: now.Add(network.TicketTTL).UnixMilli()}, now)
+}
+
+// filesFor lets the user keep files for friends on this server.
+func (n *Node) filesFor(s *session) (wire.Files, error) {
+	if err := limited(s.limits.resolves); err != nil {
+		return wire.Files{}, err
+	}
+	var files wire.Files
+	if n.files != nil {
+		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		defer cancel()
+		var err error
+		if files, err = n.files(ctx, n.user(s.key).account); err != nil {
+			log.Printf("network: cannot open the files to a user: %v", err)
+			return wire.Files{}, &wire.Error{Code: wire.CodeUnavailable, Text: "the files are not available"}
+		}
+	}
+	if files.Port == 0 {
+		return wire.Files{}, &wire.Error{Code: wire.CodeNoFiles, Text: "this server keeps no files"}
+	}
+	return files, nil
 }
 
 func limited(limiter *rate.Limiter) error {

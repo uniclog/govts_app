@@ -136,6 +136,9 @@ type Config struct {
 	// Account tells whether there is an account with this key, and whether it
 	// is banned. Discovery needs it.
 	Account func(ctx context.Context, key network.ID) (exists, banned bool, err error)
+	// Files opens the file storage of this server to the account. No port in
+	// the answer means that the storage is off. It may be nil.
+	Files func(ctx context.Context, account network.ID) (wire.Files, error)
 	// Version is of the program, for the reports.
 	Version string
 	// Quick makes all pauses short and lifts the limits, for tests.
@@ -194,6 +197,7 @@ type Node struct {
 
 	discovery, mailbox bool
 	account            func(context.Context, network.ID) (exists, banned bool, err error)
+	files              func(context.Context, network.ID) (wire.Files, error)
 	store              *store     // nil without these roles
 	usersMu            sync.Mutex // held while hosted changes
 	hosted             map[network.ID]hosted
@@ -244,7 +248,7 @@ func New(config Config) (*Node, error) {
 		searches:      map[network.ID]*search{},
 		treesWoken:    make(chan struct{}, 1),
 
-		discovery: config.Discovery, mailbox: config.Mailbox, account: config.Account,
+		discovery: config.Discovery, mailbox: config.Mailbox, account: config.Account, files: config.Files,
 		sessions: map[network.ID]*session{}, userLimits: newLRU[network.ID, *userLimits](maxHosted),
 		sources: newLRU[network.ID, *rate.Limiter](maxKnown), transits: newLRU[wire.RequestID, *transit](maxTransits),
 		unreachable: newLRU[network.ID, struct{}](maxKnown), visits: map[network.ID]chan struct{}{},

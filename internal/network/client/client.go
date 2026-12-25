@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/network"
 	"uniclog.io/sonoryx/internal/network/wire"
 )
@@ -49,11 +50,13 @@ type EventKind string
 const (
 	EventMessage  EventKind = "message"  // a new message in the history
 	EventStatus   EventKind = "status"   // the status of the user's own message
+	EventReaction EventKind = "reaction" // the reactions to a message
+	EventFiles    EventKind = "files"    // transfers of files
 	EventContacts EventKind = "contacts" // people, their names or a history
 	EventState    EventKind = "state"    // the connections
 )
 
-// Event is a change. Note belongs to EventMessage and EventStatus.
+// Event is a change. Note belongs to EventMessage, EventStatus and EventReaction.
 type Event struct {
 	Kind EventKind
 	Peer network.ID
@@ -197,6 +200,9 @@ func (c *Client) tell(event Event) {
 
 func (c *Client) tellStatus(notes ...Note) {
 	for _, note := range notes {
+		if note.Type == network.MessageReaction {
+			continue // the person sees only the reaction itself
+		}
 		c.tell(Event{Kind: EventStatus, Peer: note.Peer, Note: &note})
 	}
 }
@@ -235,6 +241,9 @@ func (c *Client) SetName(name string) error {
 
 // Contacts returns friends, requests and blocked people.
 func (c *Client) Contacts() ([]Contact, error) { return c.store.contacts() }
+
+// ErrOffline means that none of the user's servers works now.
+var ErrOffline = errors.New("there is no connection to your server")
 
 // ErrOwnKey means the user has entered their own contact.
 var ErrOwnKey = errors.New("this is your own contact")
@@ -310,12 +319,25 @@ func (c *Client) DeleteHistory(peer network.ID) error {
 	return c.changePeople(peer, c.store.deleteHistory(peer))
 }
 
-// Send saves a text to a friend and sends it when it can.
-func (c *Client) Send(to network.ID, text string) (Note, error) {
-	if err := network.CheckText(text); err != nil {
+// React puts an emoji on a message or takes the user's own one back.
+func (c *Client) React(number int64, emoji string, on bool) (Note, error) {
+	if _, known := domain.ChatReactionCode(emoji); !known {
+		return Note{}, errors.New("there is no such reaction")
+	}
+	note, err := c.store.react(number, emoji, on, time.Now())
+	if err == nil {
+		c.tell(Event{Kind: EventReaction, Peer: note.Peer, Note: &note})
+		wake(c.sending)
+	}
+	return note, err
+}
+
+// Send saves a message to a friend and sends it when it can.
+func (c *Client) Send(to network.ID, text string, files ...network.File) (Note, error) {
+	if err := network.CheckContent(text, files); err != nil {
 		return Note{}, err
 	}
-	note, err := c.store.addText(to, text, time.Now())
+	note, err := c.store.addText(to, text, files, time.Now())
 	if err == nil {
 		c.tell(Event{Kind: EventMessage, Peer: to, Note: &note})
 		wake(c.sending)
@@ -405,6 +427,7 @@ func (c *Client) AddServer(relay network.Relay) error {
 			if moved && l.conn != nil {
 				l.conn.cancel(errors.New("the server has another address"))
 			}
+			l.problem = "" // it is about the previous attempt
 			wake(l.woken)
 		}
 		return nil
@@ -498,6 +521,9 @@ func (c *Client) handleMail(conn *Conn, mail wire.Mail) {
 	_ = conn.Ack(mail.Msg)
 	if got.note != nil {
 		c.tell(Event{Kind: EventMessage, Peer: got.note.Peer, Note: got.note})
+	}
+	if got.reacted != nil {
+		c.tell(Event{Kind: EventReaction, Peer: got.reacted.Peer, Note: got.reacted})
 	}
 	c.tellStatus(got.delivered...)
 	if got.answer {

@@ -18,6 +18,7 @@ const (
 	CodeNotFound      = "not_found"
 	CodeRefused       = "refused"
 	CodeUnavailable   = "unavailable"
+	CodeNoFiles       = "no_files"
 )
 
 // Error is the body of an error message.
@@ -66,6 +67,17 @@ type (
 	}
 	ServersList struct {
 		Servers []network.Signed `json:"servers"`
+	}
+	// Files lets the user into the file storage of the server for a few
+	// minutes, over HTTPS on another port.
+	Files struct {
+		Port        uint16 `json:"port"`
+		Fingerprint string `json:"fingerprint"`
+		Session     uint64 `json:"session,string"`
+		Credential  string `json:"credential"`
+		// Account is the number of the user's account, to whom the files for
+		// friends are addressed.
+		Account int64 `json:"account,string"`
 	}
 	Resolve struct {
 		Key   network.ID `json:"key"`

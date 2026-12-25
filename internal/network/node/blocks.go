@@ -214,6 +214,20 @@ type UserInfo struct {
 	Waiting      int // messages not sent yet
 }
 
+// People returns the accounts of the attached users by the keys their contacts
+// know them by.
+func (n *Node) People() map[network.ID]network.ID {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	people := make(map[network.ID]network.ID, len(n.hosted))
+	for key, h := range n.hosted {
+		if h.attached() {
+			people[key] = h.account
+		}
+	}
+	return people
+}
+
 // Users returns the people this server works for.
 func (n *Node) Users() ([]UserInfo, error) {
 	if n.store == nil {

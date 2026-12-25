@@ -35,6 +35,9 @@ type Settings struct {
 	// so a new language does not require a settings change. Version stays 1.
 	Locale       string  `json:"locale,omitempty"`
 	CloseToTray  bool    `json:"closeToTray"`
+	// FriendsBackupMS is when the user last saved a copy of their key and
+	// contacts.
+	FriendsBackupMS int64 `json:"friendsBackup,omitempty"`
 	SoundPack    string  `json:"soundPack,omitempty"`
 	SoundVolume  float32 `json:"soundVolume"`
 	MuteOnAway   bool    `json:"muteOnAway"`

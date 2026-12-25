@@ -13,12 +13,16 @@
 package friends
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
 	"slices"
+	"time"
 
+	"uniclog.io/sonoryx/internal/fileclient"
+	"uniclog.io/sonoryx/internal/filequeue"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/network"
 	"uniclog.io/sonoryx/internal/network/client"
@@ -95,7 +99,11 @@ type Message struct {
 	Mine    bool   `json:"mine"`
 	Type    string `json:"type"`
 	Text    string `json:"text"`
-	TimeMS  int64  `json:"time"`
+	// Files are up to MaxFiles; Client.Download and Client.Image take their
+	// place in this list.
+	Files     []File     `json:"files"`
+	Reactions []Reaction `json:"reactions"`
+	TimeMS    int64      `json:"time"`
 	// Status belongs to the user's own messages.
 	Status MessageStatus `json:"status,omitempty"`
 	Read   bool          `json:"read"`
@@ -157,6 +165,8 @@ type EventKind string
 const (
 	EventMessage  EventKind = "message"  // a new message, also the user's own
 	EventStatus   EventKind = "status"   // the status of the user's own message
+	EventReaction EventKind = "reaction" // the reactions to a message
+	EventFiles    EventKind = "files"    // read Transfers again
 	EventContacts EventKind = "contacts" // read Contacts and the open history again
 	EventState    EventKind = "state"    // read State again
 )
@@ -169,7 +179,12 @@ type Event struct {
 }
 
 // Client is the user in the network. All methods are safe for concurrent use.
-type Client struct{ core *client.Client }
+type Client struct {
+	core      *client.Client
+	transfers *fileclient.Client
+	queue     *filequeue.FileQueue
+	local     bool
+}
 
 func databasePath(dir string) string { return filepath.Join(dir, "friends.db") }
 func seedPath(dir string) string     { return filepath.Join(dir, "client.seed") }
@@ -202,11 +217,20 @@ func Open(config Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{core}, nil
+	c := &Client{core: core, local: config.AllowLocal}
+	c.openFiles(config.DataDir)
+	return c, nil
 }
 
 // Close stops the client. Unsent messages leave after the next Open.
-func (c *Client) Close() error { return c.core.Close() }
+// Transfers go on then too.
+func (c *Client) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := c.queue.Close(ctx)
+	c.transfers.Close()
+	return errors.Join(err, c.core.Close())
+}
 
 // Contact returns the user's own contact, to give to friends.
 func (c *Client) Contact() string { return network.FormatContact(c.core.ID()) }
@@ -240,6 +264,49 @@ func (c *Client) AddServer(server string) error {
 		return err
 	}
 	return c.core.AddServer(relay)
+}
+
+// ErrRegister means that Register has left things as they were.
+var ErrRegister = errors.New("registration failed")
+
+// Register is AddServer that waits for the outcome. If the server does not
+// answer until the end of ctx or refuses, it is not added. The error is then
+// ErrRegister, with ProblemNoAccount or ProblemBanned after a colon if that is
+// the reason.
+func (c *Client) Register(ctx context.Context, server string) error {
+	relay, err := network.ParseRelay(server)
+	if err != nil {
+		return err
+	}
+	for _, s := range c.core.State().Servers {
+		if s.Relay.ID == relay.ID && s.Home {
+			return c.core.AddServer(relay)
+		}
+	}
+	if err := c.core.AddServer(relay); err != nil {
+		return err
+	}
+	fail := func(err error) error { return errors.Join(err, c.core.RemoveServer(relay.ID)) }
+	check := time.NewTicker(50 * time.Millisecond)
+	defer check.Stop()
+	for {
+		for _, s := range c.core.State().Servers {
+			switch {
+			case s.Relay.ID != relay.ID:
+			case s.Online:
+				return nil
+			case s.Problem == ProblemNoAccount || s.Problem == ProblemBanned:
+				return fail(fmt.Errorf("%w: %s", ErrRegister, s.Problem))
+			case s.Problem != "":
+				return fail(ErrRegister)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fail(ErrRegister)
+		case <-check.C:
+		}
+	}
 }
 
 // RemoveServer leaves a server. To move, add the new server first. The old
@@ -314,11 +381,17 @@ func with(contact string, do func(network.ID) error) error {
 }
 
 // Send saves a text to a friend and sends it when it can. The program may be
-// closed at any time: the message leaves after the next Open.
-func (c *Client) Send(contact, text string) (message Message, err error) {
+// closed at any time: the message leaves after the next Open. transferIDs are
+// uploads for this friend that are ready; with them the text may be empty.
+func (c *Client) Send(contact, text string, transferIDs ...string) (message Message, err error) {
 	err = with(contact, func(key network.ID) error {
-		note, err := c.core.Send(key, text)
+		files, err := c.readyFiles(network.FormatContact(key), transferIDs)
+		if err != nil {
+			return err
+		}
+		note, err := c.core.Send(key, text, files...)
 		if err == nil {
+			c.markSent(transferIDs)
 			message = messageFrom(note)
 		}
 		return err
@@ -328,6 +401,22 @@ func (c *Client) Send(contact, text string) (message Message, err error) {
 
 // Resend tries a failed message once more.
 func (c *Client) Resend(number int64) error { return c.core.Resend(number) }
+
+// Message returns one message.
+func (c *Client) Message(number int64) (Message, error) {
+	note, err := c.core.Note(number)
+	return messageFrom(note), err
+}
+
+// PersonTag is how a server names the person with a contact in the list of its
+// accounts, "" if the contact is wrong; see /files/v1/people of the server.
+func PersonTag(salt []byte, contact string) string {
+	key, err := network.ParseContact(contact)
+	if err != nil {
+		return ""
+	}
+	return network.PersonTag(salt, key)
+}
 
 // History returns up to limit messages before the one with this number, the
 // newest first. Zero starts from the end.
@@ -358,7 +447,14 @@ func (c *Client) DeleteHistory(contact string) error { return with(contact, c.co
 func (c *Client) Backup(password string) ([]byte, error) { return c.core.Backup(password) }
 
 func messageFrom(n client.Note) Message {
-	return Message{Number: n.Number, Contact: network.FormatContact(n.Peer), Mine: n.Mine, Type: string(n.Type), Text: n.Text, TimeMS: n.Time, Status: MessageStatus(n.Status), Read: n.Read}
+	message := Message{Number: n.Number, Contact: network.FormatContact(n.Peer), Mine: n.Mine, Type: string(n.Type), Text: n.Text, TimeMS: n.Time, Status: MessageStatus(n.Status), Read: n.Read, Files: []File{}, Reactions: []Reaction{}}
+	for _, f := range n.Files {
+		message.Files = append(message.Files, File{Name: f.Name, Size: f.Size})
+	}
+	for _, r := range n.Reactions {
+		message.Reactions = append(message.Reactions, Reaction(r))
+	}
+	return message
 }
 
 func eventFrom(e client.Event) Event {

@@ -59,7 +59,7 @@ func TestCiphertextStaysUntilTheReceiptIsLost(t *testing.T) {
 	s, me, bob, now := testStore(t), testKeys(t, 1), testKeys(t, 2), time.Now()
 	const repeat = 24 * time.Hour
 	must(t, s.addFriend(bob.ID(), "Bob", now))
-	note, err := s.addText(bob.ID(), "hello", now)
+	note, err := s.addText(bob.ID(), "hello", nil, now)
 	must(t, err)
 	to := userRecord(t, bob, now)
 	seal := func(at time.Time) (outgoing, network.MsgID) {
@@ -123,7 +123,7 @@ func TestReceiptOfAnotherPersonChangesNothing(t *testing.T) {
 	s, bob, eve, now := testStore(t), testKeys(t, 2).ID(), testKeys(t, 3).ID(), time.Now()
 	must(t, s.addFriend(bob, "", now))
 	must(t, s.addFriend(eve, "", now))
-	note, err := s.addText(bob, "hello", now)
+	note, err := s.addText(bob, "hello", nil, now)
 	must(t, err)
 	if got, err := s.receive(receiptFor(eve, now, note.ID), now); err != nil || len(got.delivered) != 0 {
 		t.Errorf("%+v, %v", got, err)
@@ -136,7 +136,7 @@ func TestReceiptOfAnotherPersonChangesNothing(t *testing.T) {
 func TestMessageFailsAndIsSentAgain(t *testing.T) {
 	s, bob, now := testStore(t), testKeys(t, 2).ID(), time.Now()
 	must(t, s.addFriend(bob, "", now))
-	note, err := s.addText(bob, "hello", now)
+	note, err := s.addText(bob, "hello", nil, now)
 	must(t, err)
 	if notes, err := s.failExpired(now.Add(network.MessageTTL - time.Minute)); err != nil || len(notes) != 0 {
 		t.Fatalf("too early: %v, %v", notes, err)
