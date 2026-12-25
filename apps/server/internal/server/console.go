@@ -18,6 +18,7 @@ import (
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/internal/network/node"
 )
 
 const MaxConsoleCommandBytes = 4 * 1024
@@ -38,7 +39,11 @@ type Console struct {
 	output           io.Writer
 	info             ConsoleInfo
 	now              func() time.Time
+	network          *node.Node // nil when the network is off
 }
+
+// SetNetwork gives the console this server's part of the Sonoryx network.
+func (console *Console) SetNetwork(part *node.Node) { console.network = part }
 
 func (console *Console) SetPrivilegeNotifier(notify func(int64, uint16, uint8)) {
 	console.notifyPrivileges = notify
@@ -157,6 +162,8 @@ func (console *Console) Execute(line string) (executeErr error) {
 			return console.writeUsage("status")
 		}
 		return console.writeStatus(snapshot, now)
+	case "network":
+		return console.executeNetwork(argument)
 	case "channels":
 		if argument != "" {
 			return console.writeUsage("channels")
@@ -205,7 +212,12 @@ func (console *Console) writeHelp() error {
 		"  channels              show channel tree\n"+
 		"  channel <id|name>      show one channel\n"+
 		"  users                 show connected users\n"+
-		"  user <session-id>      show one user\n")
+		"  user <session-id>      show one user\n"+
+		"  network               show the state of the Sonoryx network\n"+
+		"  network check         ask other servers whether they can connect to this one\n"+
+		"  network users         list people who use the network through this server\n"+
+		"  network blocked       list what is blocked\n"+
+		"  network <block|unblock> <account-id|sono:contact|server-key>\n")
 	if err != nil || console.store == nil {
 		return err
 	}
