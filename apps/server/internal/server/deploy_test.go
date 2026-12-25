@@ -2,14 +2,40 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 )
+
+func TestDeployRejectsBusyPanelBeforeReadiness(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	config := runConfig(t, true)
+	config.Network.PanelAddress = busy.Addr().String()
+	dir := t.TempDir()
+	config.Files.ReadyFile = filepath.Join(dir, "ready")
+	config.Files.ActivateFile = filepath.Join(dir, "activate")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := Run(ctx, config); err == nil || !strings.Contains(err.Error(), "network panel") {
+		t.Errorf("expected a panel bind error, got %v", err)
+	}
+	for _, path := range []string{config.Files.ReadyFile, config.DatabasePath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unexpected file %s before panel bind: %v", path, err)
+		}
+	}
+}
 
 func pendingActivation(t *testing.T) (string, string, <-chan error) {
 	t.Helper()

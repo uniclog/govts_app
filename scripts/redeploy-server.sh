@@ -44,6 +44,21 @@ listener_pid() {
     | sort -u
 }
 
+check_panel_port() {
+  local old_pid="$1" listeners address owner
+  [[ "$NETWORK" == "1" && "$NETWORK_PANEL_PORT" != "0" ]] || return 0
+  listeners="$(ss -H -ltnp "sport = :$NETWORK_PANEL_PORT")" || fail "cannot check the network panel port"
+  while read -r _ _ _ address _ owner; do
+    case "$address" in
+      "127.0.0.1:$NETWORK_PANEL_PORT"|"0.0.0.0:$NETWORK_PANEL_PORT"|"*:$NETWORK_PANEL_PORT") ;;
+      *) continue ;;
+    esac
+    # The current server releases its own panel when it stops.
+    [[ -n "$old_pid" && "$owner" == *"pid=$old_pid,"* ]] && continue
+    fail "network panel port 127.0.0.1:$NETWORK_PANEL_PORT is busy; choose another -NetworkPanelPort or 0 to disable the panel"
+  done <<<"$listeners"
+}
+
 valid_server_pid() {
   local pid="$1" exe cwd
   [[ "$pid" =~ ^[0-9]+$ ]] || return 1
@@ -281,7 +296,7 @@ is_positive_integer "$MEDIA_MAX_PORT" && (( MEDIA_MAX_PORT <= 65535 )) \
   || fail "NETWORK_ROOT must be 0 or 1 and needs NETWORK=1"
 [[ "$NETWORK_PANEL_PORT" == "0" ]] || { is_positive_integer "$NETWORK_PANEL_PORT" && (( NETWORK_PANEL_PORT <= 65535 )); } \
   || fail "NETWORK_PANEL_PORT must be in range 0..65535"
-[[ "$NETWORK_PANEL_PORT" == "0" ]] || (( NETWORK_PANEL_PORT != MEDIA_PORT && NETWORK_PANEL_PORT != FILE_PORT )) \
+[[ "$NETWORK" == "0" || "$NETWORK_PANEL_PORT" == "0" ]] || (( NETWORK_PANEL_PORT != MEDIA_PORT && NETWORK_PANEL_PORT != FILE_PORT )) \
   || fail "NETWORK_PANEL_PORT must differ from the other TCP ports"
 is_positive_integer "$STOP_TIMEOUT" || fail "STOP_TIMEOUT must be positive"
 is_positive_integer "$START_TIMEOUT" || fail "START_TIMEOUT must be positive"
@@ -310,6 +325,7 @@ fi
 echo "Server config: $CONFIG"
 
 old_pid="$(current_pid)"
+check_panel_port "$old_pid"
 old_exe=""
 if [[ -n "$old_pid" ]]; then
   old_exe="$(readlink -f "/proc/$old_pid/exe" 2>/dev/null || true)"
