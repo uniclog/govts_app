@@ -1,6 +1,8 @@
 import {Call, Events} from "@wailsio/runtime";
 import {Service} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
+export type FriendsServer = {server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string};
+export type FriendsView = {available: boolean; error?: string; contact: string; online: boolean; replaced: boolean; servers: FriendsServer[]; backupMs: number};
 export type FileTask = {id: string; direction: string; target: {kind: "channel" | "direct"; id: string}; name: string; size: number; offset: number; attachmentId: string; state: string; error?: string};
 export type FileAttachment = {id: string; name: string; size: number; sha256: string; deleted: boolean};
 export type FileCapabilities = {maxFileBytes: number; chunkBytes: number; maxAttachments: number; uploadsEnabled: boolean; downloadsEnabled: boolean};
@@ -45,6 +47,8 @@ export type AdminChannelInput = {parentId: string; name: string; topic: string; 
 
 const adminCall = <T>(method: string, ...args: unknown[]): Promise<T> =>
     Call.ByName(`uniclog.io/sonoryx/apps/desktop/internal/wails.Service.${method}`, ...args) as Promise<T>;
+
+const friendsCall = adminCall;
 
 let diagnosticsInFlight = 0;
 export type RecentServer = {address: string; alias?: string; version?: string; favorite: boolean; lastVisited: number; current: boolean;
@@ -99,6 +103,17 @@ export const desktopAPI = {
     fileStageWrite: (id: string, offset: number, data: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageWrite", id, offset, data),
     fileStageFinish: (context: string, kind: string, target: string, id: string, name: string): Promise<FileTask> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageFinish", context, kind, target, id, name),
     fileStageCancel: (id: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageCancel", id),
+    friends: (): Promise<FriendsView> => friendsCall("Friends"),
+    friendsAddServer: (address: string): Promise<void> => friendsCall("FriendsAddServer", address),
+    friendsRemoveServer: (server: string): Promise<void> => friendsCall("FriendsRemoveServer", server),
+    friendsTakeOver: (): Promise<void> => friendsCall("FriendsTakeOver"),
+    friendsContact: (action: "add" | "rename" | "remove" | "block" | "unblock", contact: string, name = ""): Promise<void> => friendsCall("FriendsContact", action, contact, name),
+    // Accounts of the voice server whose contact the user has: account ID to contact.
+    friendsOnServer: (context: string): Promise<Record<string, string> | null> => friendsCall("FriendsOnServer", context),
+    friendsBackup: (password: string): Promise<boolean> => friendsCall("FriendsBackup", password),
+    friendsRestore: (password: string, replace: boolean): Promise<boolean> => friendsCall("FriendsRestore", password, replace),
+    // kind is that of friends.Event: message, status, reaction, files, contacts or state.
+    onFriendsChanged: (listener: (kind: string) => void) => Events.On("friends-changed", (event) => listener(String(event.data))),
     snapshot: () => Service.Snapshot(),
     connectionStats: () => Service.ConnectionStats(),
     eventsAfter: (sequence: string) => Service.EventsAfter(sequence),

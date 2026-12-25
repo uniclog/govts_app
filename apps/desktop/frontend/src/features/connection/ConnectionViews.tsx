@@ -8,6 +8,8 @@ import applicationIcon from "../../../../../../assets/desktop/logo.png";
 import sonoryxSymbol from "../../components/sonoryx-symbol.svg";
 import {errorCode, errorText, rawError} from "../../locales";
 import {LocaleSwitch, useLocale} from "../../locales/Locale";
+import {MessagesPane} from "../chat/MessagesPane";
+import type {Friends, Person} from "../chat/friends";
 import type {ScreenSharingState} from "../screen/ScreenShareDialog";
 
 export type Page = "channels" | "settings" | "admin";
@@ -33,7 +35,10 @@ export function rememberServerAddress(value: string) {
     catch { /* Keep the controlled input value for this session. */ }
 }
 
-export function ConnectionPage({view, error, onError, onRefresh, onClearEvents, onConnected, refreshingServers, onRefreshServers}: {
+export function ConnectionPage({view, error, onError, onRefresh, onClearEvents, onConnected, refreshingServers, onRefreshServers, friends, person, onPerson}: {
+    friends: Friends;
+    person: Person | null;
+    onPerson: (person: Person | null) => void;
     refreshingServers: boolean;
     onRefreshServers: () => void;
     view: ClientViewDTO;
@@ -50,6 +55,8 @@ export function ConnectionPage({view, error, onError, onRefresh, onClearEvents, 
     const [pending, setPending] = useState(false);
     const [remember, setRemember] = useState(shouldRememberAddress);
     const connecting = useRef(false);
+    const [tab, setTab] = useState<"servers" | "messages">(person ? "messages" : "servers");
+    const unread = friends.store?.dialogs.reduce((sum, d) => d.state === "blocked" ? sum : sum + d.unread, 0) ?? 0;
     useEffect(() => {
         let active = true;
         void desktopAPI.savedDisplayName()
@@ -119,12 +126,25 @@ export function ConnectionPage({view, error, onError, onRefresh, onClearEvents, 
         </div>
         </section>
         <aside className="connection-card connection-server-card">
+            <div className="lobby-tabs" role="tablist" aria-label={m.friends.title} onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                const next = tab === "servers" ? "messages" : "servers";
+                setTab(next); document.getElementById(`lobby-${next}-tab`)?.focus();
+            }}>
+                <button id="lobby-servers-tab" type="button" role="tab" tabIndex={tab === "servers" ? 0 : -1} aria-selected={tab === "servers"} aria-controls="lobby-servers" onClick={() => setTab("servers")}><Icon name="server"/>{m.friends.servers}</button>
+                <button id="lobby-messages-tab" type="button" role="tab" tabIndex={tab === "messages" ? 0 : -1} aria-selected={tab === "messages"} aria-controls="lobby-messages" onClick={() => { if (tab === "messages") onPerson(null); else setTab("messages"); }}><Icon name="mail"/>{m.friends.title}{unread > 0 && <span className="count-badge">{unread > 999 ? "999+" : unread}</span>}</button>
+            </div>
+            <div id="lobby-messages" className="server-shell lobby-messages" role="tabpanel" aria-labelledby="lobby-messages-tab" hidden={tab !== "messages"}>
+                <MessagesPane friends={friends} participants={[]} active={tab === "messages"} connected={false} localName={name || m.channels.you} person={person?.contact ? person : null} onPerson={onPerson}/>
+            </div>
+            <div id="lobby-servers" className="lobby-servers" role="tabpanel" aria-labelledby="lobby-servers-tab" hidden={tab !== "servers"}>
             <RecentServers view={view} expanded={true} onToggle={() => {}} standalone disabled={pending} selectedAddress={server.replace(/^srx:\/\//i, "").trim()}
                 refreshingServers={refreshingServers} onRefreshServers={onRefreshServers}
                 onSelect={selectServer} onReconnect={connect} onError={onError}/>
             <div className="connection-server-guide">
                 <p>{m.connection.serverGuideHint}</p>
                 <button type="button" disabled title={m.connection.serverGuideSoon}><Icon name="server"/>{m.connection.serverGuide}</button>
+            </div>
             </div>
         </aside>
     </div></div>;

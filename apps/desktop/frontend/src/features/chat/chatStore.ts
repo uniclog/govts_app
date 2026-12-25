@@ -11,6 +11,9 @@ export type Conversation = {
     // Pinned message IDs, the latest pin first.
     pinned: string[];
 };
+// The chat context of messages with friends. They are on this computer, so
+// nothing is paced, and Go tells about every change.
+export const friendsContext = "friends";
 const keyOf = (t: ChatTarget) => `${t.kind}:${t.id}`;
 const compare = (a: string, b: string) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0;
 const maxID = (a: string, b: string) => compare(a, b) > 0 ? a : b;
@@ -39,6 +42,7 @@ export const chatError = (e: unknown) => (e instanceof Error ? e.message : Strin
 export class ChatStore {
     readonly context: string;
     readonly userId: string;
+    readonly local: boolean;
     dialogs: ChatDialogDTO[] = [];
     dialogError = "";
     dialogHasMore = false;
@@ -120,7 +124,8 @@ export class ChatStore {
     }
 
     constructor(context: string, userId: string) {
-        this.context = context; this.userId = userId;
+        this.context = context; this.userId = userId; this.local = context === friendsContext;
+        this.pinsSupported = !this.local;
         try {
             const saved = JSON.parse(localStorage.getItem(`sonoryx.updateDrafts:${context}`) ?? "{}");
             if (saved && typeof saved === "object") for (const [key,text] of Object.entries(saved).slice(0,32)) {
@@ -143,7 +148,7 @@ export class ChatStore {
         if (connected === this.connected) return;
         this.connected = connected; this.epoch++; this.lifecycle.abort(); this.lifecycle = new AbortController();
         if (!connected) this.readQueue.clear();
-        else {this.pinsSupported = true; for (const key of this.conversations.keys()) this.pinsStale.add(key);}
+        else {this.pinsSupported = !this.local; for (const key of this.conversations.keys()) this.pinsStale.add(key);}
         this.nextSyncAt = 0;
     }
     invalidate() { this.nextSyncAt = Math.min(this.nextSyncAt, Date.now() + 3000); }
@@ -155,7 +160,7 @@ export class ChatStore {
             this.changeTimer = 0;
             this.lastChangeSyncAt = Date.now();
             void this.reconcile(true);
-        }, Math.max(100, this.lastChangeSyncAt + 2000 - Date.now()));
+        }, this.local ? 50 : Math.max(100, this.lastChangeSyncAt + 2000 - Date.now()));
     }
     watch(target: ChatTarget) {
         const key = keyOf(target), entry = this.watched.get(key);
@@ -184,7 +189,7 @@ export class ChatStore {
             return;
         }
         // A steady stream of changes must not starve the cycle, so a due one joins in.
-        const due = Date.now() >= this.nextSyncAt;
+        const due = this.local || Date.now() >= this.nextSyncAt;
         if (!conversationsOnly && !due) return;
         this.scheduled = true;
         const epoch = this.epoch;
@@ -252,7 +257,7 @@ export class ChatStore {
             check();
             // The pause answers the read limit; messages and reactions have their own budgets.
             if (!userAction && Date.now() < this.pausedUntil) throw new Error(errorCode("chat-rate-limit"));
-            const delay = Math.max(0, (reaction ? this.lastReactionAt : this.lastRequestAt) + 1000 - Date.now());
+            const delay = this.local ? 0 : Math.max(0, (reaction ? this.lastReactionAt : this.lastRequestAt) + 1000 - Date.now());
             if (delay) await new Promise<void>((resolve, reject) => {
                 const aborted = () => { window.clearTimeout(timer); reject(new Error(errorCode("chat-session-ended"))); };
                 const timer = window.setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, delay);
@@ -388,9 +393,10 @@ export class ChatStore {
         const state = () => JSON.stringify([this.dialogs, this.dialogError, this.dialogHasMore, this.dialogsLoaded]);
         let before = state();
         try {
-            const result = new Map<string, ChatDialogDTO>(this.dialogs.map((d) => [d.userId, d]));
             const cursor = more || this.dialogHasMore ? this.dialogCursor : "0";
             const page = await this.request("dialogs", undefined, {cursor});
+            // Friends come whole, so a removed one leaves the list.
+            const result = new Map<string, ChatDialogDTO>(this.local ? [] : this.dialogs.map((d) => [d.userId, d]));
             for (const d of page.dialogs ?? []) result.set(d.userId, d);
             this.dialogHasMore = page.hasMore;
             this.dialogCursor = page.cursor;
@@ -493,6 +499,14 @@ export class ChatStore {
             c.error = "";
         } catch (e) {if (!this.disposed) c.error = chatError(e);}
         finally {this.notify(); this.invalidate();}
+    }
+
+    // Tries a failed message to a friend once more.
+    async resend(target: ChatTarget, id: string) {
+        const c = this.conversation(target);
+        try { this.merge(c, await this.request("resend", target, {cursor: id})); c.error = ""; }
+        catch (e) { if (!this.disposed) c.error = chatError(e); }
+        finally { this.notify(); }
     }
 
     async react(target: ChatTarget, id: string, emoji: string) {
@@ -651,4 +665,21 @@ export class ChatStore {
             } finally { this.reading.delete(key); }
         }
     }
+}
+
+type Row = {key: string; message: ChatMessageDTO; past: boolean};
+// Joins two histories by time and keeps the order of each. Messages of the second wait
+// until the first is loaded back to their time, or they would jump when it is.
+export function mergeRows(c: Conversation, past?: Conversation): Row[] {
+    const own = c.messages.map((message) => ({key: message.id, message, past: false}));
+    if (!past?.messages.length || !c.loaded) return own;
+    const from = c.hasOlder ? c.messages[0]?.sentAtMs ?? 0 : 0;
+    const rows: Row[] = [];
+    let next = 0;
+    for (const message of past.messages) {
+        if (message.sentAtMs < from) continue;
+        while (next < own.length && own[next].message.sentAtMs <= message.sentAtMs) rows.push(own[next++]);
+        rows.push({key: `past-${message.id}`, message, past: true});
+    }
+    return [...rows, ...own.slice(next)];
 }

@@ -1,16 +1,20 @@
-import {memo, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState} from "react";
+import {memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon} from "../../components/Icon";
 import {avatarStyle} from "../../components/avatar";
 import {errorText} from "../../locales";
 import {useLocale} from "../../locales/Locale";
 import {chatLinkParts, openConfirmedLink, safeChatText} from "./chatLinks";
-import {ChatStore, type ChatTarget} from "./chatStore";
+import {ChatStore, mergeRows, type ChatTarget} from "./chatStore";
 import {desktopAPI, type ChatMessageDTO, type FileCapabilities} from "../../api";
 import {AttachmentCard, stageFiles, TransferQueue, useTransfers} from "./files";
 import {EMOJI_GROUPS, isEmojiOnly, REACTION_EMOJI} from "./emoji";
 import {EmojiPopover} from "./EmojiPopover";
 import {PinnedMessages} from "./PinnedMessages";
+import {friendsContext} from "./chatStore";
+import {isContact} from "./friends";
+import {InviteCard} from "./InviteCard";
+import {MessageStatus} from "./MessageStatus";
 
 function ignoreMiddleClick(event: {button: number; preventDefault: () => void}) {
     if (event.button === 1) event.preventDefault();
@@ -37,9 +41,9 @@ const textEncoder = new TextEncoder();
 const fullDate = (at: number, lang: string) => new Date(at).toLocaleString(lang, {day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"});
 
 // The panel re-renders on every keystroke; a row only when its own props change.
-const ChatMessageRow = memo(function ChatMessageRow({message, own, active, connected, context, menuOpen, pinned, canPin, highlighted, onReact, onPin, onOpenMenu, onOpenReactions, onCopy}: {
-    message: ChatMessageDTO; own: boolean; active: boolean; connected: boolean; context: string; menuOpen: boolean; pinned: boolean; canPin: boolean; highlighted: boolean;
-    onReact: (id: string, emoji: string) => void; onPin: (id: string) => void; onOpenMenu: (id: string, button: HTMLElement) => void; onOpenReactions: (id: string, row: HTMLElement, point: {x: number; y: number}) => void; onCopy: (text: string) => Promise<boolean>;
+const ChatMessageRow = memo(function ChatMessageRow({rowId, message, own, active, connected, context, menuOpen, pinned, canPin, highlighted, onReact, onPin, onOpenMenu, onOpenReactions, onCopy, onResend}: {
+    rowId: string; message: ChatMessageDTO; own: boolean; active: boolean; connected: boolean; context: string; menuOpen: boolean; pinned: boolean; canPin: boolean; highlighted: boolean;
+    onReact: (id: string, emoji: string) => void; onPin: (id: string) => void; onResend?: (id: string) => void; onOpenMenu?: (id: string, button: HTMLElement) => void; onOpenReactions?: (id: string, row: HTMLElement, point: {x: number; y: number}) => void; onCopy: (text: string) => Promise<boolean>;
 }) {
     const {m, htmlLang} = useLocale();
     const [copied, setCopied] = useState(false);
@@ -49,17 +53,20 @@ const ChatMessageRow = memo(function ChatMessageRow({message, own, active, conne
         return () => window.clearTimeout(timer);
     }, [copied]);
     const canCopy = !message.deleted && !!message.text.trim();
-    const hasMenu = own && !message.deleted, hasPin = canPin && !message.deleted;
-    return <article data-message-id={message.id} className={`chat-message ${own ? "own" : ""}${message.deleted ? " is-deleted" : ""}${highlighted ? " is-highlighted" : ""}`} onContextMenu={(event) => {
+    const invite = !message.deleted && isContact(message.text);
+    const hasMenu = !!onOpenMenu && own && !message.deleted, hasPin = canPin && !message.deleted;
+    return <article data-message-id={rowId} className={`chat-message ${own ? "own" : ""}${message.deleted ? " is-deleted" : ""}${highlighted ? " is-highlighted" : ""}`} onContextMenu={(event) => {
         // React also bubbles this from portals, such as the photo viewer with its own menu.
-        if (message.deleted || !connected || !event.currentTarget.contains(event.target as Node)) return;
+        if (message.deleted || !connected || !onOpenReactions || !event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
         onOpenReactions(message.id, event.currentTarget, {x: event.clientX, y: event.clientY});
     }}>
         <span className="chat-author-avatar" style={avatarStyle(message.senderName)} aria-hidden="true">{message.senderName.slice(0, 1).toUpperCase()}</span>
         <div className="chat-message-body">
-            <div className="chat-message-meta"><strong className="chat-message-author">{message.senderName}</strong><time title={fullDate(message.sentAtMs, htmlLang)} dateTime={new Date(message.sentAtMs).toISOString()}>{new Date(message.sentAtMs).toLocaleTimeString(htmlLang, {hour: "2-digit", minute: "2-digit"})}</time>{message.deleted && <span className="chat-message-deleted">{m.chat.deleted}</span>}{pinned && !message.deleted && <span className="chat-message-pin" title={m.chat.pinned} aria-label={m.chat.pinned}><Icon name="pin"/></span>}</div>
-            {!message.deleted && message.text && <div className={`chat-message-text${!message.attachmentIds?.length && isEmojiOnly(message.text) ? " chat-emoji is-emoji-only" : ""}`}><ChatMessageText text={message.text}/></div>}
+            <div className="chat-message-meta"><strong className="chat-message-author">{message.senderName}</strong><time title={fullDate(message.sentAtMs, htmlLang)} dateTime={new Date(message.sentAtMs).toISOString()}>{new Date(message.sentAtMs).toLocaleTimeString(htmlLang, {hour: "2-digit", minute: "2-digit"})}</time>{message.status && !message.deleted && <MessageStatus status={message.status} onResend={onResend && (() => onResend(message.id))}/>}{message.deleted && <span className="chat-message-deleted">{m.chat.deleted}</span>}{pinned && !message.deleted && <span className="chat-message-pin" title={m.chat.pinned} aria-label={m.chat.pinned}><Icon name="pin"/></span>}</div>
+            {invite && active && <InviteCard message={message} own={own} context={context}/>}
+            {message.unknown && !message.deleted && <div className="chat-message-text"><em>{m.friends.unknown}</em></div>}
+            {!message.deleted && !invite && message.text && <div className={`chat-message-text${!message.attachmentIds?.length && isEmojiOnly(message.text) ? " chat-emoji is-emoji-only" : ""}`}><ChatMessageText text={message.text}/></div>}
             {active && !message.deleted && message.attachmentIds?.map((id) => <AttachmentCard key={id} context={context} id={id}/>)}
             {!message.deleted && !!message.reactions?.length && <div className="chat-reactions" role="group" aria-label={m.chat.reactions}>
                 {message.reactions.map((reaction) => <button key={reaction.emoji} className={`chat-reaction${reaction.mine ? " is-mine" : ""}`} type="button" aria-pressed={reaction.mine} disabled={!connected} aria-label={m.chat.reactionLabel(reaction.emoji, reaction.count)} title={m.chat.reactionLabel(reaction.emoji, reaction.count)} onClick={() => onReact(message.id, reaction.emoji)}><span className="chat-emoji" aria-hidden="true">{reaction.emoji}</span><span aria-hidden="true">{reaction.count}</span></button>)}
@@ -73,10 +80,15 @@ const ChatMessageRow = memo(function ChatMessageRow({message, own, active, conne
     </article>;
 });
 
-export function ChatPanel({store, target, title, active, connected, online, localName, onBack}: {
+export function ChatPanel({store, target, title, active, connected, online, localName, onBack, earlier, actions, footer}: {
     store: ChatStore; target: ChatTarget; title: string; active: boolean; connected: boolean; online?: boolean; localName: string;
     // Shown as a back arrow in a direct conversation opened from the list.
     onBack?: () => void;
+    // The conversation with the same person on the voice server, shown as one with this one.
+    earlier?: {store: ChatStore; target: ChatTarget};
+    actions?: ReactNode;
+    // Takes the place of the composer.
+    footer?: ReactNode;
 }) {
     const {m, htmlLang} = useLocale();
     const tasks = useTransfers(store.context, connected, active);
@@ -113,7 +125,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         if (!caps?.uploadsEnabled || staging) return;
         if (uploads.length + files.length > caps.maxAttachments) {setFileError(m.files.limit); return;}
         setStaging(true); setFileError("");
-        try {await stageFiles(store.context, target, files, caps.maxFileBytes);} catch(e) {setFileError(String(e));} finally {setStaging(false);}
+        try {await stageFiles(store.context, target, files, caps.maxFileBytes);} catch(e) {setFileError(errorText(e, m));} finally {setStaging(false);}
     };
     const messageDate = (at: number) => fullDate(at, htmlLang);
     const [, refresh] = useReducer((n: number) => n + 1, 0);
@@ -127,6 +139,16 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     const [visible, setVisible] = useState(document.visibilityState === "visible");
     useEffect(() => store.subscribe(refresh), [store]);
     useEffect(() => store.subscribeContent(refresh), [store]);
+    useEffect(() => {
+        if (!earlier) return;
+        const offs = [earlier.store.subscribe(refresh), earlier.store.subscribeContent(refresh)];
+        return () => { for (const off of offs) off(); };
+    }, [earlier]);
+    useEffect(() => {
+        if (earlier && active && visible) return earlier.store.watch(earlier.target);
+    }, [earlier, active, visible]);
+    const reactEarlier = useCallback((id: string, emoji: string) => { if (earlier) void earlier.store.react(earlier.target, id, emoji); }, [earlier]);
+    const resendMessage = useCallback((id: string) => void store.resend({kind: target.kind, id: target.id}, id), [store, target.kind, target.id]);
     const pinMessage = useCallback((id: string) => void store.pin({kind: target.kind, id: target.id}, id), [store, target.kind, target.id]);
     const reactToMessage = useCallback((id: string, emoji: string) => void store.react({kind: target.kind, id: target.id}, id, emoji), [store, target.kind, target.id]);
     const openMessageMenu = useCallback((id: string, button: HTMLElement) => {
@@ -144,6 +166,10 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         return () => document.removeEventListener("visibilitychange", changed);
     }, []);
     const c = store.conversation(target);
+    const past = earlier?.store.conversation(earlier.target);
+    const rows = mergeRows(c, past);
+    const hasOlder = c.hasOlder || !!past?.hasOlder, loading = c.loading || !!past?.loading;
+    const pastPending = !!past && !past.loaded && !past.error;
     const pins = store.pinsSupported ? c.pinned : [];
     const pinnedIds = new Set(pins);
     const canPin = connected && store.pinsSupported;
@@ -195,7 +221,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         observer.observe(input);
         return () => observer.disconnect();
     }, [c.draft, active]);
-    const lastID = c.messages[c.messages.length - 1]?.id;
+    const firstID = rows[0]?.key, lastID = rows[rows.length - 1]?.key;
     useLayoutEffect(() => {
         const node = history.current;
         const content = historyContent.current;
@@ -215,7 +241,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     }, [store, target.kind, target.id, active, connected, visible]);
     useLayoutEffect(() => {
         if (!active || !history.current) return;
-        if (previousHeight.current !== null && c.loading) return;
+        if (previousHeight.current !== null && loading) return;
         if (previousHeight.current !== null) {
             const anchor = previousAnchor.current;
             const node = anchor ? history.current.querySelector<HTMLElement>(`[data-message-id="${anchor.id}"]`) : null;
@@ -224,7 +250,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
             previousAnchor.current = null;
         } else if (atBottom.current) history.current.scrollTop = history.current.scrollHeight;
         else setNewMessages(true);
-    }, [lastID, c.messages[0]?.id, c.messages.length, c.pending.length, active]);
+    }, [lastID, firstID, rows.length, c.pending.length, active]);
     // Runs after the scroll effect above, so a revealed message wins over following the end.
     useLayoutEffect(() => {
         const id = revealing.current, node = history.current;
@@ -237,6 +263,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         setNewMessages(false);
         setHighlighted(id);
     });
+    const markRead = () => { void store.markRead(target); if (earlier) void earlier.store.markRead(earlier.target); };
     const pinUnavailable = m.chat.pinUnavailable;
     const revealMessage = useCallback(async (id: string) => {
         setMessageError("");
@@ -251,33 +278,35 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         refresh();
     }, [store, target, pinUnavailable]);
     useEffect(() => {
-        if (active && connected && visible && atBottom.current) void store.markRead(target);
-    }, [lastID, c.loading, active, connected, visible, store, target.id, target.kind]);
+        if (active && connected && visible && atBottom.current) markRead();
+    }, [lastID, loading, active, connected, visible, store, target.id, target.kind, earlier]);
     const bytes = textEncoder.encode(c.draft).length;
     const valid = (c.draft.trim().length > 0 || ready.length > 0) && bytes <= 1000 && !c.draft.includes("\0") && ready.length === uploads.length && ready.length <= 4 && !staging;
     const send = () => { if (!connected || !valid) return; setEmojiPanel(undefined); void store.send(target, c.draft, undefined, ready.map((t) => t.attachmentId)); };
     const older = async () => {
-        if (c.loading) return;
-        const first = c.messages[0]?.id, last = c.messages[c.messages.length - 1]?.id;
+        if (loading) return;
         previousHeight.current = history.current?.scrollHeight ?? null;
         const top = history.current?.getBoundingClientRect().top ?? 0;
         const anchor = [...(history.current?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [])].find((node) => node.getBoundingClientRect().bottom > top);
         previousAnchor.current = anchor ? {id: anchor.dataset.messageId!, top: anchor.getBoundingClientRect().top} : null;
-        await store.sync(target, true);
+        // Messages of the friend come first: older ones of the server show under them.
+        if (c.hasOlder || !earlier) await store.sync(target, true);
+        else await earlier.store.sync(earlier.target, true);
+        const now = mergeRows(c, past);
         // A failed/no-op load must not affect the next incoming message's scroll.
-        if (first === c.messages[0]?.id && last === c.messages[c.messages.length - 1]?.id) {
+        if (firstID === now[0]?.key && lastID === now[now.length - 1]?.key) {
             previousHeight.current = null; previousAnchor.current = null;
         }
         refresh();
     };
-    const canDropFiles = connected && !!caps?.uploadsEnabled;
+    const canDropFiles = !footer && connected && !!caps?.uploadsEnabled;
     return <section className="chat-panel" aria-label={title}
         data-file-drop-target={canDropFiles ? "" : undefined} data-drop-hint={m.files.dropHint}
         onDragLeave={(e) => {if (!e.currentTarget.contains(e.relatedTarget as Node | null)) e.currentTarget.classList.remove("file-drop-target-active");}}
         onDragOver={(e) => {if (canDropFiles && e.dataTransfer.types.includes("Files")) e.preventDefault();}}
         onDrop={(e) => {e.preventDefault(); if (canDropFiles) void addFiles([...e.dataTransfer.files]);}}
-        onPaste={(e) => {const files = [...e.clipboardData.files]; if(files.length && caps && connected) {e.preventDefault(); void addFiles(files);}}}>
-        {target.kind === "direct" && <header className="chat-heading">{onBack && <button className="chat-back" type="button" aria-label={m.channels.backToDialogs} title={m.channels.backToDialogs} onClick={onBack}><Icon name="arrowLeft"/></button>}<strong title={title}>{title}</strong><span>{online ? m.chat.online : m.chat.offline}</span></header>}
+        onPaste={(e) => {const files = [...e.clipboardData.files]; if(files.length && caps && canDropFiles) {e.preventDefault(); void addFiles(files);}}}>
+        {target.kind === "direct" && <header className="chat-heading">{onBack && <button className="chat-back" type="button" aria-label={m.channels.backToDialogs} title={m.channels.backToDialogs} onClick={onBack}><Icon name="arrowLeft"/></button>}<strong title={title}>{title}</strong>{online !== undefined && <span>{online ? m.chat.online : m.chat.offline}</span>}{actions}</header>}
         {active && <PinnedMessages store={store} target={target} pinned={pins} connected={connected} onReveal={(id) => void revealMessage(id)} onCopy={copyMessage}/>}
         {c.error && <div className="chat-error" role="alert">{errorText(c.error, m)}<button onClick={() => void store.sync(target)} disabled={!connected || c.loading}>{m.chat.retry}</button></div>}
         {messageError && <div className="chat-error" role="alert">{messageError}</div>}
@@ -287,15 +316,15 @@ export function ChatPanel({store, target, title, active, connected, online, loca
             atBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
             if (atBottom.current) {
                 setNewMessages(false);
-                if (active && connected && visible) void store.markRead(target);
+                if (active && connected && visible) markRead();
             }
-            if (active && connected && node.scrollTop < 20 && node.scrollHeight > node.clientHeight && c.hasOlder && !c.loading) void older();
+            if (active && connected && node.scrollTop < 20 && node.scrollHeight > node.clientHeight && hasOlder && !loading) void older();
         }}>
             <div ref={historyContent} className="chat-history-content">
-            {c.hasOlder && <button className="chat-older" disabled={!connected || c.loading} onClick={() => void older()}>{m.chat.older}</button>}
+            {hasOlder && <button className="chat-older" disabled={!connected || loading} onClick={() => void older()}>{m.chat.older}</button>}
             {!c.loaded && <div className="chat-placeholder"><Icon name="chat"/><p>{c.loading ? m.chat.loading : connected ? m.chat.openToLoad : m.chat.waiting}</p></div>}
-            {c.loaded && !c.messages.length && !c.pending.length && <div className="chat-placeholder">{m.chat.empty}</div>}
-            {c.messages.map((message) => <ChatMessageRow key={message.id} message={message} own={message.senderId === store.userId} active={active} connected={connected} context={store.context} menuOpen={menu?.id === message.id} pinned={pinnedIds.has(message.id)} canPin={canPin} highlighted={highlighted === message.id} onReact={reactToMessage} onPin={pinMessage} onOpenMenu={openMessageMenu} onOpenReactions={openReactionPanel} onCopy={copyMessage}/>)}
+            {c.loaded && !rows.length && !pastPending && !c.pending.length && <div className="chat-placeholder">{m.chat.empty}</div>}
+            {rows.map(({key, message, past}) => past && earlier ? <ChatMessageRow key={key} rowId={key} message={message} own={message.senderId === earlier.store.userId} active={active} connected={connected} context={earlier.store.context} menuOpen={false} pinned={false} canPin={false} highlighted={false} onReact={reactEarlier} onPin={pinMessage} onCopy={copyMessage}/> : <ChatMessageRow key={key} rowId={key} message={message} onResend={message.status === "failed" ? resendMessage : undefined} own={message.senderId === store.userId} active={active} connected={connected} context={store.context} menuOpen={menu?.id === message.id} pinned={pinnedIds.has(message.id)} canPin={canPin} highlighted={highlighted === message.id} onReact={reactToMessage} onPin={pinMessage} onOpenMenu={openMessageMenu} onOpenReactions={openReactionPanel} onCopy={copyMessage}/>)}
             {c.pending.map((p) => <article key={p.clientId} className="chat-message own pending">
                 <time dateTime={new Date(p.sentAtMS).toISOString()}>{messageDate(p.sentAtMS)}</time>{" "}<strong>{localName}</strong>{": "}<ChatMessageText text={p.text}/>{" "}
                 {p.attachmentIds?.length ? <span>📎 {p.attachmentIds.length}</span> : null}
@@ -310,12 +339,12 @@ export function ChatPanel({store, target, title, active, connected, online, loca
             atBottom.current = true; setNewMessages(false);
             if (active && connected && visible) void store.markRead(target);
         }}>{m.chat.jump}</button>}
-        <div className="chat-compose-area">
+        {footer ?? <div className="chat-compose-area">
         {active && <TransferQueue context={store.context} tasks={tasks.filter((task) => task.direction !== "upload" || !pendingFiles.has(task.attachmentId))} report={setFileError}/>}
         {staging && <small className="chat-file-staging" role="status">{m.files.preparing}</small>}
         {fileError && <div className="chat-error" role="alert">{fileError}</div>}
         <div className={`chat-composer${caps?.uploadsEnabled ? " has-attachments" : ""}`}>
-            {caps?.uploadsEnabled && <button className="chat-attach-button" type="button" aria-label={m.files.attach} title={`${m.files.attach}\n${m.files.originalMetadata}`} disabled={!connected || staging || uploads.length >= caps.maxAttachments} onClick={() => {setFileError(""); void desktopAPI.filePick(store.context, target.kind, target.id).catch((e) => setFileError(String(e)));}}><Icon name="attachment"/></button>}
+            {caps?.uploadsEnabled && <button className="chat-attach-button" type="button" aria-label={m.files.attach} title={`${m.files.attach}\n${m.files.originalMetadata}`} disabled={!connected || staging || uploads.length >= caps.maxAttachments} onClick={() => {setFileError(""); void desktopAPI.filePick(store.context, target.kind, target.id).catch((e) => setFileError(errorText(e, m)));}}><Icon name="attachment"/></button>}
             <div className={`chat-input${bytes >= 800 ? " has-counter" : ""}`}>
             <textarea ref={composer} rows={1} maxLength={1000} aria-label={m.chat.message} title={m.chat.composerHint} value={c.draft}
                 onChange={(event) => store.setDraft(target, event.target.value)}
@@ -330,7 +359,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
             </div>
             <button className="chat-send-button" disabled={!connected || !valid} type="button" title={m.chat.send} aria-label={m.chat.send} onClick={send}><Icon name="send"/></button>
         </div>
-        </div>
+        </div>}
         {emojiPanel && !emojiPanel.messageId && active && <EmojiPopover anchor={emojiPanel.anchor} label={m.chat.emoji} className="is-composer" closeOnScroll={false} onClose={closeEmojiPanel}>
             {EMOJI_GROUPS.map((group) => <section key={group.id} className="chat-emoji-group" aria-label={m.chat.emojiGroups[group.id]}>
                 <h4>{m.chat.emojiGroups[group.id]}</h4>
@@ -354,7 +383,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
             if (event.key === "Escape" || event.key === "Tab") {event.preventDefault(); setMenu(undefined); menuOrigin.current?.focus();}
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {event.preventDefault(); const buttons = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])]; const current = buttons.indexOf(document.activeElement as HTMLButtonElement); buttons[(current + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();}
         }}>
-            {menuMessage.senderId === store.userId && <button className="is-danger" type="button" role="menuitem" disabled={!connected} onClick={() => {void store.remove(target, menu.id); setMenu(undefined); menuOrigin.current?.focus();}}>{m.chat.deleteMessage}</button>}
+            {menuMessage.senderId === store.userId && <button className="is-danger" type="button" role="menuitem" disabled={!connected} onClick={() => {void store.remove(target, menu.id); setMenu(undefined); menuOrigin.current?.focus();}}>{store.context === friendsContext ? m.friends.deleteHere : m.chat.deleteMessage}</button>}
         </div>, document.body)}
     </section>;
 }

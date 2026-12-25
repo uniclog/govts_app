@@ -619,3 +619,66 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .connection-cancel { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 14px; border: 1px solid var(--danger-line); border-radius: 10px; color: var(--danger-text); background: var(--danger-soft); font-size: .75rem; cursor: pointer; }
 .connection-cancel:hover:not(:disabled) { border-color: var(--danger); }
 .connection-cancel:disabled { opacity: .6; cursor: wait; }
+
+/* Friends: one list and one chat before joining a server and on it. */
+.dialog-tools { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 6px; }
+.dialog-tools:empty { display: none; }
+.dialog-tools .dialog-search { flex: 1; }
+.friend-tool { display: grid; flex: 0 0 32px; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; color: var(--muted); background: var(--window); cursor: pointer; }
+.friend-tool:hover { color: var(--text); background: var(--card-strong); }
+.friend-tool svg { width: 15px; height: 15px; }
+.dialog-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog-side { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 3px; color: var(--muted); font-size: .625rem; }
+.message-status { display: inline-grid; place-items: center; width: 13px; height: 13px; padding: 0; border: 0; color: var(--muted); background: none; }
+.message-status svg { width: 13px; height: 13px; }
+.message-status.is-delivered { color: var(--accent-blue); }
+.message-status.is-failed { color: var(--danger, #d64545); }
+button.message-status { cursor: pointer; }
+.chat-message-meta .message-status { align-self: center; }
+.friend-button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 12px; border: 0; border-radius: 9px; color: var(--text); background: var(--card-strong); font-size: .75rem; font-weight: 600; cursor: pointer; }
+.friend-button:hover:not(:disabled) { filter: brightness(1.05); }
+.friend-button:disabled { opacity: .55; cursor: default; }
+.friend-button.is-primary { color: var(--on-accent, var(--text)); background: var(--accent-blue); }
+.friend-button.is-danger { color: var(--danger, #d64545); }
+.friend-button svg { width: 14px; height: 14px; }
+.friend-notice, .friend-choice, .friend-request, .invite-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border-radius: 12px; background: var(--window); font-size: .75rem; line-height: 1.45; }
+.friend-choice { overflow-y: auto; }
+.friend-choice h3 { margin: 0; font-size: .8125rem; }
+.friend-choice p, .friends-dialog section p { margin: 0; color: var(--muted); }
+.friend-request { flex: 0 0 auto; margin-top: 8px; }
+.friend-request small { color: var(--muted); }
+.friend-request div { display: flex; flex-wrap: wrap; gap: 6px; }
+.invite-card { flex-flow: row wrap; align-items: center; margin-top: 3px; padding: 8px 10px; }
+.invite-card > svg { width: 16px; height: 16px; color: var(--accent-blue); }
+.invite-card > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.friend-servers { display: grid; gap: 6px; width: 100%; }
+.friend-server { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--card); text-align: left; }
+button.friend-server { cursor: pointer; }
+button.friend-server:hover:not(:disabled) { border-color: var(--accent-blue); }
+.friend-server > svg { flex: 0 0 16px; width: 16px; height: 16px; color: var(--muted); }
+.friend-server > span { display: grid; flex: 1; min-width: 0; }
+.friend-server strong { overflow: hidden; font-size: .75rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.friend-server small { color: var(--muted); font-size: .6875rem; }
+.friend-error { margin: 0; color: var(--danger, #d64545) !important; font-size: .75rem; }
+.screen-share-dialog.friends-dialog { width: min(480px, calc(100vw - 32px)); }
+.friends-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.friends-dialog header h2 { margin: 0; }
+.friends-dialog section { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: .75rem; }
+.friends-dialog section h3 { margin: 0; font-size: .8125rem; }
+.friends-dialog section > .friend-button { justify-self: start; }
+.screen-share-dialog.friends-dialog input[type="text"] { padding: 0 11px; }
+.friends-dialog input[type="password"] { min-width: 0; min-height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--window); }
+.friend-form { display: grid; gap: 8px; }
+.link-confirm .friend-form input { min-height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--window); }
+.link-confirm .friend-form p { margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+.friend-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.friend-line input:not([type="checkbox"]), .friend-line code { flex: 1; min-width: 0; }
+.friend-line code { padding: 8px 10px; border-radius: 9px; background: var(--window); font-size: .6875rem; line-height: 1.45; overflow-wrap: anywhere; user-select: all; }
+.friend-line label { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+.lobby-tabs { display: grid; flex: 0 0 auto; grid-template-columns: 1fr 1fr; gap: 3px; padding: 4px; border-radius: 12px; background: var(--window); }
+.lobby-tabs button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 30px; border: 0; border-radius: 9px; color: var(--muted); background: transparent; font-size: .75rem; font-weight: 600; cursor: pointer; }
+.lobby-tabs button[aria-selected="true"] { color: var(--text); background: var(--card-strong); }
+.lobby-tabs svg { width: 14px; height: 14px; }
+.lobby-tabs .count-badge { min-width: 16px; height: 16px; padding: 0 4px; color: var(--on-accent, var(--text)); background: var(--accent-blue); }
+.lobby-servers, .lobby-messages { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
+.lobby-servers[hidden], .lobby-messages[hidden] { display: none; }

@@ -26,6 +26,7 @@ type Service struct {
 	audio *nativeaudio.Controller
 	preferences
 	connectionState
+	friendsState
 	// audioSwitchMu orders microphone and speaker clicks with their cues.
 	audioSwitchMu     sync.Mutex
 	hotkeyKeys        map[string]string

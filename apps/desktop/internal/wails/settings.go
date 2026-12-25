@@ -20,6 +20,8 @@ import (
 type preferences struct {
 	sdk      *sdk.Client
 	settings sdkhost.SettingsStore
+	// fileProxy sends requests to the file server of the voice server.
+	fileProxy sdkhost.FileProxy
 	// settingsMu guards the fields below and the hotkey preferences.
 	settingsMu  sync.RWMutex
 	theme       string
@@ -32,6 +34,7 @@ type preferences struct {
 func Attach(s *Service, host *sdkhost.Host) error {
 	s.sdk = host.Client.(*sdk.Client)
 	s.settings = host.Settings
+	s.fileProxy = host.Files
 	settings, err := host.Settings.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

@@ -39,6 +39,11 @@ type ChatMessageDTO struct {
 	SenderName    string            `json:"senderName"`
 	Text          string            `json:"text"`
 	SentAtMS      int64             `json:"sentAtMs"`
+	// Status is that of the user's own message to a friend: "waiting", "sent",
+	// "delivered" or "failed".
+	Status string `json:"status,omitempty"`
+	// Unknown marks a message of a newer version.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 type ChatDialogDTO struct {
@@ -47,6 +52,9 @@ type ChatDialogDTO struct {
 	LatestID    string `json:"latestId"`
 	ReadID      string `json:"readId"`
 	Unread      uint32 `json:"unread"`
+	// State ("friend", "request" or "blocked") and Last belong to friends.
+	State string          `json:"state,omitempty"`
+	Last  *ChatMessageDTO `json:"last,omitempty"`
 }
 
 type ChatPageDTO struct {
@@ -65,6 +73,9 @@ type ChatPageDTO struct {
 // Chat runs one chat operation through the SDK. request.Context makes it
 // fail once the server or account changed since the frontend rendered it.
 func (s *Service) Chat(request ChatRequestDTO) (ChatPageDTO, error) {
+	if request.Context == friendsContext {
+		return s.friendsChat(request)
+	}
 	r := chat.Request{Operation: chat.Operation(request.Operation), Forward: request.Forward, ClientID: request.ClientID, Text: request.Text, Context: request.Context}
 	if r.Context == "" {
 		return ChatPageDTO{}, errors.New("missing chat context")
