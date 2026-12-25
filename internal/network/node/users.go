@@ -29,6 +29,8 @@ const (
 	maxMailPerSource = 100
 	// mailWindow is how many messages a client may leave unconfirmed.
 	mailWindow = 20
+	// Leave room for replies and status updates alongside the mail window.
+	userQueueSize = 64
 
 	sendsPerMinute    = 30
 	resolvesPerMinute = 30
@@ -82,7 +84,7 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 		conn.Close("handshake failed")
 		return
 	}
-	s := &session{key: key, conn: conn, queue: make(chan outgoingFrame, queueSize), unacked: map[network.MsgID]bool{}}
+	s := &session{key: key, conn: conn, queue: make(chan outgoingFrame, userQueueSize), unacked: map[network.MsgID]bool{}}
 	s.ctx, s.cancel = context.WithCancelCause(n.ctx)
 	defer s.cancel(nil)
 	n.mu.Lock()

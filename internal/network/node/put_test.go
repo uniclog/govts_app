@@ -179,6 +179,58 @@ func TestForgedAnswerIsNotBelieved(t *testing.T) {
 	}
 }
 
+func TestSlowClientRecoversMailAfterQueueOverflow(t *testing.T) {
+	n := mailNode(t, 1)
+	user := openFor(t, n, 9)
+	var ids []network.MsgID
+	for i := range userQueueSize + 1 {
+		m := letter(user, string(rune(i+1)))
+		code, err := n.keepMail(network.Put{To: user, Msg: m.msg, Expires: m.expires}, m.ciphertext, n.id)
+		if err != nil || code != network.ReplyStored {
+			t.Fatalf("store message %d: %s, %v", i, code, err)
+		}
+		ids = append(ids, m.msg)
+	}
+	connect := func() *session {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		t.Cleanup(func() { cancel(nil) })
+		s := &session{key: user, ctx: ctx, cancel: cancel, mail: true,
+			queue: make(chan outgoingFrame, userQueueSize), unacked: map[network.MsgID]bool{}}
+		n.pushMail(s)
+		return s
+	}
+	slow := connect()
+	if len(slow.queue) != mailWindow {
+		t.Fatalf("sent %d messages without acknowledgment", len(slow.queue))
+	}
+	for range userQueueSize - mailWindow {
+		slow.post("status", wire.NewRequestID(), wire.Status{})
+	}
+	if slow.ctx.Err() != nil {
+		t.Fatal("disconnected before the queue overflowed")
+	}
+	slow.post("status", wire.NewRequestID(), wire.Status{})
+	if slow.ctx.Err() == nil {
+		t.Fatal("a full queue did not disconnect the slow client")
+	}
+
+	fresh := connect()
+	for i, id := range ids {
+		if len(fresh.queue) == 0 || (<-fresh.queue).body.(wire.Mail).Msg != id {
+			t.Fatalf("missing or out-of-order message %d after reconnect", i)
+		}
+		body, err := json.Marshal(wire.Ack{Msg: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := wire.NewRequestID()
+		n.handleUser(fresh, wire.Frame{Type: "ack", ID: req[:], Body: body})
+	}
+	if fresh.ctx.Err() != nil || len(fresh.queue) != 0 || mailCount(t, n) != 0 {
+		t.Fatal("mail did not drain after reconnect")
+	}
+}
+
 func TestMailboxLimits(t *testing.T) {
 	a, b := mailNode(t, 1), mailNode(t, 2)
 	user := openFor(t, b, 9)
