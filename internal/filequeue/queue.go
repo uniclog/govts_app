@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
 	"uniclog.io/sonoryx/internal/fileops"
+	"uniclog.io/sonoryx/internal/fileseal"
 )
 
 type FileTask struct {
@@ -39,6 +41,10 @@ type FileTask struct {
 	Attempts     int             `json:"attempts"`
 	RetryAt      int64           `json:"retryAt"`
 	Staged       bool            `json:"staged"`
+	// Secret is the key of a file for a friend, who is Peer. The server gets
+	// the file encrypted and does not learn its name.
+	Secret []byte `json:"secret,omitempty"`
+	Peer   string `json:"peer,omitempty"`
 }
 type Transfers interface {
 	CheckSession(string) error
@@ -182,6 +188,13 @@ func (q *FileQueue) List(expected string) []FileTask {
 	}
 	return list
 }
+// All returns the transfers of every context.
+func (q *FileQueue) All() []FileTask {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.startLocked()
+	return slices.Clone(q.tasks)
+}
 func (q *FileQueue) Add(t FileTask) (FileTask, error) {
 	if t.Direction != "upload" && t.Direction != "download" {
 		return t, errors.New("invalid transfer direction")
@@ -250,7 +263,7 @@ func (q *FileQueue) Add(t FileTask) (FileTask, error) {
 	if t.Direction == "upload" {
 		count := 0
 		for _, old := range kept {
-			if old.Context == t.Context && old.Direction == "upload" && old.Kind == t.Kind && old.TargetID == t.TargetID && old.State != "done" && old.State != "cancelled" {
+			if old.Context == t.Context && old.Direction == "upload" && old.Kind == t.Kind && old.TargetID == t.TargetID && old.Peer == t.Peer && old.State != "done" && old.State != "cancelled" {
 				count++
 			}
 		}
@@ -556,7 +569,11 @@ func (q *FileQueue) upload(ctx context.Context, t *FileTask) error {
 	t.SHA256 = hash
 	var upload fileapi.FileUpload
 	if t.UploadID == "" {
-		upload, err = q.transfers.StartUpload(ctx, t.Context, fileapi.FileUpload{RequestID: t.ID, Kind: t.Kind, TargetID: t.TargetID, Name: t.Name, Size: t.Size, SHA256: t.SHA256})
+		name := t.Name
+		if t.Secret != nil {
+			name = "encrypted"
+		}
+		upload, err = q.transfers.StartUpload(ctx, t.Context, fileapi.FileUpload{RequestID: t.ID, Kind: t.Kind, TargetID: t.TargetID, Name: name, Size: t.Size, SHA256: t.SHA256})
 	} else {
 		upload, err = q.transfers.UploadStatus(ctx, t.Context, t.UploadID)
 	}
@@ -619,7 +636,8 @@ func (q *FileQueue) waitVerified(ctx context.Context, t *FileTask, upload fileap
 			t.Offset = upload.Size
 			t.AttachmentID = upload.AttachmentID
 			t.State = "ready"
-			if upload.State == "attached" {
+			// A file for a friend is attached before its message is sent.
+			if upload.State == "attached" && t.Secret == nil {
 				t.State = "done"
 			}
 			return nil
@@ -718,7 +736,36 @@ func (q *FileQueue) download(ctx context.Context, t *FileTask) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
+	if t.Secret != nil {
+		sealed := path
+		path += ".open"
+		if err = openSealed(ctx, sealed, path, t.Secret); err != nil {
+			_ = os.Remove(path)
+			return err
+		}
+		defer os.Remove(sealed)
+	}
 	return q.commitDownload(ctx, t, path)
+}
+
+func openSealed(ctx context.Context, sealed, plain string, key []byte) error {
+	source, err := os.Open(sealed)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	destination, err := os.OpenFile(plain, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer destination.Close()
+	if err := fileseal.Open(destination, &cancelReader{ctx, source}, key); err != nil {
+		return err
+	}
+	if err := destination.Sync(); err != nil {
+		return err
+	}
+	return destination.Close()
 }
 
 // Serialize publishing the final file with pause and cancel in Control.

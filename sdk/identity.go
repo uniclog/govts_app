@@ -2,13 +2,14 @@ package sdk
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"uniclog.io/sonoryx/internal/identity"
 )
 
 // SeedSize is the size of the client's Ed25519 seed.
@@ -63,26 +64,5 @@ func (s FileIdentityStore) SaveSeed(seed []byte) error {
 
 // loadIdentity returns the stored key, creating and saving a seed on first use.
 func loadIdentity(store IdentityStore) (ed25519.PrivateKey, error) {
-	seed, err := store.LoadSeed()
-	if err != nil {
-		return nil, err
-	}
-	if seed == nil {
-		seed = make([]byte, SeedSize)
-		if _, err := rand.Read(seed); err != nil {
-			return nil, err
-		}
-		if err := store.SaveSeed(seed); err != nil {
-			return nil, fmt.Errorf("save new seed: %w", err)
-		}
-		// Read back, so a store that raced with another writer or changed
-		// the value is what the client uses.
-		if seed, err = store.LoadSeed(); err != nil {
-			return nil, err
-		}
-	}
-	if len(seed) != SeedSize {
-		return nil, fmt.Errorf("Ed25519 seed must be %d bytes, got %d", SeedSize, len(seed))
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return identity.LoadFrom(store)
 }

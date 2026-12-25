@@ -80,6 +80,8 @@ func New(cfg config.Config, sessions *session.Manager) http.Handler {
 	mux.HandleFunc("PATCH /api/files/uploads/{upload}", h.upload)
 	mux.HandleFunc("DELETE /api/files/uploads/{upload}", h.upload)
 	mux.HandleFunc("POST /api/files/uploads/{upload}/complete", h.upload)
+	mux.HandleFunc("GET /api/files/info", h.attachmentInfos)
+	h.friendRoutes(mux)
 	mux.HandleFunc("GET /{$}", h.static)
 	mux.HandleFunc("GET /sonoryx.svg", h.static)
 	mux.HandleFunc("GET /assets/", h.static)

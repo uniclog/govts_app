@@ -60,9 +60,9 @@ func serve(cfg config.Config) error {
 	if info, err := os.Stat(filepath.Join(cfg.WebRoot, "index.html")); err != nil || !info.Mode().IsRegular() {
 		return errors.New("webRoot must contain the built apps/web index.html")
 	}
-	certificate, err := tls.LoadX509KeyPair(cfg.TLSCertificate, cfg.TLSKey)
+	certificate, err := loadCertificate(cfg.TLSCertificate, cfg.TLSKey)
 	if err != nil {
-		return fmt.Errorf("load gateway HTTPS certificate: %w", err)
+		return err
 	}
 	var accounts map[string]session.Account
 	if cfg.LoginMode == "invite" {
@@ -91,7 +91,7 @@ func serve(cfg config.Config) error {
 	server := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           webapi.New(cfg, manager),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{certificate}},
+		TLSConfig:         &tls.Config{GetCertificate: certificate.get},
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

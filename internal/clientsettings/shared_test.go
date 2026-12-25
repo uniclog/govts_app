@@ -10,7 +10,7 @@ func TestVisitServerKeepsFavoritesAndThirtyRecent(t *testing.T) {
 	start := time.UnixMilli(1_000_000)
 	list := []RecentServer{{Address: "10.0.0.250:9000", Favorite: true, LastVisited: 1}}
 	for i := range 40 {
-		list = VisitServer(list, fmt.Sprintf("10.0.0.%d", i+1), "1.0", start.Add(time.Duration(i)*time.Second))
+		list = VisitServer(list, fmt.Sprintf("10.0.0.%d", i+1), "1.0", 9002, start.Add(time.Duration(i)*time.Second))
 	}
 	if len(list) != MaxRecentServers+1 || !list[0].Favorite {
 		t.Fatalf("history has %d entries, first %+v", len(list), list[0])
@@ -19,8 +19,8 @@ func TestVisitServerKeepsFavoritesAndThirtyRecent(t *testing.T) {
 		t.Fatalf("order: second %s, last %s", list[1].Address, list[len(list)-1].Address)
 	}
 	// Another spelling of a known address updates the same entry.
-	list = VisitServer(list, "10.0.0.20:9000", "2.0", start.Add(time.Hour))
-	if len(list) != MaxRecentServers+1 || list[1].Address != "10.0.0.20:9000" || list[1].Version != "2.0" {
+	list = VisitServer(list, "10.0.0.20:9000", "2.0", 9003, start.Add(time.Hour))
+	if len(list) != MaxRecentServers+1 || list[1].Address != "10.0.0.20:9000" || list[1].Version != "2.0" || list[1].HTTPSPort != 9003 {
 		t.Fatalf("revisit: %+v", list[1])
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/logging"
+	"uniclog.io/sonoryx/internal/network"
 )
 
 func main() {
@@ -77,6 +78,24 @@ func main() {
 	voiceControlGlobal := flag.Int("voice-control-global-kib", 4096, "global VoiceState bytes in KiB/s")
 	publicStatus := flag.Bool("public-status", false, "allow unauthenticated UDP queries of the connected session count")
 	maxSessions := flag.Int("max-sessions", voice.DefaultMaxSessions, "maximum number of online sessions")
+	var networkConfig server.NetworkConfig
+	flag.BoolVar(&networkConfig.Enabled, "network", false, "take part in the Sonoryx network of servers; needs the HTTPS media port")
+	flag.BoolVar(&networkConfig.Discovery, "network-discovery", false, "let people with an account on this server send personal messages through the network")
+	flag.BoolVar(&networkConfig.Mailbox, "network-mailbox", false, "keep personal messages for users of this server and of others until they are received")
+	flag.StringVar(&networkConfig.PanelAddress, "network-panel", "", "local address of a page that shows the network, such as 127.0.0.1:9100; the whole network is visible only on one of the first three bootstrap servers")
+	flag.BoolVar(&networkConfig.AllowLocal, "network-allow-local", false, "for tests only: let other servers' records lead to private addresses")
+	addRelay := func(list *[]network.Relay) func(string) error {
+		return func(value string) error {
+			relay, err := network.ParseRelay(value)
+			if err == nil {
+				*list = append(*list, relay)
+			}
+			return err
+		}
+	}
+	flag.Func("network-relay", "server of the network to stay connected to, as sono-relay:host:port#key; may be repeated", addRelay(&networkConfig.Relays))
+	flag.BoolVar(&networkConfig.Bootstrap, "network-bootstrap", false, "remember the servers of the whole network for newcomers; needs a port open from outside")
+	flag.Func("network-root", "bootstrap server to use instead of the built-in list, as sono-relay:host:port#key; may be repeated, the same on all servers; search trees grow from the first 3", addRelay(&networkConfig.Bootstraps))
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(appversion.ServerVersion)
@@ -123,7 +142,8 @@ func main() {
 			ControlRecipientKiB: *voiceControlRecipient,
 			ControlGlobalKiB:    *voiceControlGlobal,
 		},
-		Files: fileConfig,
+		Files:   fileConfig,
+		Network: networkConfig,
 	})
 	cancel()
 	if err != nil {

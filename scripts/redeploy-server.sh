@@ -25,6 +25,9 @@ VOICE_REDUNDANCY="${VOICE_REDUNDANCY:-0}"
 VOICE_UPLINK_REDUNDANCY="${VOICE_UPLINK_REDUNDANCY:-0}"
 PUBLIC_STATUS="${PUBLIC_STATUS:-0}"
 MEDIA_ADAPTIVE="${MEDIA_ADAPTIVE:-0}"
+NETWORK="${NETWORK:-0}"
+NETWORK_ROOT="${NETWORK_ROOT:-0}"
+NETWORK_PANEL_PORT="${NETWORK_PANEL_PORT:-0}"
 
 fail() {
   echo "ERROR: $*" >&2
@@ -173,6 +176,31 @@ start_server() {
       echo "WARNING: $LIVE_BIN does not support -media-adaptive-bitrate; starting without it" >&2
     fi
   fi
+  if [[ "$NETWORK" == "1" ]]; then
+    # A rollback binary may predate the network.
+    if binary_supports_flag network-discovery; then
+      extra_args+=(-network -network-discovery -network-mailbox)
+      echo "Sonoryx network: enabled"
+      if [[ "$NETWORK_ROOT" == "1" ]]; then
+        extra_args+=(-network-bootstrap)
+        echo "Sonoryx network: this server is a root"
+      fi
+      if [[ -n "${NETWORK_ROOTS:-}" ]]; then
+        local -a network_roots
+        local relay
+        IFS=, read -ra network_roots <<< "$NETWORK_ROOTS"
+        for relay in "${network_roots[@]}"; do
+          extra_args+=(-network-root "$relay")
+        done
+      fi
+      if [[ "$NETWORK_PANEL_PORT" != "0" ]]; then
+        extra_args+=(-network-panel "127.0.0.1:$NETWORK_PANEL_PORT")
+        echo "Network panel: 127.0.0.1:$NETWORK_PANEL_PORT on this server only"
+      fi
+    else
+      echo "WARNING: $LIVE_BIN does not support -network; starting without it" >&2
+    fi
+  fi
   : >>"$LOG_FILE"
   printf 'Starting server command:'
   printf ' %q' "$LIVE_BIN" \
@@ -247,6 +275,14 @@ is_positive_integer "$MEDIA_MAX_PORT" && (( MEDIA_MAX_PORT <= 65535 )) \
   || fail "PUBLIC_STATUS must be 0 or 1"
 [[ "$MEDIA_ADAPTIVE" == "0" || "$MEDIA_ADAPTIVE" == "1" ]] \
   || fail "MEDIA_ADAPTIVE must be 0 or 1"
+[[ "$NETWORK" == "0" || "$NETWORK" == "1" ]] \
+  || fail "NETWORK must be 0 or 1"
+[[ "$NETWORK_ROOT" == "0" || ( "$NETWORK_ROOT" == "1" && "$NETWORK" == "1" ) ]] \
+  || fail "NETWORK_ROOT must be 0 or 1 and needs NETWORK=1"
+[[ "$NETWORK_PANEL_PORT" == "0" ]] || { is_positive_integer "$NETWORK_PANEL_PORT" && (( NETWORK_PANEL_PORT <= 65535 )); } \
+  || fail "NETWORK_PANEL_PORT must be in range 0..65535"
+[[ "$NETWORK_PANEL_PORT" == "0" ]] || (( NETWORK_PANEL_PORT != MEDIA_PORT && NETWORK_PANEL_PORT != FILE_PORT )) \
+  || fail "NETWORK_PANEL_PORT must differ from the other TCP ports"
 is_positive_integer "$STOP_TIMEOUT" || fail "STOP_TIMEOUT must be positive"
 is_positive_integer "$START_TIMEOUT" || fail "START_TIMEOUT must be positive"
 [[ -d "$APP_DIR" ]] || fail "directory not found: $APP_DIR"

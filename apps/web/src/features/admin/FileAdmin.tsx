@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { messageFor, post, request } from "../../api/http";
 import { Icon } from "../../components/Icon";
 import { useLocale } from "../../i18n/Locale";
-import { fileSize } from "../chat/files";
+import { fileSize } from "../../../../desktop/frontend/src/features/chat/files";
 
 // The desktop file administration (apps/desktop/frontend/src/features/admin/FileAdmin.tsx)
 // over /api/admin/files.

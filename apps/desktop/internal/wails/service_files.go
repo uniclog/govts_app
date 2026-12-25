@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"uniclog.io/sonoryx/internal/friendchat"
 	"uniclog.io/sonoryx/sdk/chat"
 	"uniclog.io/sonoryx/sdk/files"
 )
@@ -42,14 +43,24 @@ func attachmentID(value string) (int64, error) {
 
 func (s *Service) filesIn(expected string) *files.Client { return s.sdk.Files().WithContext(expected) }
 
-func (s *Service) FileQueue(expected string) []files.Task {
-	return s.filesIn(expected).List()
+func (s *Service) FileQueue(expected string) []FileTaskDTO {
+	if expected == friendsContext {
+		return s.friends.Queue()
+	}
+	list := []FileTaskDTO{}
+	for _, t := range s.filesIn(expected).List() {
+		list = append(list, fileTaskDTO(t))
+	}
+	return list
 }
 
 // FileAttached finishes ready uploads whose message was sent; the SDK does
 // it after each send, and the frontend repeats it for sends it saw complete
 // before a restart.
 func (s *Service) FileAttached(expected string, ids []string) error {
+	if expected == friendsContext {
+		return nil // done by Send
+	}
 	attached := make([]int64, 0, len(ids))
 	for _, value := range ids {
 		id, err := attachmentID(value)
@@ -63,10 +74,20 @@ func (s *Service) FileAttached(expected string, ids []string) error {
 }
 
 func (s *Service) FileControl(expected, id, action string) error {
+	if expected == friendsContext {
+		client, err := s.friends.Client()
+		if err != nil {
+			return err
+		}
+		return client.ControlTransfer(id, action)
+	}
 	return s.filesIn(expected).Control(id, action)
 }
 
 func (s *Service) FileCapabilities(expected string) (map[string]any, error) {
+	if expected == friendsContext {
+		return friendchat.Capabilities(), nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
 	return s.filesIn(expected).Limits(ctx)
@@ -106,10 +127,17 @@ func (s *Service) FileAdmin(expected, method, cursor string, input map[string]an
 	return s.sdk.Admin().WithContext(expected).FileSettings(ctx, page, body)
 }
 
-func (s *Service) FilePick(expected, kind, targetID string) ([]files.Task, error) {
-	target, err := fileTarget(kind, targetID)
-	if err != nil {
-		return nil, err
+func (s *Service) FilePick(expected, kind, targetID string) ([]FileTaskDTO, error) {
+	upload := func(path string) (FileTaskDTO, error) { return s.friends.Upload(targetID, path) }
+	if expected != friendsContext {
+		target, err := fileTarget(kind, targetID)
+		if err != nil {
+			return nil, err
+		}
+		upload = func(path string) (FileTaskDTO, error) {
+			task, err := s.filesIn(expected).Upload(target, path)
+			return fileTaskDTO(task), err
+		}
 	}
 	app := application.Get()
 	if app == nil {
@@ -117,7 +145,7 @@ func (s *Service) FilePick(expected, kind, targetID string) ([]files.Task, error
 	}
 	paths, err := app.Dialog.OpenFile().CanChooseFiles(true).PromptForMultipleSelection()
 	if fileDialogCancelled(err) {
-		return []files.Task{}, nil
+		return []FileTaskDTO{}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -125,10 +153,9 @@ func (s *Service) FilePick(expected, kind, targetID string) ([]files.Task, error
 	if len(paths) > files.MaxAttachments {
 		return nil, errors.New("maximum four attachments per message")
 	}
-	queue := s.filesIn(expected)
-	list := []files.Task{}
+	list := []FileTaskDTO{}
 	for _, path := range paths {
-		task, err := queue.Upload(target, path)
+		task, err := upload(path)
 		if err != nil {
 			return list, err
 		}
@@ -138,6 +165,9 @@ func (s *Service) FilePick(expected, kind, targetID string) ([]files.Task, error
 }
 
 func (s *Service) FileMetadata(expected string, ids []string) ([]files.Attachment, error) {
+	if expected == friendsContext {
+		return s.friends.Files(ids)
+	}
 	values := make([]int64, 0, len(ids))
 	for _, value := range ids {
 		id, err := attachmentID(value)
@@ -152,6 +182,15 @@ func (s *Service) FileMetadata(expected string, ids []string) ([]files.Attachmen
 }
 
 func (s *Service) FilePreview(expected, id string) (string, error) {
+	if expected == friendsContext {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		data, err := s.friends.Preview(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data), nil
+	}
 	value, err := attachmentID(id)
 	if err != nil {
 		return "", err
@@ -167,13 +206,17 @@ func (s *Service) FilePreview(expected, id string) (string, error) {
 
 // The injected Wails context cancels the download when the viewer closes.
 func (s *Service) FileOriginalImage(ctx context.Context, expected, id string) (string, error) {
-	value, err := attachmentID(id)
-	if err != nil {
-		return "", err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	data, mime, err := s.filesIn(expected).Image(ctx, value)
+	open := func() ([]byte, string, error) { return s.friends.Image(ctx, id) }
+	if expected != friendsContext {
+		value, err := attachmentID(id)
+		if err != nil {
+			return "", err
+		}
+		open = func() ([]byte, string, error) { return s.filesIn(expected).Image(ctx, value) }
+	}
+	data, mime, err := open()
 	if err != nil {
 		return "", err
 	}
@@ -183,39 +226,61 @@ func (s *Service) FileOriginalImage(ctx context.Context, expected, id string) (s
 // FileSave asks where to save an attachment, then queues its download. The
 // SDK checks the attachment again when queueing, in case it was deleted
 // while the dialog was open.
-func (s *Service) FileSave(expected, id string) (files.Task, error) {
+func (s *Service) FileSave(expected, id string) (FileTaskDTO, error) {
+	if expected == friendsContext {
+		return s.friendSave(id)
+	}
 	value, err := attachmentID(id)
 	if err != nil {
-		return files.Task{}, err
+		return FileTaskDTO{}, err
 	}
 	queue := s.filesIn(expected)
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
 	list, err := queue.Metadata(ctx, value)
 	if err != nil {
-		return files.Task{}, err
+		return FileTaskDTO{}, err
 	}
 	if len(list) != 1 || list[0].Deleted {
-		return files.Task{}, errors.New("attachment unavailable")
+		return FileTaskDTO{}, errors.New("attachment unavailable")
 	}
-	app := application.Get()
-	if app == nil {
-		return files.Task{}, errors.New("file dialog unavailable")
-	}
-	path, err := app.Dialog.SaveFile().SetFilename(files.SafeName(list[0].Name)).PromptForSingleSelection()
-	if fileDialogCancelled(err) {
-		return files.Task{}, nil
-	}
+	path, err := askSavePath(list[0].Name)
 	if err != nil || path == "" {
-		return files.Task{}, err
+		return FileTaskDTO{}, err
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	return queue.Download(ctx, value, path)
+	task, err := queue.Download(ctx, value, path)
+	return fileTaskDTO(task), err
 }
+
+// askSavePath returns "" if the user has changed their mind.
+func askSavePath(name string) (string, error) {
+	app := application.Get()
+	if app == nil {
+		return "", errors.New("file dialog unavailable")
+	}
+	path, err := app.Dialog.SaveFile().SetFilename(files.SafeName(name)).PromptForSingleSelection()
+	if fileDialogCancelled(err) {
+		return "", nil
+	}
+	return path, err
+}
+
+// friendStage starts the IDs of staged files for friends: the calls that write
+// have no chat context.
+const friendStage = friendsContext + ":"
 
 // Drop/paste data crosses the bridge in bounded chunks.
 func (s *Service) FileStageCreate(expected string) (string, error) {
+	if expected == friendsContext {
+		client, err := s.friends.Client()
+		if err != nil {
+			return "", err
+		}
+		id, err := client.BeginUpload()
+		return friendStage + id, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
 	return s.filesIn(expected).BeginUpload(ctx)
@@ -229,17 +294,35 @@ func (s *Service) FileStageWrite(id string, offset int64, data string) error {
 	if err != nil {
 		return err
 	}
+	if stage, ok := strings.CutPrefix(id, friendStage); ok {
+		client, err := s.friends.Client()
+		if err != nil {
+			return err
+		}
+		return client.WriteUpload(stage, offset, dataBytes)
+	}
 	return s.sdk.Files().WriteUpload(id, offset, dataBytes)
 }
 
-func (s *Service) FileStageFinish(expected, kind, targetID, id, name string) (files.Task, error) {
+func (s *Service) FileStageFinish(expected, kind, targetID, id, name string) (FileTaskDTO, error) {
+	if expected == friendsContext {
+		return s.friends.FinishUpload(targetID, strings.TrimPrefix(id, friendStage), name)
+	}
 	target, err := fileTarget(kind, targetID)
 	if err != nil {
-		return files.Task{}, err
+		return FileTaskDTO{}, err
 	}
-	return s.filesIn(expected).FinishUpload(id, target, name)
+	task, err := s.filesIn(expected).FinishUpload(id, target, name)
+	return fileTaskDTO(task), err
 }
 
 func (s *Service) FileStageCancel(id string) error {
+	if stage, ok := strings.CutPrefix(id, friendStage); ok {
+		client, err := s.friends.Client()
+		if err != nil {
+			return err
+		}
+		return client.CancelUpload(stage)
+	}
 	return s.sdk.Files().CancelUpload(id)
 }

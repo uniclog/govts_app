@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {Icon} from "../../components/Icon";
-import {useLocale} from "../../locales/Locale";
-import type {ChatMessageDTO} from "../../api";
+import {useLocale} from "@client/locale";
+import type {ChatMessageDTO} from "@client/api";
 import {safeChatText} from "./chatLinks";
 import type {ChatStore, ChatTarget} from "./chatStore";
 

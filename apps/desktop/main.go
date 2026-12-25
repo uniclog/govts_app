@@ -26,6 +26,7 @@ import (
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/sdkhost"
 	"uniclog.io/sonoryx/sdk"
+	"uniclog.io/sonoryx/sdk/network/friends"
 	"uniclog.io/sonoryx/internal/logging"
 )
 
@@ -38,6 +39,7 @@ func init() {
 	application.RegisterEvent[bool]("server-status-changed")
 	application.RegisterEvent[wailsui.AudioMeterDTO]("audio-meter")
 	application.RegisterEvent[wailsui.MemberJoinedDTO]("member-joined")
+	application.RegisterEvent[string]("friends-changed")
 	application.RegisterEvent[bool]("tray-screen-share")
 	application.RegisterEvent[bool]("main-window-shown")
 }
@@ -137,6 +139,8 @@ func main() {
 
 	bridgeCtx, cancelBridge := context.WithCancel(context.Background())
 	stopBridge := wailsui.StartEventBridge(bridgeCtx, app, sdkClient)
+	wailsui.OpenFriends(service, friends.Config{DataDir: filepath.Join(configDir, "Sonoryx"), Logger: log.Default()},
+		func(name string, data any) { app.Event.Emit(name, data) })
 	stopServerStatus := wailsui.ConfigureServerStatuses(app, service)
 	wailsui.StartHotkeys(service)
 	var shutdownOnce sync.Once
@@ -155,6 +159,7 @@ func main() {
 			cancelBridge()
 			stopBridge()
 			stopServerStatus()
+			wailsui.CloseFriends(service)
 			desktopAudio.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

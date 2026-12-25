@@ -25,7 +25,7 @@ func TestFlushWritesACopyWhileSettersRun(t *testing.T) {
 			server := "192.0.2." + strconv.Itoa(i%50) + ":9000"
 			store.Update(func(s *clientsettings.Settings) {
 				s.TrustedMediaKeys = clientsettings.SetMediaPin(s.TrustedMediaKeys, server, "AA:"+strconv.Itoa(i))
-				s.RecentServers = clientsettings.VisitServer(s.RecentServers, server, "1.0.0", time.Now())
+				s.RecentServers = clientsettings.VisitServer(s.RecentServers, server, "1.0.0", 0, time.Now())
 			})
 		}
 	}()

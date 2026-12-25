@@ -13,6 +13,8 @@ import (
 
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/identity"
+	"uniclog.io/sonoryx/internal/network"
 	"uniclog.io/sonoryx/internal/serverstatus"
 	"uniclog.io/sonoryx/sdk/internal/profile"
 )
@@ -81,12 +83,41 @@ type Client struct {
 	core    *clientcore.App
 	profile *profile.Store
 	current func() string
+	pins    string
 }
 
 // New is called by package sdk. current returns the Key of the server the
-// client connects to.
-func New(core *clientcore.App, store *profile.Store, current func() string) *Client {
-	return &Client{core: core, profile: store, current: current}
+// client connects to, pins is the file with the servers' keys.
+func New(core *clientcore.App, store *profile.Store, current func() string, pins string) *Client {
+	return &Client{core: core, profile: store, current: current, pins: pins}
+}
+
+// ErrNoNetwork: the client has not yet learnt where the server's part in the
+// Sonoryx network listens. Connecting to the server once tells it, unless the
+// server has no HTTPS port.
+var ErrNoNetwork = errors.New("the server's network address is not known: connect to it first")
+
+// NetworkAddress returns "sono-relay:host:port#key" of a server from the
+// history, for friends.Client.AddServer. It needs no connection.
+func (c *Client) NetworkAddress(address string) (string, error) {
+	endpoint, err := Parse(address)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range c.profile.Read().RecentServers {
+		if s.Address != endpoint.String() {
+			continue
+		}
+		key, err := identity.PinnedKey(c.pins, s.Address)
+		if err != nil {
+			return "", err
+		}
+		if s.HTTPSPort == 0 || key == nil {
+			return "", ErrNoNetwork
+		}
+		return network.Relay{Addr: netip.AddrPortFrom(endpoint.Addr(), s.HTTPSPort).String(), ID: network.ID(key)}.String(), nil
+	}
+	return "", ErrUnknown
 }
 
 // List returns the history.

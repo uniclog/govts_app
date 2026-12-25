@@ -70,10 +70,6 @@ const ru = {
     exitFullscreen: "Выйти из полноэкранного режима",
     fullscreenFailed: "Не удалось переключить полноэкранный режим",
   },
-  files: {
-    download: "Скачать",
-    hashing: "Подготовка",
-  },
   mobile: {
     nav: "Разделы",
     channels: "Каналы",
@@ -153,10 +149,6 @@ const en: WebMessages = {
     exitFullscreen: "Exit full screen",
     fullscreenFailed: "Could not switch full screen",
   },
-  files: {
-    download: "Download",
-    hashing: "Preparing",
-  },
   mobile: {
     nav: "Sections",
     channels: "Channels",
@@ -233,10 +225,6 @@ const ky: WebMessages = {
     choose: "Түз берүүнү тандоо",
     exitFullscreen: "Толук экрандан чыгуу",
     fullscreenFailed: "Толук экранга которуу мүмкүн болгон жок",
-  },
-  files: {
-    download: "Жүктөп алуу",
-    hashing: "Даярдоо",
   },
   mobile: {
     nav: "Бөлүмдөр",

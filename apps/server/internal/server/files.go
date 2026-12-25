@@ -26,7 +26,7 @@ type FileServerConfig struct {
 	activation   <-chan struct{}
 }
 
-func startFileServer(ctx context.Context, cancel context.CancelFunc, store *persist.Store, hub *voice.Hub, c FileServerConfig, gates ...*sync.Mutex) (func() error, error) {
+func startFileServer(ctx context.Context, cancel context.CancelFunc, store *persist.Store, hub *networkFiles, c FileServerConfig, gates ...*sync.Mutex) (func() error, error) {
 	if c.Port == 0 {
 		return func() error { return nil }, nil
 	}
@@ -41,7 +41,7 @@ func startFileServer(ctx context.Context, cancel context.CancelFunc, store *pers
 	if err != nil {
 		return nil, err
 	}
-	handler, err := filetransfer.New(store, hub, voice.NewAdministration(store, hub), c.Storage, gates...)
+	handler, err := filetransfer.New(store, hub, voice.NewAdministration(store, hub.Hub), c.Storage, gates...)
 	if err != nil {
 		_ = listener.Close()
 		return nil, err

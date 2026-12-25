@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"uniclog.io/sonoryx/internal/fileops"
+	"uniclog.io/sonoryx/internal/fileseal"
 )
 
 func (q *FileQueue) StageCreate() (string, error) {
@@ -76,6 +79,64 @@ func (q *FileQueue) StageFinish(id string, task FileTask) (FileTask, error) {
 	task.Path = path
 	task.Staged = true
 	return q.Add(task)
+}
+
+// AddSealed encrypts a file and queues the upload of the result. The task has
+// the name to show, the context and the person the file is for.
+func (q *FileQueue) AddSealed(path string, task FileTask) (FileTask, error) {
+	source, err := os.Open(path)
+	if err != nil {
+		return FileTask{}, err
+	}
+	defer source.Close()
+	stat, err := source.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
+		return FileTask{}, errors.New("source must be a regular file")
+	}
+	if task.Name == "" {
+		task.Name = fileops.SafeName(stat.Name())
+	}
+	id, err := q.StageCreate()
+	if err != nil {
+		return FileTask{}, err
+	}
+	task.Secret = fileseal.NewKey()
+	if err = q.seal(id, source, task.Secret); err == nil {
+		task, err = q.StageFinish(id, task)
+	}
+	if err != nil {
+		_ = q.StageCancel(id)
+	}
+	return task, err
+}
+
+func (q *FileQueue) seal(id string, source *os.File, key []byte) error {
+	path, err := q.stagePath(id)
+	if err != nil {
+		return err
+	}
+	destination, err := os.OpenFile(path, os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer destination.Close()
+	if err := fileseal.Seal(destination, &cancelReader{q.ctx, source}, key); err != nil {
+		return err
+	}
+	return destination.Close()
+}
+
+// FinishSealed is AddSealed for a file written with StageWrite.
+func (q *FileQueue) FinishSealed(id string, task FileTask) (FileTask, error) {
+	path, err := q.stagePath(id)
+	if err != nil {
+		return FileTask{}, err
+	}
+	added, err := q.AddSealed(path, task)
+	if err == nil {
+		_ = q.StageCancel(id)
+	}
+	return added, err
 }
 
 func (q *FileQueue) StageCancel(id string) error {

@@ -1,3 +1,5 @@
+// Package fileclient talks to the file storage of a server. The voice space
+// and the messages to friends both use it.
 package fileclient
 
 import (
@@ -19,19 +21,25 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	_ "golang.org/x/image/webp"
 	"uniclog.io/sonoryx/internal/fileapi"
 	"uniclog.io/sonoryx/internal/identity"
+	"uniclog.io/sonoryx/internal/network"
 	"uniclog.io/sonoryx/internal/protocol"
 )
 
 type Session struct {
-	Context  context.Context
-	Endpoint netip.Addr
-	ID       uint64
-	Access   func(context.Context) (protocol.FileAccess, error)
+	Context context.Context
+	// Host is an IP address or a DNS name.
+	Host string
+	// Public forbids private addresses: a friend, not the user, has chosen
+	// the host.
+	Public bool
+	// Access returns the way in and the number of the session.
+	Access func(context.Context) (protocol.FileAccess, uint64, error)
 }
 
 type Client struct {
@@ -61,32 +69,47 @@ func (c *Client) Close() {
 	}
 }
 
-func (c *Client) connection(ctx context.Context, session Session) (*http.Client, string, string, error) {
+func (c *Client) connection(ctx context.Context, session Session) (client *http.Client, base string, header http.Header, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, "", "", err
+		return nil, "", nil, err
 	}
-	access, err := session.Access(ctx)
+	access, id, err := session.Access(ctx)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, "", "", err
+		return nil, "", nil, err
 	}
-	endpoint := netip.AddrPortFrom(session.Endpoint, access.Port).String()
-	key := endpoint + "|" + identity.NormalizeTLSFingerprint(access.Fingerprint)
+	endpoint := net.JoinHostPort(session.Host, strconv.Itoa(int(access.Port)))
+	key := fmt.Sprint(session.Public) + "|" + endpoint + "|" + identity.NormalizeTLSFingerprint(access.Fingerprint)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return nil, "", "", context.Canceled
+		return nil, "", nil, context.Canceled
 	}
 	if c.transport == nil || c.transportKey != key {
 		if c.transport != nil {
 			c.transport.CloseIdleConnections()
 		}
 		c.transport = pinnedFileTransport(access.Fingerprint)
+		if session.Public {
+			c.transport.DialContext = (&net.Dialer{Timeout: 15 * time.Second, Control: onlyPublic}).DialContext
+		}
 		c.transportKey = key
 	}
-	return &http.Client{Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, "https://" + endpoint, access.Credential, nil
+	return &http.Client{Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, "https://" + endpoint, http.Header{"X-Govts-Session": {strconv.FormatUint(id, 10)}, "Authorization": {"Bearer " + access.Credential}}, nil
+}
+
+// onlyPublic checks the address after the name is resolved.
+func onlyPublic(_, address string, _ syscall.RawConn) error {
+	target, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if !network.IsPublic(target.Addr()) {
+		return errors.New("the file server has a private address")
+	}
+	return nil
 }
 
 func pinnedFileTransport(pin string) *http.Transport {
@@ -201,7 +224,7 @@ func (c *Client) fileRequestOnce(ctx context.Context, session Session, method, p
 		cancel()
 		return nil, func() {}, ctx.Err()
 	}
-	client, base, credential, err := c.connection(ctx, session)
+	client, base, access, err := c.connection(ctx, session)
 	if err != nil {
 		<-c.slots
 		cancel()
@@ -214,8 +237,7 @@ func (c *Client) fileRequestOnce(ctx context.Context, session Session, method, p
 		cleanup()
 		return nil, func() {}, err
 	}
-	request.Header.Set("X-Govts-Session", strconv.FormatUint(session.ID, 10))
-	request.Header.Set("Authorization", "Bearer "+credential)
+	request.Header = access
 	for k, v := range headers {
 		if k == "Content-Length" {
 			request.ContentLength, _ = strconv.ParseInt(v, 10, 64)
@@ -295,46 +317,63 @@ func (c *Client) FilePreview(ctx context.Context, expected, id string) ([]byte, 
 
 // FileOriginalImage returns the original bytes, never a rescaled preview.
 func (c *Client) FileOriginalImage(ctx context.Context, expected, id string) ([]byte, string, error) {
-	parsed, err := strconv.ParseInt(id, 10, 64)
-	if err != nil || parsed <= 0 {
-		return nil, "", errors.New("invalid attachment ID")
-	}
-	list, err := c.FileMetadata(ctx, expected, []string{id})
+	data, err := c.ReadAttachment(ctx, expected, id, MaxImageBytes)
 	if err != nil {
 		return nil, "", err
 	}
-	const maxImageBytes = 32 << 20
-	if len(list) != 1 || list[0].Deleted || list[0].Size <= 0 || list[0].Size > maxImageBytes {
-		return nil, "", errors.New("image unavailable or exceeds 32 MiB")
-	}
-	response, close, err := c.Request(ctx, expected, "GET", "/files/v1/attachments/"+id+"/content", nil, nil)
+	mime, err := ImageType(data)
 	if err != nil {
-		return nil, "", err
-	}
-	defer close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxImageBytes+1))
-	if err != nil {
-		return nil, "", err
-	}
-	if int64(len(data)) != list[0].Size || len(data) > maxImageBytes {
-		return nil, "", errors.New("invalid original image size")
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != list[0].SHA256 {
-		return nil, "", errors.New("original image checksum mismatch")
-	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return nil, "", errors.New("invalid image or exceeds 40 megapixels")
-	}
-	mime := map[string]string{"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}[format]
-	if mime == "" {
-		return nil, "", errors.New("unsupported image format")
-	}
-	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
 	return data, mime, nil
+}
+
+// ReadAttachment returns a file whole and checks its hash.
+func (c *Client) ReadAttachment(ctx context.Context, expected, id string, limit int64) ([]byte, error) {
+	parsed, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || parsed <= 0 {
+		return nil, errors.New("invalid attachment ID")
+	}
+	list, err := c.FileMetadata(ctx, expected, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	if len(list) != 1 || list[0].Deleted || list[0].Size <= 0 || list[0].Size > limit {
+		return nil, fmt.Errorf("file unavailable or exceeds %d bytes", limit)
+	}
+	response, close, err := c.Request(ctx, expected, "GET", "/files/v1/attachments/"+id+"/content", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != list[0].Size || int64(len(data)) > limit {
+		return nil, errors.New("invalid file size")
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != list[0].SHA256 {
+		return nil, errors.New("file checksum mismatch")
+	}
+	return data, ctx.Err()
+}
+
+// MaxImageBytes is the size of the largest image that is shown in a chat.
+const MaxImageBytes = 32 << 20
+
+// ImageType returns the MIME type of an image that is safe to show.
+func ImageType(data []byte) (string, error) {
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 40_000_000 {
+		return "", errors.New("invalid image or exceeds 40 megapixels")
+	}
+	mime := map[string]string{"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}[format]
+	if mime == "" {
+		return "", errors.New("unsupported image format")
+	}
+	return mime, nil
 }
 
 func (c *Client) FileAccountRights(ctx context.Context, expected, accountID string) (map[string]bool, error) {

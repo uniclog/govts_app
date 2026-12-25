@@ -1,4 +1,4 @@
-import {desktopAPI, type ChatDialogDTO, type ChatMessageDTO, type ChatPageDTO, type ChatRequestDTO} from "../../api";
+import {desktopAPI, type ChatDialogDTO, type ChatMessageDTO, type ChatPageDTO, type ChatRequestDTO} from "@client/api";
 import {errorCode} from "../../locales";
 import {REACTION_EMOJI} from "./emoji";
 
@@ -11,6 +11,9 @@ export type Conversation = {
     // Pinned message IDs, the latest pin first.
     pinned: string[];
 };
+// The chat context of messages with friends. They are on this computer or on
+// the web gateway, so nothing is paced, and Go tells about every change.
+export const friendsContext = "friends";
 const keyOf = (t: ChatTarget) => `${t.kind}:${t.id}`;
 const compare = (a: string, b: string) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0;
 const maxID = (a: string, b: string) => compare(a, b) > 0 ? a : b;
@@ -39,6 +42,7 @@ export const chatError = (e: unknown) => (e instanceof Error ? e.message : Strin
 export class ChatStore {
     readonly context: string;
     readonly userId: string;
+    readonly local: boolean;
     dialogs: ChatDialogDTO[] = [];
     dialogError = "";
     dialogHasMore = false;
@@ -120,7 +124,8 @@ export class ChatStore {
     }
 
     constructor(context: string, userId: string) {
-        this.context = context; this.userId = userId;
+        this.context = context; this.userId = userId; this.local = context === friendsContext;
+        this.pinsSupported = !this.local;
         try {
             const saved = JSON.parse(localStorage.getItem(`sonoryx.updateDrafts:${context}`) ?? "{}");
             if (saved && typeof saved === "object") for (const [key,text] of Object.entries(saved).slice(0,32)) {
@@ -143,7 +148,7 @@ export class ChatStore {
         if (connected === this.connected) return;
         this.connected = connected; this.epoch++; this.lifecycle.abort(); this.lifecycle = new AbortController();
         if (!connected) this.readQueue.clear();
-        else {this.pinsSupported = true; for (const key of this.conversations.keys()) this.pinsStale.add(key);}
+        else {this.pinsSupported = !this.local; for (const key of this.conversations.keys()) this.pinsStale.add(key);}
         this.nextSyncAt = 0;
     }
     invalidate() { this.nextSyncAt = Math.min(this.nextSyncAt, Date.now() + 3000); }
@@ -155,7 +160,7 @@ export class ChatStore {
             this.changeTimer = 0;
             this.lastChangeSyncAt = Date.now();
             void this.reconcile(true);
-        }, Math.max(100, this.lastChangeSyncAt + 2000 - Date.now()));
+        }, this.local ? 50 : Math.max(100, this.lastChangeSyncAt + 2000 - Date.now()));
     }
     watch(target: ChatTarget) {
         const key = keyOf(target), entry = this.watched.get(key);
@@ -184,7 +189,7 @@ export class ChatStore {
             return;
         }
         // A steady stream of changes must not starve the cycle, so a due one joins in.
-        const due = Date.now() >= this.nextSyncAt;
+        const due = this.local && conversationsOnly || Date.now() >= this.nextSyncAt;
         if (!conversationsOnly && !due) return;
         this.scheduled = true;
         const epoch = this.epoch;
@@ -252,7 +257,7 @@ export class ChatStore {
             check();
             // The pause answers the read limit; messages and reactions have their own budgets.
             if (!userAction && Date.now() < this.pausedUntil) throw new Error(errorCode("chat-rate-limit"));
-            const delay = Math.max(0, (reaction ? this.lastReactionAt : this.lastRequestAt) + 1000 - Date.now());
+            const delay = this.local ? 0 : Math.max(0, (reaction ? this.lastReactionAt : this.lastRequestAt) + 1000 - Date.now());
             if (delay) await new Promise<void>((resolve, reject) => {
                 const aborted = () => { window.clearTimeout(timer); reject(new Error(errorCode("chat-session-ended"))); };
                 const timer = window.setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, delay);
@@ -307,7 +312,10 @@ export class ChatStore {
         this.announce(received);
         const sorted = [...messages.values()].sort((a, b) => compare(a.id, b.id));
         if (older && sorted.length > 500) { c.messages = sorted.slice(0, 500); c.olderWindow = true; }
-        else c.messages = sorted.slice(-500);
+        else {
+            if (this.local && sorted.length > 500) c.hasOlder = true;
+            c.messages = sorted.slice(-500);
+        }
         // A snapshot read before the server applied a reaction must not undo it on screen.
         for (const pending of this.reacting.values()) if (pending.conversation === c) c.messages = c.messages.map((entry) => entry.id === pending.id ? withReaction(entry, pending.emoji, pending.add) : entry);
         c.readId = maxID(c.readId, page.readId);
@@ -381,6 +389,15 @@ export class ChatStore {
         }
     }
 
+    forgetContact(id: string) {
+        const key = keyOf({kind: "direct", id});
+        this.conversations.delete(key);
+        this.readQueue.delete(key);
+        this.dialogLatest.delete(id);
+        this.pinsStale.delete(key);
+        delete this.restoredDrafts[key];
+    }
+
     async refreshDialogs(more = false, background = false) {
         if (this.listing || this.disposed || !this.connected) return;
         this.listing = true;
@@ -388,14 +405,22 @@ export class ChatStore {
         const state = () => JSON.stringify([this.dialogs, this.dialogError, this.dialogHasMore, this.dialogsLoaded]);
         let before = state();
         try {
-            const result = new Map<string, ChatDialogDTO>(this.dialogs.map((d) => [d.userId, d]));
             const cursor = more || this.dialogHasMore ? this.dialogCursor : "0";
             const page = await this.request("dialogs", undefined, {cursor});
+            // Friends come whole, so a removed one leaves the list.
+            const result = new Map<string, ChatDialogDTO>(this.local ? [] : this.dialogs.map((d) => [d.userId, d]));
             for (const d of page.dialogs ?? []) result.set(d.userId, d);
             this.dialogHasMore = page.hasMore;
             this.dialogCursor = page.cursor;
             if (page.hasMore) this.invalidate();
-            this.dialogs = [...result.values()].sort((a, b) => compare(b.latestId, a.latestId)).slice(0, 256);
+            if (this.local) {
+                for (const previous of this.dialogs) {
+                    if (!result.has(previous.userId)) this.forgetContact(previous.userId);
+                }
+                this.dialogs = [...result.values()];
+            } else {
+                this.dialogs = [...result.values()].sort((a, b) => compare(b.latestId, a.latestId)).slice(0, 256);
+            }
             this.dialogError = "";
             this.dialogsLoaded = true;
             // The list shows at once; reading the text for a popup can take a few paced requests.
@@ -431,7 +456,7 @@ export class ChatStore {
             if (c?.loaded && (this.watched.has(keyOf(target)) || compare(c.messages[c.messages.length - 1]?.id ?? "0", d.latestId) >= 0)) continue;
             updated.push({target, since});
         }
-        while (this.dialogLatest.size > 1024) this.dialogLatest.delete(this.dialogLatest.keys().next().value!);
+        while (!this.local && this.dialogLatest.size > 1024) this.dialogLatest.delete(this.dialogLatest.keys().next().value!);
         const received: ChatMessageDTO[] = [];
         // A burst from many people costs a few reads; the popup shows the latest message anyway.
         for (const {target, since} of updated.slice(0, 3)) {
@@ -474,13 +499,14 @@ export class ChatStore {
         if (!retry) { c.pending.push(pending); c.draft = ""; }
         this.notify();
         try {
-            this.merge(c, await this.request("send", target, {clientId: pending.clientId, text: pending.text, ...(pending.attachmentIds?.length ? {attachmentIds: pending.attachmentIds} : {})}));
+            const sent = await this.request("send", target, {clientId: pending.clientId, text: pending.text, ...(pending.attachmentIds?.length ? {attachmentIds: pending.attachmentIds} : {})});
+            this.merge(c, sent);
             if (pending.attachmentIds?.length) this.confirmAttachments(pending.attachmentIds);
             c.error = "";
+            return sent.messages?.find((m) => m.clientId === pending.clientId)?.id;
         }
         catch (e) { if (!this.disposed) { pending.state = "error"; pending.error = chatError(e); } }
-        finally { this.notify(); }
-        this.invalidate();
+        finally { this.notify(); this.invalidate(); }
     }
 
     async remove(target: ChatTarget, id: string, attachmentId?: string) {
@@ -493,6 +519,14 @@ export class ChatStore {
             c.error = "";
         } catch (e) {if (!this.disposed) c.error = chatError(e);}
         finally {this.notify(); this.invalidate();}
+    }
+
+    // Tries a failed message to a friend once more.
+    async resend(target: ChatTarget, id: string) {
+        const c = this.conversation(target);
+        try { this.merge(c, await this.request("resend", target, {cursor: id})); c.error = ""; }
+        catch (e) { if (!this.disposed) c.error = chatError(e); }
+        finally { this.notify(); }
     }
 
     async react(target: ChatTarget, id: string, emoji: string) {
@@ -627,7 +661,8 @@ export class ChatStore {
         const id = compare(last, c.cursor) < 0 ? last : c.cursor;
         if (this.disposed || !this.connected || c.olderWindow || compare(id, c.readId) <= 0) return;
         this.readQueue.set(key, {target, id: maxID(id, this.readQueue.get(key)?.id ?? "0")});
-        this.invalidate();
+        if (this.local) this.changed();
+        else this.invalidate();
     }
     private async flushReads() {
         const epoch = this.epoch;
@@ -651,4 +686,23 @@ export class ChatStore {
             } finally { this.reading.delete(key); }
         }
     }
+}
+
+type Row = {key: string; message: ChatMessageDTO; past: boolean};
+// Joins two histories by time and keeps the order of each. Messages of the second wait
+// until the first is loaded back to their time, or they would jump when it is.
+export function mergeRows(c: Conversation, past?: Conversation, byTime = false): Row[] {
+    // The cursor and pagination stay in arrival order even for delayed messages.
+    const messages = byTime ? [...c.messages].sort((a, b) => a.sentAtMs - b.sentAtMs) : c.messages;
+    const own = messages.map((message) => ({key: message.id, message, past: false}));
+    if (!past?.messages.length || !c.loaded) return own;
+    const from = c.hasOlder ? messages[0]?.sentAtMs ?? 0 : 0;
+    const rows: Row[] = [];
+    let next = 0;
+    for (const message of past.messages) {
+        if (message.sentAtMs < from) continue;
+        while (next < own.length && own[next].message.sentAtMs <= message.sentAtMs) rows.push(own[next++]);
+        rows.push({key: `past-${message.id}`, message, past: true});
+    }
+    return [...rows, ...own.slice(next)];
 }

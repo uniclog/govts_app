@@ -22,11 +22,11 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
-	"uniclog.io/sonoryx/internal/fileops"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/fileapi"
+	"uniclog.io/sonoryx/internal/fileops"
 )
 
 type fileSessions interface {
@@ -42,6 +42,7 @@ type fileAdministration interface {
 
 type fileStore interface {
 	Account(context.Context, int64) (persist.Account, error)
+	Accounts(context.Context) ([]persist.Account, error)
 	FilePolicy(context.Context) (string, error)
 	SaveFilePolicy(context.Context, string, string) error
 	FileRights(context.Context, int64) (bool, bool, error)
@@ -62,6 +63,7 @@ type fileStore interface {
 }
 
 type Server struct {
+	peopleCache                        peopleCache
 	store                              fileStore
 	hub                                fileSessions
 	config                             atomic.Pointer[Config]
@@ -202,7 +204,7 @@ func (s *Server) check(ctx context.Context, actor voice.Session, t domain.ChatTa
 	}
 	if t.Kind == domain.ChatDirect {
 		if t.ID == a.UserID {
-			return errors.New("invalid peer")
+			return nil // a file for friends, see friends.go
 		}
 		peer, err := s.store.Account(ctx, t.ID)
 		if err != nil || peer.Banned {
@@ -226,7 +228,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, a voice.Session, 
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				valid := s.check(ctx, a, t) == nil && s.allowed(ctx, a, strings.HasPrefix(r.URL.Path, "/files/v1/uploads/"))
+				valid := (a.ID == 0 || s.check(ctx, a, t) == nil) && s.allowed(ctx, a, strings.HasPrefix(r.URL.Path, "/files/v1/uploads/"))
 				if strings.HasPrefix(r.URL.Path, "/files/v1/admin/") {
 					account, err := s.store.Account(ctx, a.UserID)
 					valid = valid && err == nil && (account.Owner || account.Permissions&persist.PermissionAdmin != 0)
@@ -297,6 +299,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.requests.Add(1)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Header.Get("X-Govts-Session") == guestSession {
+		s.guest(w, r)
+		return
+	}
 	a, err := s.actor(r)
 	if err != nil {
 		s.reject(w, 401, "unauthorized")
@@ -317,12 +323,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.release(a)
 	if strings.HasPrefix(r.URL.Path, "/files/v1/admin") {
+		if a.Network {
+			s.reject(w, 403, "forbidden")
+			return
+		}
 		s.admin(w, r, a, u)
 		return
 	}
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/files/v1/capabilities":
 		jsonResponse(w, map[string]any{"maxFileBytes": s.settings().MaxFileBytes, "chunkBytes": ChunkSize, "maxAttachments": domain.MaxChatAttachments, "uploadsEnabled": s.allowed(r.Context(), a, true), "downloadsEnabled": s.allowed(r.Context(), a, false), "userQuotaBytes": s.settings().UserQuotaBytes, "uploadTTLSeconds": int64(s.settings().UploadTTL.Seconds())})
+		return
+	case r.Method == "GET" && r.URL.Path == "/files/v1/people":
+		s.people(w, r)
 		return
 	case r.Method == "POST" && r.URL.Path == "/files/v1/uploads":
 		s.create(w, r, a, u)

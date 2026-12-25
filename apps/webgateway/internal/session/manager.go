@@ -166,7 +166,7 @@ func (m *Manager) open(a Account, fresh bool, password string) (*Session, string
 		err = client.Voice().SetMuted(true)
 	}
 	if err == nil {
-		err = client.Connect(sdk.ConnectOptions{Server: m.cfg.Endpoint, Name: a.Name, Password: password, SkipHistory: true})
+		err = client.Connect(sdk.ConnectOptions{Server: m.cfg.Endpoint, Name: a.Name, Password: password})
 	}
 	if err != nil {
 		_ = client.Close(context.Background())
@@ -175,8 +175,11 @@ func (m *Manager) open(a Account, fresh bool, password string) (*Session, string
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
 		Client: client, Files: host.Files, bridge: bridge, manager: m, ctx: ctx, cancel: cancel,
-		account: a.ID, token: NewToken(),
+		account: a.ID, token: NewToken(), identityPath: a.identityPath, dataDir: a.dataDir,
 	}
+	s.woken = make(chan struct{}, 1)
+	s.Friends.Name = func() string { return a.Name }
+	s.Friends.Event = s.friendsEvent
 	m.byAccount[a.ID], m.byToken[s.token] = s, s
 	m.lastLogin[a.ID] = now
 	s.scheduleIdle(now.Add(m.cfg.ReconnectGrace))

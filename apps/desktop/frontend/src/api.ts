@@ -1,6 +1,8 @@
-import {Call, Events} from "@wailsio/runtime";
+import {Browser, Call, Events} from "@wailsio/runtime";
 import {Service} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
+export type FriendsServer = {server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string};
+export type FriendsView = {available: boolean; error?: string; contact: string; online: boolean; replaced: boolean; servers: FriendsServer[]; backupMs: number};
 export type FileTask = {id: string; direction: string; target: {kind: "channel" | "direct"; id: string}; name: string; size: number; offset: number; attachmentId: string; state: string; error?: string};
 export type FileAttachment = {id: string; name: string; size: number; sha256: string; deleted: boolean};
 export type FileCapabilities = {maxFileBytes: number; chunkBytes: number; maxAttachments: number; uploadsEnabled: boolean; downloadsEnabled: boolean};
@@ -20,9 +22,9 @@ export type {
     MediaTrustDTO,
     ChatRequestDTO,
     ChatPageDTO,
-    ChatMessageDTO,
-    ChatDialogDTO,
 } from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
+
+export type {Message as ChatMessageDTO, Dialog as ChatDialogDTO} from "../bindings/uniclog.io/sonoryx/internal/friendchat";
 
 import type {AudioMeterDTO, ConnectRequest, ChatRequestDTO} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
@@ -45,6 +47,8 @@ export type AdminChannelInput = {parentId: string; name: string; topic: string; 
 
 const adminCall = <T>(method: string, ...args: unknown[]): Promise<T> =>
     Call.ByName(`uniclog.io/sonoryx/apps/desktop/internal/wails.Service.${method}`, ...args) as Promise<T>;
+
+const friendsCall = adminCall;
 
 let diagnosticsInFlight = 0;
 export type RecentServer = {address: string; alias?: string; version?: string; favorite: boolean; lastVisited: number; current: boolean;
@@ -95,10 +99,30 @@ export const desktopAPI = {
     fileMetadata: (context: string, ids: string[]): Promise<FileAttachment[]> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileMetadata", context, ids),
     filePreview: (context: string, id: string): Promise<string> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FilePreview", context, id),
     fileSave: (context: string, id: string): Promise<FileTask> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileSave", context, id),
-    fileStageCreate: (context: string): Promise<string> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageCreate", context),
-    fileStageWrite: (id: string, offset: number, data: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageWrite", id, offset, data),
-    fileStageFinish: (context: string, kind: string, target: string, id: string, name: string): Promise<FileTask> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageFinish", context, kind, target, id, name),
-    fileStageCancel: (id: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageCancel", id),
+    // Drop and paste give no path, so the file crosses the bridge in parts.
+    fileAdd: async (context: string, kind: string, target: string, file: File): Promise<void> => {
+        const id = await adminCall<string>("FileStageCreate", context);
+        try {
+            for (let offset = 0; offset < file.size; offset += 256 * 1024) {
+                const bytes = new Uint8Array(await file.slice(offset, offset + 256 * 1024).arrayBuffer());
+                let binary = ""; for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+                await adminCall("FileStageWrite", id, offset, btoa(binary));
+            }
+            await adminCall("FileStageFinish", context, kind, target, id, file.name);
+        } catch (e) { await adminCall("FileStageCancel", id).catch(() => undefined); throw e; }
+    },
+    openLink: (href: string): Promise<void> => Browser.OpenURL(href),
+    friends: (): Promise<FriendsView> => friendsCall("Friends"),
+    friendsAddServer: (address: string): Promise<void> => friendsCall("FriendsAddServer", address),
+    friendsRemoveServer: (server: string): Promise<void> => friendsCall("FriendsRemoveServer", server),
+    friendsTakeOver: (): Promise<void> => friendsCall("FriendsTakeOver"),
+    friendsContact: (action: "add" | "rename" | "remove" | "block" | "unblock", contact: string, name = ""): Promise<void> => friendsCall("FriendsContact", action, contact, name),
+    // Accounts of the voice server whose contact the user has: account ID to contact.
+    friendsOnServer: (context: string): Promise<Record<string, string> | null> => friendsCall("FriendsOnServer", context),
+    friendsBackup: (password: string): Promise<boolean> => friendsCall("FriendsBackup", password),
+    friendsRestore: (password: string, replace: boolean): Promise<boolean> => friendsCall("FriendsRestore", password, replace),
+    // kind is that of friends.Event: message, status, reaction, files, contacts or state.
+    onFriendsChanged: (listener: (kind: string) => void) => Events.On("friends-changed", (event) => listener(String(event.data))),
     snapshot: () => Service.Snapshot(),
     connectionStats: () => Service.ConnectionStats(),
     eventsAfter: (sequence: string) => Service.EventsAfter(sequence),

@@ -13,6 +13,8 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
+    /* The web client uses src/features/chat with its own two. */
+    "paths": {"@client/api": ["./src/api.ts"], "@client/locale": ["./src/locales/Locale.tsx"]},
 
     /* Linting */
     "strict": true,

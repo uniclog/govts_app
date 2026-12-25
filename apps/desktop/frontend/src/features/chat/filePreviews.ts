@@ -1,4 +1,4 @@
-import {desktopAPI} from "../../api";
+import {desktopAPI} from "@client/api";
 
 type PreviewJob = {
     key: string; context: string; id: string; subscribers: number; running: boolean;

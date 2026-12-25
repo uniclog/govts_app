@@ -19,7 +19,7 @@ import (
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/audio/voicegate"
 	"uniclog.io/sonoryx/internal/auth"
-	"uniclog.io/sonoryx/internal/clientcore/internal/fileclient"
+	"uniclog.io/sonoryx/internal/fileclient"
 	voiceclient "uniclog.io/sonoryx/internal/clientcore/internal/live"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/identity"

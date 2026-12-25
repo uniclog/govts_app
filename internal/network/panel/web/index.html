@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сеть Sonoryx</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="panel.css">
+<script src="panel.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Сеть Sonoryx</h1>
+  <span id="state" role="status">Подключение…</span>
+</header>
+<p id="notice" hidden></p>
+<section id="tiles" aria-label="Главное"></section>
+<main>
+  <section id="map" aria-label="Карта сети">
+    <div class="bar">
+      <div id="views" class="switch" role="group" aria-label="Что показать на карте"></div>
+      <button id="fit" type="button">Показать всё</button>
+    </div>
+    <svg id="graph" role="img" aria-label="Карта серверов и связей"></svg>
+    <div id="legend"></div>
+    <div class="replay">
+      <button id="live" type="button">Сейчас</button>
+      <input id="time" type="range" min="0" max="0" value="0" aria-label="Момент времени">
+      <output id="moment"></output>
+    </div>
+  </section>
+  <aside>
+    <div class="switch" role="group" aria-label="Подробности">
+      <button type="button" data-tab="servers">Серверы</button>
+      <button type="button" data-tab="path">Путь</button>
+      <button type="button" data-tab="events">События</button>
+    </div>
+    <div id="servers" class="tab"></div>
+    <div id="path" class="tab" hidden>
+      <div class="pick">
+        <label>Откуда <select id="from"></select></label>
+        <label>Куда <select id="to"></select></label>
+      </div>
+      <div id="paths"></div>
+    </div>
+    <div id="events" class="tab" hidden></div>
+  </aside>
+</main>
+<section id="metrics" aria-label="Метрики">
+  <div class="bar">
+    <h2>Метрики</h2>
+    <input id="search" type="search" placeholder="Найти метрику" aria-label="Найти метрику">
+    <button id="more" type="button"></button>
+    <button id="table" type="button" aria-pressed="false">Таблица</button>
+  </div>
+  <div id="charts"></div>
+</section>
+<div id="tip" hidden></div>
+</body>
+</html>

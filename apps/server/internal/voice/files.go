@@ -18,6 +18,13 @@ func (h *Hub) SetFileEndpoint(port uint16, fingerprint string) {
 	h.filePort = port
 	h.fileFingerprint = fingerprint
 }
+
+// FileEndpoint returns where the files are. No port means that they are off.
+func (h *Hub) FileEndpoint() (port uint16, fingerprint string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.filePort, h.fileFingerprint
+}
 func (h *Hub) FileAccess(id uint64) (protocol.FileAccess, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

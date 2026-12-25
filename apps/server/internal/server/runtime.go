@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,6 +20,10 @@ import (
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/identity"
+	"uniclog.io/sonoryx/internal/network"
+	"uniclog.io/sonoryx/internal/network/node"
+	"uniclog.io/sonoryx/internal/network/panel"
+	"uniclog.io/sonoryx/internal/network/wire"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/transport/udp"
 )
@@ -39,6 +46,65 @@ type RunConfig struct {
 	MaxSessions       int
 	VoiceReserves     VoiceReserveConfig
 	Files             FileServerConfig
+	Network           NetworkConfig
+}
+
+// NetworkConfig is this server's part in the Sonoryx network.
+type NetworkConfig struct {
+	Enabled bool
+	// Discovery lets people with an account here send personal messages.
+	// Mailbox keeps messages for them and for users of other servers.
+	Discovery, Mailbox bool
+	// PanelAddress is a local address of the page that shows the network.
+	PanelAddress string
+	// Relays are servers that the owner entered by hand.
+	Relays []network.Relay
+	// Bootstrap makes this server one of those that newcomers start from.
+	Bootstrap bool
+	// Bootstraps replace the built-in list, for a network of one's own. The
+	// first ones are the roots of the search trees, so all servers must have
+	// the same list.
+	Bootstraps []network.Relay
+	// AllowLocal is for tests on one computer.
+	AllowLocal bool
+}
+
+func (c NetworkConfig) validate(mediaPort int) error {
+	if !c.Enabled {
+		if len(c.Relays) > 0 || len(c.Bootstraps) > 0 || c.Bootstrap || c.AllowLocal || c.Discovery || c.Mailbox || c.PanelAddress != "" {
+			return errors.New("the other -network-… flags need -network")
+		}
+		return nil
+	}
+	if mediaPort == 0 {
+		return errors.New("-network needs the HTTPS port: remove -media-port 0")
+	}
+	return network.CheckBootstraps(c.Bootstraps)
+}
+
+// bootstraps returns the servers to enter the network through and the roots of
+// the search trees.
+func (c NetworkConfig) bootstraps() (servers []network.Relay, roots []network.ID, err error) {
+	if servers = c.Bootstraps; len(servers) == 0 {
+		if servers, err = network.BuiltinBootstraps(); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, server := range servers[:min(len(servers), node.MaxRoots)] {
+		roots = append(roots, server.ID)
+	}
+	return servers, roots, nil
+}
+
+// logBootstrap tells the owner when the role and the list do not agree.
+func (c NetworkConfig) logBootstrap(servers []network.Relay, id network.ID, port int) {
+	listed := slices.ContainsFunc(servers, func(s network.Relay) bool { return s.ID == id })
+	switch {
+	case c.Bootstrap && !listed:
+		log.Printf("network: nobody knows yet that this server is a bootstrap; its line for the list, with the DNS name put in: %s", network.Relay{Addr: fmt.Sprintf("<name>:%d", port), ID: id})
+	case !c.Bootstrap && listed:
+		log.Print("network: this server is in the list of bootstraps, so start it with -network-bootstrap: without it newcomers learn of fewer servers")
+	}
 }
 
 type VoiceReserveConfig struct {
@@ -57,6 +123,9 @@ func (c VoiceReserveConfig) validate() error {
 
 func Run(ctx context.Context, config RunConfig) (runErr error) {
 	if err := config.VoiceReserves.validate(); err != nil {
+		return err
+	}
+	if err := config.Network.validate(config.MediaPort); err != nil {
 		return err
 	}
 	if config.MaxSessions < 1 {
@@ -118,7 +187,8 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	activation := make(chan struct{})
 	fileConfig := config.Files
 	fileConfig.activation = activation
-	stopFiles, err := startFileServer(ctx, cancel, store, hub, fileConfig, policyGate)
+	files := newNetworkFiles(hub, store)
+	stopFiles, err := startFileServer(ctx, cancel, store, files, fileConfig, policyGate)
 	if err != nil {
 		return fmt.Errorf("files: %w", err)
 	}
@@ -166,6 +236,7 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	}
 	var mediaServer *http.Server
 	var mediaManager *media.Manager
+	var networkNode *node.Node
 	mediaErrCh := make(chan error, 1)
 	stopMedia := func() error { return nil }
 	waitWorkers := func() error { return nil }
@@ -187,7 +258,36 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		if handlerErr != nil {
 			return handlerErr
 		}
-		mediaServer = &http.Server{Addr: fmt.Sprintf(":%d", mediaPort), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+		var httpsHandler http.Handler = handler
+		if config.Network.Enabled {
+			bootstraps, roots, err := config.Network.bootstraps()
+			if err != nil {
+				return fmt.Errorf("network: %w", err)
+			}
+			networkNode, err = node.New(node.Config{
+				Key: signer, Relays: config.Network.Relays, Roots: roots, Bootstraps: bootstraps, Bootstrap: config.Network.Bootstrap, Port: uint16(mediaPort), AllowLocal: config.Network.AllowLocal,
+				KnownPath:  filepath.Join(filepath.Dir(config.DatabasePath), "sonoryx-network.json"),
+				BlocksPath: filepath.Join(filepath.Dir(config.DatabasePath), "sonoryx-network-blocked.json"),
+				Discovery:  config.Network.Discovery, Mailbox: config.Network.Mailbox, Version: config.Version,
+				StorePath: filepath.Join(filepath.Dir(config.DatabasePath), "sonoryx-network.db"),
+				Account: func(ctx context.Context, key network.ID) (exists, banned bool, err error) {
+					account, err := store.AccountByKey(ctx, key)
+					if errors.Is(err, sql.ErrNoRows) {
+						return false, false, nil
+					}
+					return err == nil, account.Banned, err
+				},
+				Files: files.access,
+			})
+			if err != nil {
+				return fmt.Errorf("network: %w", err)
+			}
+			defer networkNode.Close()
+			files.node.Store(networkNode)
+			config.Network.logBootstrap(bootstraps, networkNode.ID(), mediaPort)
+			httpsHandler = withNetwork(networkNode, handler)
+		}
+		mediaServer = &http.Server{Addr: fmt.Sprintf(":%d", mediaPort), Handler: httpsHandler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 		log.Printf("media signaling configured on https://0.0.0.0:%d fingerprint=%s udp=%d-%d advertised_ip=%q adaptive_bitrate=%t", mediaPort, identity.Fingerprint, config.MediaMinPort, config.MediaMaxPort, config.MediaAdvertisedIP, config.MediaAdaptive)
 		if config.MediaAdvertisedIP == "" {
 			log.Printf("media warning: advertised IP is empty; public-IP deployments must set -media-advertised-ip")
@@ -198,6 +298,10 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		}
 		defer mediaListener.Close()
 		stopMedia = func() error {
+			// Shutdown does not see connections that became WebSockets.
+			if networkNode != nil {
+				networkNode.Close()
+			}
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer shutdownCancel()
 			if err := mediaServer.Shutdown(shutdownCtx); err != nil {
@@ -251,12 +355,35 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		return err
 	}
 	close(activation)
+	if networkNode != nil {
+		networkNode.Start()
+		log.Printf("network enabled; other servers can use -network-relay %q", network.Relay{Addr: fmt.Sprintf("<address>:%d", mediaPort), ID: networkNode.ID()})
+	}
+	if networkNode != nil && config.Network.PanelAddress != "" {
+		listener, err := panel.Listen(config.Network.PanelAddress)
+		if err != nil {
+			return fmt.Errorf("network panel: %w", err)
+		}
+		panelCtx, stopPanel := context.WithCancel(ctx)
+		panelStopped := make(chan struct{})
+		go func() {
+			defer close(panelStopped)
+			if err := panel.New(networkNode, panel.Config{}).Serve(panelCtx, listener); err != nil {
+				log.Printf("network panel stopped: %v", err)
+			}
+		}()
+		defer func() { stopPanel(); <-panelStopped }()
+		log.Printf("network panel: http://%s", listener.Addr())
+	}
 	console := NewConsole(hub, os.Stdin, os.Stdout, ConsoleInfo{
 		StartedAt:     startedAt,
 		ListenAddress: rawConn.LocalAddr().String(),
 		ConfigSource:  configSource,
 	}, store)
 	console.SetPolicyGate(policyGate)
+	if networkNode != nil {
+		console.SetNetwork(networkNode)
+	}
 	notifyPrivileges := func(userID int64, level uint16, privileges uint8) {
 		payload := []byte{byte(level >> 8), byte(level), privileges}
 		for _, session := range hub.Inspect().Sessions {
@@ -286,6 +413,18 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		len(hub.ListChannels()),
 	)
 	return withoutCancellation(voice.ServeUDP(ctx, conn, hub, cache, authenticator, voiceTiming))
+}
+
+// withNetwork sends other servers of the network and its users to the node and everything
+// else to media, which accepts only signed-in users.
+func withNetwork(network, media http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == wire.ServerPath || r.URL.Path == wire.ClientPath {
+			network.ServeHTTP(w, r)
+			return
+		}
+		media.ServeHTTP(w, r)
+	})
 }
 
 func withoutCancellation(err error) error {

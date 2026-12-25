@@ -1,4 +1,4 @@
-export type IconName = "chevronDown" | "share" | "voice" | "search" | "headphones" | "moon" | "send" | "minimise" | "maximise" | "restoreWindow" | "globe" | "users" | "lock" | "arrowRight" | "arrowLeft" | "mail" | "history" | "channels" | "settings" | "mic" | "sound" | "screen" | "info" | "disconnect" | "hangup" | "chat" | "server" | "close" | "refresh" | "away" | "shield" | "attachment" | "file" | "download" | "check" | "pause" | "play" | "smile" | "copy" | "pin" | "bell" | "bellOff";
+export type IconName = "clock" | "checks" | "alert" | "userPlus" | "more" | "chevronDown" | "share" | "voice" | "search" | "headphones" | "moon" | "send" | "minimise" | "maximise" | "restoreWindow" | "globe" | "users" | "lock" | "arrowRight" | "arrowLeft" | "mail" | "history" | "channels" | "settings" | "mic" | "sound" | "screen" | "info" | "disconnect" | "hangup" | "chat" | "server" | "close" | "refresh" | "away" | "shield" | "attachment" | "file" | "download" | "check" | "pause" | "play" | "smile" | "copy" | "pin" | "bell" | "bellOff";
 
 export function Icon({name}: {name: IconName}) {
     const paths: Record<IconName, React.ReactNode> = {
@@ -37,6 +37,11 @@ export function Icon({name}: {name: IconName}) {
         chat: <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z"/>,
         info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></>,
         disconnect: <><path d="M9 4H4v16h5M9 12h12m-4-4 4 4-4 4"/></>,
+        clock: <><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.5l3.5 2"/></>,
+        checks: <path d="m2 12.5 4 4L15.5 7M10.5 15l1.5 1.5L21.5 7"/>,
+        alert: <><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/></>,
+        userPlus: <><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a6 6 0 0 1 6-6h1a6 6 0 0 1 6 6V20M19 8v6M16 11h6"/></>,
+        more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.6"/>,
         close: <path d="M6 6l12 12M18 6 6 18"/>,
         away: <><circle cx="9" cy="8" r="3"/><path d="M3 19v-1a4 4 0 0 1 4-4h2.5"/><path d="M15.5 15.5h5.5M15.5 19.5h5.5"/></>,
         pin: <><path d="M9 3.5h6l-1 5.5 3 3V14H7v-2l3-3-1-5.5Z"/><path d="M12 14v6.5"/></>,

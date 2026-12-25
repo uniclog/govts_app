@@ -69,6 +69,28 @@ func CheckOrTrust(path, endpoint string, publicKey ed25519.PublicKey) error {
 	return writePins(path, pins)
 }
 
+// PinnedKey returns the key pinned for a voice endpoint, or nil.
+func PinnedKey(path, endpoint string) (ed25519.PublicKey, error) {
+	trustMu.Lock()
+	defer trustMu.Unlock()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var pins map[string]string
+	if err := json.Unmarshal(data, &pins); err != nil {
+		return nil, fmt.Errorf("decode voice server pins: %w", err)
+	}
+	key, err := base64.StdEncoding.DecodeString(pins[endpoint])
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil, nil
+	}
+	return key, nil
+}
+
 // ReplaceServerKey replaces only the exact pin shown for confirmation. It
 // never removes the pin or trusts a different key on the next connection.
 func ReplaceServerKey(path string, change ServerKeyChangedError) error {

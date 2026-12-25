@@ -35,6 +35,9 @@ type Settings struct {
 	// so a new language does not require a settings change. Version stays 1.
 	Locale       string  `json:"locale,omitempty"`
 	CloseToTray  bool    `json:"closeToTray"`
+	// FriendsBackupMS is when the user last saved a copy of their key and
+	// contacts.
+	FriendsBackupMS int64 `json:"friendsBackup,omitempty"`
 	SoundPack    string  `json:"soundPack,omitempty"`
 	SoundVolume  float32 `json:"soundVolume"`
 	MuteOnAway   bool    `json:"muteOnAway"`
@@ -93,6 +96,9 @@ type RecentServer struct {
 	Version     string `json:"version,omitempty"`
 	Favorite    bool   `json:"favorite"`
 	LastVisited int64  `json:"lastVisited"`
+	// HTTPSPort is where the server's part in the Sonoryx network listens. Zero
+	// means unknown or none.
+	HTTPSPort uint16 `json:"httpsPort,omitempty"`
 }
 
 const (

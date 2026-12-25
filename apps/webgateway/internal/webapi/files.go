@@ -89,6 +89,36 @@ func (h *handler) attachmentInfo(w http.ResponseWriter, r *http.Request) {
 	}{Name: items[0].Name, Size: items[0].Size})
 }
 
+const maxFileInfos = 64
+
+// attachmentInfos describes many files at once: the page shows a history.
+func (h *handler) attachmentInfos(w http.ResponseWriter, r *http.Request) {
+	s := h.require(w, r)
+	if s == nil {
+		return
+	}
+	texts := r.URL.Query()["id"]
+	if len(texts) == 0 || len(texts) > maxFileInfos {
+		fail(w, http.StatusBadRequest, "Некорректные параметры вложения")
+		return
+	}
+	ids := make([]int64, len(texts))
+	for i, text := range texts {
+		id, ok := attachmentID(text)
+		if !ok {
+			fail(w, http.StatusBadRequest, "Некорректные параметры вложения")
+			return
+		}
+		ids[i] = id
+	}
+	items, err := s.Client.Files().Metadata(r.Context(), ids...)
+	if err != nil {
+		fail(w, http.StatusNotFound, "Вложение недоступно")
+		return
+	}
+	jsonReply(w, http.StatusOK, items)
+}
+
 func (h *handler) attachmentPreview(w http.ResponseWriter, r *http.Request) {
 	s := h.require(w, r)
 	if s == nil {

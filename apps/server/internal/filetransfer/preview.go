@@ -4,16 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	_ "golang.org/x/image/webp"
-	"image"
-	"image/jpeg"
-	_ "image/png"
 	"io"
 	"os"
 	"os/exec"
 	"runtime/debug"
 	"time"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
+	"uniclog.io/sonoryx/internal/thumbnail"
 )
 
 // Thumbnail mode executes before flags or listeners, in a killable child process.
@@ -33,38 +30,7 @@ func makeThumbnail(path string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	cfg, format, err := image.DecodeConfig(io.LimitReader(f, 32<<20))
-	if err != nil {
-		return err
-	}
-	if (format != "jpeg" && format != "png" && format != "webp") || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 40_000_000 {
-		return errors.New("image dimensions or format unsupported")
-	}
-	if _, err = f.Seek(0, 0); err != nil {
-		return err
-	}
-	img, _, err := image.Decode(io.LimitReader(f, 32<<20))
-	if err != nil {
-		return err
-	}
-	width, height := cfg.Width, cfg.Height
-	if width > 320 || height > 320 {
-		if width >= height {
-			height = max(1, height*320/width)
-			width = 320
-		} else {
-			width = max(1, width*320/height)
-			height = 320
-		}
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, width, height))
-	bounds := img.Bounds()
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			dst.Set(x, y, img.At(bounds.Min.X+x*cfg.Width/width, bounds.Min.Y+y*cfg.Height/height))
-		}
-	}
-	return jpeg.Encode(out, dst, &jpeg.Options{Quality: 80})
+	return thumbnail.Make(out, f)
 }
 
 type boundedOutput struct{ bytes.Buffer }

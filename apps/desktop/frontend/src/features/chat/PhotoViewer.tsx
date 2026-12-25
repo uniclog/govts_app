@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
-import {useLocale} from "../../locales/Locale";
-import {desktopAPI} from "../../api";
+import {useLocale} from "@client/locale";
+import {desktopAPI} from "@client/api";
 
 export function PhotoViewer({context, id, thumbnail, name, onClose}: {context: string; id: string; thumbnail: string; name: string; onClose: () => void}) {
     const {m} = useLocale();
