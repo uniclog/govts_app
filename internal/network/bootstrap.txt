@@ -1,0 +1,7 @@
+# Bootstrap servers of the Sonoryx network, one on a line:
+#
+#   sono-relay:name.example.org:9002#key
+#
+# A server prints its line when it starts with -network-bootstrap. The first
+# three are the roots of the search trees. All servers must have the same order,
+# so add new ones at the end and release a new version for everyone.

@@ -44,4 +44,12 @@ node_modules/
 /sonoryx.db-wal
 /sonoryx.db-shm
 /sonoryx-voice.seed
+/sonoryx-network.json
+/sonoryx-network.json.tmp
+/sonoryx-network-blocked.json
+/sonoryx-network-blocked.json.tmp
+/sonoryx-network.db
+/sonoryx-network.db-wal
+/sonoryx-network.db-shm
 /apps/desktop/frontend/bindings/
+/network-chat-data/
