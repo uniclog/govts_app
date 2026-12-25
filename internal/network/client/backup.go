@@ -82,7 +82,12 @@ func (c *Client) Backup(password string) ([]byte, error) {
 	c.mu.Lock()
 	for _, s := range sortedServers(c.servers) {
 		if s.home > 0 {
-			backup.Servers = append(backup.Servers, BackupServer{s.ID, s.Addr})
+			addr := s.Addr
+			// The copy may be for a device outside this one's network.
+			if l := c.links[s.ID]; l != nil && l.conn != nil {
+				addr = l.conn.outsideAddr(addr)
+			}
+			backup.Servers = append(backup.Servers, BackupServer{s.ID, addr})
 		}
 	}
 	c.mu.Unlock()

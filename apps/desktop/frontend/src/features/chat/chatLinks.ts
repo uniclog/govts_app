@@ -1,4 +1,4 @@
-import {Browser} from "@wailsio/runtime";
+import {desktopAPI} from "@client/api";
 import {confirmExternalLink} from "./LinkConfirm";
 
 export type ChatTextPart = {text: string; href?: string};
@@ -94,7 +94,7 @@ export function openConfirmedLink(href: string): void {
     if (url.protocol !== "http:" && url.protocol !== "https:") return;
     void confirmExternalLink(url.href).then((accepted) => {
         if (!accepted) return;
-        void Browser.OpenURL(url.href).catch(() => {
+        void desktopAPI.openLink(url.href).catch(() => {
             window.open(url.href, "_blank", "noopener,noreferrer");
         });
     });

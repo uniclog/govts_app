@@ -1,7 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {PhotoViewer} from "./PhotoViewer";
-import {desktopAPI, type FileAttachment, type FileTask} from "../../api";
-import {useLocale} from "../../locales/Locale";
+import {desktopAPI, type FileAttachment, type FileTask} from "@client/api";
+import {useLocale} from "@client/locale";
 import type {ChatTarget} from "./chatStore";
 import {Icon} from "../../components/Icon";
 import {subscribePreview} from "./filePreviews";
@@ -138,15 +138,7 @@ export async function stageFiles(context: string, target: ChatTarget, files: Fil
     if (files.length > 4) throw new Error("Maximum 4 attachments");
     for (const file of files) {
         if (file.size > maxBytes) throw new Error(`File too large: ${file.name}`);
-        const id = await desktopAPI.fileStageCreate(context);
-        try {
-            for (let offset = 0; offset < file.size; offset += 256 * 1024) {
-                const bytes = new Uint8Array(await file.slice(offset, offset + 256 * 1024).arrayBuffer());
-                let binary = ""; for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-                await desktopAPI.fileStageWrite(id, offset, btoa(binary));
-            }
-            await desktopAPI.fileStageFinish(context, target.kind, target.id, id, file.name);
-        } catch(e) {await desktopAPI.fileStageCancel(id).catch(() => undefined); throw e;}
+        await desktopAPI.fileAdd(context, target.kind, target.id, file);
     }
 }
 

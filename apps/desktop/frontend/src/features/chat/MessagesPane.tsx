@@ -1,9 +1,9 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {createPortal} from "react-dom";
-import {desktopAPI, type ParticipantDTO} from "../../api";
+import {desktopAPI, type ParticipantDTO} from "@client/api";
 import {Icon} from "../../components/Icon";
 import {errorText} from "../../locales";
-import {useLocale} from "../../locales/Locale";
+import {useLocale} from "@client/locale";
 import {ChatPanel} from "./ChatPanel";
 import type {ChatTarget} from "./chatStore";
 import {DialogList} from "./DialogList";

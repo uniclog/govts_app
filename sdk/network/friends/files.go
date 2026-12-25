@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -327,4 +328,45 @@ func (c *Client) image(ctx context.Context, expected string, id int64, key []byt
 func (c *Client) React(number int64, emoji string, on bool) (Message, error) {
 	note, err := c.core.React(number, emoji, on)
 	return messageFrom(note), err
+}
+
+// readPart is how much of a file is asked for at once: a request has a time
+// limit, and the server limits the speed.
+const readPart = 4 << 20
+
+// ReadFile decrypts a file of a message into w, for places without a path.
+// After an error what is written may not be used.
+func (c *Client) ReadFile(ctx context.Context, number int64, index int, w io.Writer) error {
+	f, expected, _, err := c.file(number, index)
+	if err != nil {
+		return err
+	}
+	list, err := c.transfers.FileMetadata(ctx, expected, []string{strconv.FormatInt(f.ID, 10)})
+	if err != nil {
+		return err
+	}
+	if len(list) != 1 || list[0].Deleted || list[0].SHA256 != f.SHA256 {
+		return ErrNoFile
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	source, parts := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		size := list[0].Size
+		for offset := int64(0); offset < size; {
+			n, err := c.transfers.ReadRange(ctx, expected, f.ID, offset, min(offset+readPart, size)-1, size, f.SHA256, parts)
+			if err != nil {
+				parts.CloseWithError(err)
+				return
+			}
+			offset += n
+		}
+		parts.Close()
+	}()
+	err = fileseal.Open(w, source, f.Key)
+	source.Close()
+	cancel()
+	<-done
+	return err
 }

@@ -31,6 +31,9 @@ type Session struct {
 	cancel         context.CancelFunc
 	account, token string
 
+	identityPath, dataDir string
+	friendsPart
+
 	// audioMu keeps a settings read from seeing half of a change.
 	audioMu sync.Mutex
 
@@ -169,6 +172,7 @@ func (s *Session) run() {
 		s.peer = nil
 	}
 	s.peerMu.Unlock()
+	s.closeFriends()
 	// Close saves the settings still waiting for their delayed write.
 	_ = s.Client.Close(context.Background())
 	s.manager.mu.Lock()

@@ -48,6 +48,14 @@ func (c *Conn) outside() string {
 	return c.Server.Addrs[0].Addr().String()
 }
 
+// outsideAddr is outside with the port; addr is what the user has connected to.
+func (c *Conn) outsideAddr(addr string) string {
+	if c.outside() == c.host {
+		return addr
+	}
+	return c.Server.Addrs[0].String()
+}
+
 // OpenFiles opens the storage of the server with this ID, or of the first of
 // the user's servers that keeps files if the ID is zero.
 func (c *Client) OpenFiles(ctx context.Context, id network.ID) (FileServer, error) {

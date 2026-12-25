@@ -1,4 +1,4 @@
-import {desktopAPI, type ChatDialogDTO, type ChatMessageDTO, type ChatPageDTO, type ChatRequestDTO} from "../../api";
+import {desktopAPI, type ChatDialogDTO, type ChatMessageDTO, type ChatPageDTO, type ChatRequestDTO} from "@client/api";
 import {errorCode} from "../../locales";
 import {REACTION_EMOJI} from "./emoji";
 
@@ -11,8 +11,8 @@ export type Conversation = {
     // Pinned message IDs, the latest pin first.
     pinned: string[];
 };
-// The chat context of messages with friends. They are on this computer, so
-// nothing is paced, and Go tells about every change.
+// The chat context of messages with friends. They are on this computer or on
+// the web gateway, so nothing is paced, and Go tells about every change.
 export const friendsContext = "friends";
 const keyOf = (t: ChatTarget) => `${t.kind}:${t.id}`;
 const compare = (a: string, b: string) => BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0;
@@ -189,7 +189,7 @@ export class ChatStore {
             return;
         }
         // A steady stream of changes must not starve the cycle, so a due one joins in.
-        const due = this.local || Date.now() >= this.nextSyncAt;
+        const due = this.local && conversationsOnly || Date.now() >= this.nextSyncAt;
         if (!conversationsOnly && !due) return;
         this.scheduled = true;
         const epoch = this.epoch;
@@ -641,7 +641,8 @@ export class ChatStore {
         const id = compare(last, c.cursor) < 0 ? last : c.cursor;
         if (this.disposed || !this.connected || c.olderWindow || compare(id, c.readId) <= 0) return;
         this.readQueue.set(key, {target, id: maxID(id, this.readQueue.get(key)?.id ?? "0")});
-        this.invalidate();
+        if (this.local) this.changed();
+        else this.invalidate();
     }
     private async flushReads() {
         const epoch = this.epoch;

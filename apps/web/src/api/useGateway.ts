@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError, currentSession } from "./http";
-import type { ChatPage, ClientEvent, MemberJoined, Send, ServerEvent, Snapshot, WebSession } from "./types";
+import { connectChat, endChat, friendsChanged, friendsConnected, setServerName, type ChatPageDTO } from "./chat";
+import type { ClientEvent, MemberJoined, Send, ServerEvent, Snapshot, WebSession } from "./types";
 
 type Pending = {
-  resolve: (page?: ChatPage) => void;
+  resolve: (page?: ChatPageDTO) => void;
   reject: (error: Error) => void;
   timer: number;
 };
@@ -67,6 +68,10 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
           setEvents((current) => [...current, ...event.events].slice(-200));
           return;
         }
+        if (event.type === "friends") {
+          friendsChanged(event.kind);
+          return;
+        }
         if (event.type === "member-joined") {
           memberHandler.current?.(event);
           return;
@@ -77,7 +82,9 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
           setEvents([]);
           setConnection((value) => value + 1);
           setSocketState("online");
+          friendsConnected();
         }
+        setServerName(event.serverName);
         setView(event);
       };
       ws.onclose = ({ code }) => {
@@ -99,6 +106,7 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
       socket.current = undefined;
       ws?.close();
       failPending();
+      endChat();
     };
   }, [session, expired]);
 
@@ -120,6 +128,8 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
       }
     });
   }, []);
+
+  useEffect(() => connectChat(send), [send]);
 
   return { view, events, socketState, connection, send };
 }

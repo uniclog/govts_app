@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {useLocale} from "../../locales/Locale";
+import {useLocale} from "@client/locale";
 
 type PendingLink = {href: string; resolve: (accepted: boolean) => void};
 

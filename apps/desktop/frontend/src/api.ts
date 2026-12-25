@@ -1,4 +1,4 @@
-import {Call, Events} from "@wailsio/runtime";
+import {Browser, Call, Events} from "@wailsio/runtime";
 import {Service} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
 export type FriendsServer = {server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string};
@@ -22,9 +22,9 @@ export type {
     MediaTrustDTO,
     ChatRequestDTO,
     ChatPageDTO,
-    ChatMessageDTO,
-    ChatDialogDTO,
 } from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
+
+export type {Message as ChatMessageDTO, Dialog as ChatDialogDTO} from "../bindings/uniclog.io/sonoryx/internal/friendchat";
 
 import type {AudioMeterDTO, ConnectRequest, ChatRequestDTO} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
@@ -99,10 +99,19 @@ export const desktopAPI = {
     fileMetadata: (context: string, ids: string[]): Promise<FileAttachment[]> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileMetadata", context, ids),
     filePreview: (context: string, id: string): Promise<string> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FilePreview", context, id),
     fileSave: (context: string, id: string): Promise<FileTask> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileSave", context, id),
-    fileStageCreate: (context: string): Promise<string> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageCreate", context),
-    fileStageWrite: (id: string, offset: number, data: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageWrite", id, offset, data),
-    fileStageFinish: (context: string, kind: string, target: string, id: string, name: string): Promise<FileTask> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageFinish", context, kind, target, id, name),
-    fileStageCancel: (id: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.FileStageCancel", id),
+    // Drop and paste give no path, so the file crosses the bridge in parts.
+    fileAdd: async (context: string, kind: string, target: string, file: File): Promise<void> => {
+        const id = await adminCall<string>("FileStageCreate", context);
+        try {
+            for (let offset = 0; offset < file.size; offset += 256 * 1024) {
+                const bytes = new Uint8Array(await file.slice(offset, offset + 256 * 1024).arrayBuffer());
+                let binary = ""; for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+                await adminCall("FileStageWrite", id, offset, btoa(binary));
+            }
+            await adminCall("FileStageFinish", context, kind, target, id, file.name);
+        } catch (e) { await adminCall("FileStageCancel", id).catch(() => undefined); throw e; }
+    },
+    openLink: (href: string): Promise<void> => Browser.OpenURL(href),
     friends: (): Promise<FriendsView> => friendsCall("Friends"),
     friendsAddServer: (address: string): Promise<void> => friendsCall("FriendsAddServer", address),
     friendsRemoveServer: (server: string): Promise<void> => friendsCall("FriendsRemoveServer", server),

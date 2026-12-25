@@ -31,6 +31,7 @@ import (
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/fileapi"
+	"uniclog.io/sonoryx/internal/friendchat"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/transport/udp"
@@ -161,7 +162,7 @@ func TestChatBetweenWebSocketAndSonoryxClient(t *testing.T) {
 	if adminResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("ordinary account reached admin: %d", adminResponse.StatusCode)
 	}
-	call := func(request command) chatPage {
+	call := func(request command) friendchat.Page {
 		t.Helper()
 		request.ID = request.Type[5:]
 		if err := wsjson.Write(ctx, ws, request); err != nil {
@@ -224,7 +225,7 @@ func TestChatBetweenWebSocketAndSonoryxClient(t *testing.T) {
 	if len(direct.Messages) != 1 {
 		t.Fatalf("unexpected direct send result: %+v", direct)
 	}
-	if !slices.ContainsFunc(call(command{Type: "chat.dialogs"}).Dialogs, func(dialog dialogView) bool {
+	if !slices.ContainsFunc(call(command{Type: "chat.dialogs"}).Dialogs, func(dialog friendchat.Dialog) bool {
 		return dialog.UserID == signed(desktopView.UserID)
 	}) {
 		t.Fatal("browser did not see the new private conversation")
@@ -241,7 +242,7 @@ func TestChatBetweenWebSocketAndSonoryxClient(t *testing.T) {
 	content := []byte("web-to-Sonoryx file")
 	attachmentID := uploadChatFixture(t, ctx, client, origin, channel, content)
 	fileMessage := call(command{Type: "chat.send", ChannelID: channel, ClientID: "04000000000000000000000000000000", AttachmentIDs: []string{attachmentID}})
-	if len(fileMessage.Messages) != 1 || !slices.Equal(fileMessage.Messages[0].Attachments, []string{attachmentID}) {
+	if len(fileMessage.Messages) != 1 || !slices.Equal(fileMessage.Messages[0].AttachmentIDs, []string{attachmentID}) {
 		t.Fatalf("attachment missing from the web chat result: %+v", fileMessage)
 	}
 	response, err = client.Get(origin + "/api/files/attachments/" + attachmentID)

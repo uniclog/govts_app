@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/network/client"
 )
 
@@ -95,6 +97,10 @@ func removeDatabase(path string) error {
 	return nil
 }
 
+// SeedFile is a key kept in a file other than DataDir/client.seed, in the same
+// format.
+func SeedFile(path string) identity.Store { return seedFile(path) }
+
 // seedFile is client.seed as the client core reads it.
 type seedFile string
 
@@ -126,7 +132,7 @@ func (f seedFile) setAside(suffix string) error {
 
 // SaveSeed replaces the file in one step: there is always a whole seed.
 func (f seedFile) SaveSeed(seed []byte) error {
-	if err := os.MkdirAll(strings.TrimSuffix(string(f), "client.seed"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(string(f)), 0o700); err != nil {
 		return err
 	}
 	temporary := string(f) + ".new"

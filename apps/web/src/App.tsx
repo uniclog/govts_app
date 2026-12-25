@@ -15,7 +15,7 @@ import { AdminPanel } from "./features/admin/AdminPanel";
 import { LobbyBar, Login } from "./features/auth/Login";
 import { ChannelTree } from "./features/channels/ChannelTree";
 import { ChatWorkspace, type DirectChat } from "./features/chat/ChatWorkspace";
-import { LinkConfirmDialog } from "./features/chat/LinkConfirm";
+import { useChats } from "./features/chat/useChats";
 import { channelMuted, memberNotificationsEnabled, notifyWhenHidden, setChannelMuted, useMutedChannels } from "./features/chat/notifications";
 import { ConnectionProgress, ConnectionStatsPopup } from "./features/connection/ConnectionViews";
 import { ParticipantRow } from "./features/participants/ParticipantRow";
@@ -23,6 +23,8 @@ import { ScreenStageTile, ScreenViewer } from "./features/screen/ScreenTile";
 import { useScreenShare } from "./features/screen/useScreenShare";
 import { SettingsPage, type DeviceChoice } from "./features/settings/SettingsPage";
 import { attentionLockSeconds, errorText, rawError, useLocale } from "./i18n/Locale";
+import { FriendsContext } from "../../desktop/frontend/src/features/chat/friends";
+import { LinkConfirmDialog } from "../../desktop/frontend/src/features/chat/LinkConfirm";
 import { freshWakeGate, wakeClock, wakeDecision, wakeFailed, wakeRejected, wakeSent, type WakeGate } from "../../desktop/frontend/src/features/participants/wakeLimit";
 
 type Overlay = "settings" | "admin" | null;
@@ -130,6 +132,7 @@ function Workspace({ session, expired, signedOut, devices, appearance, onAppeara
   const [page, setPage] = useState<MobilePage>("stage");
   const [settingsShown, setSettingsShown] = useState(false);
   const [chatUnread, setChatUnread] = useState(0);
+  const { server: serverChat, friends } = useChats(view, connected);
   const pageIndex = mobilePages.indexOf(page);
   const goPage = useCallback((index: number) => setPage(mobilePages[index]), []);
   usePageSwipe(workspaceResize.layoutRef, narrow, pageIndex, goPage);
@@ -337,11 +340,11 @@ function Workspace({ session, expired, signedOut, devices, appearance, onAppeara
             </> : <ConnectionProgress status={view?.status ?? "connecting"} error={view?.error ?? gatewayIssue} events={events} onCancel={() => void leave()} />}
           </section>
           <div className="workspace-divider workspace-chat-divider" {...workspaceResize.separatorProps("chat")} />
-          {connected && room && view
-            ? <ChatWorkspace key={connection + ":" + view.sessionId} channelId={room.id} channelName={room.name} userId={view.userId} localName={localName}
-              revision={view.chatRevision} send={send} requested={requested} events={events} participants={participants} connected={connected} hidden={infoVisible}
+          <FriendsContext.Provider value={friends}>
+            <ChatWorkspace server={serverChat} friends={friends} channelId={connected && room ? room.id : "0"} channelName={room?.name ?? ""} localName={localName}
+              requested={requested} events={events} participants={participants} connected={connected} hidden={infoVisible}
               offscreen={narrow && page !== "chat"} onUnread={setChatUnread} />
-            : <section id="server-content-pane" className="channel-content" data-mobile-page="chat"><div className="chat-placeholder">{m.channels.waitingChannel}</div></section>}
+          </FriendsContext.Provider>
           {infoVisible && room && <section id="channel-info-pane" className="panel channel-detail" data-mobile-page="chat">
             <div className="channel-info-heading"><span>{m.channels.info}</span><button type="button" aria-label={m.channels.closeInfo} onClick={() => setShowInfo(false)}>×</button></div>
             <h2>{room.name}</h2>

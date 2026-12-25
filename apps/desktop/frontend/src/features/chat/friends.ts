@@ -1,5 +1,5 @@
 import {createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState} from "react";
-import {desktopAPI, type ChatDialogDTO, type ChatMessageDTO, type FriendsView} from "../../api";
+import {desktopAPI, type ChatDialogDTO, type ChatMessageDTO, type FriendsView} from "@client/api";
 import {ChatStore, friendsContext} from "./chatStore";
 import {channelNotificationScope} from "./channelNotifications";
 

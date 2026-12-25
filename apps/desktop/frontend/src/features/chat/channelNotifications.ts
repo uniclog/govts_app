@@ -1,5 +1,5 @@
 import {useCallback, useSyncExternalStore} from "react";
-import type {ChatMessageDTO} from "../../api";
+import type {ChatMessageDTO} from "@client/api";
 import {safeChatText} from "./chatLinks";
 
 // Channels whose chat raises no sound and no popup, per server and account:

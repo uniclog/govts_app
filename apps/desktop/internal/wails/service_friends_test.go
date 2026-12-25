@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"uniclog.io/sonoryx/internal/friendchat"
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/network/friends"
 )
@@ -47,17 +48,17 @@ func TestFriendsUseTheChat(t *testing.T) {
 	if first.ClientID != "c1" || first.Status != "waiting" || first.SenderID != s.Friends().Contact || first.RecipientID != bob {
 		t.Errorf("sent %+v", first)
 	}
-	for range friendsPage + 10 {
+	for range friendchat.PageSize + 10 {
 		do(ChatRequestDTO{Operation: "send", Text: "more"})
 	}
 	latest := do(ChatRequestDTO{Operation: "history", Cursor: "0"})
-	if len(latest.Messages) != friendsPage || !latest.HasMore || latest.Cursor != latest.Messages[0].ID {
+	if len(latest.Messages) != friendchat.PageSize || !latest.HasMore || latest.Cursor != latest.Messages[0].ID {
 		t.Errorf("%d messages, more %v, cursor %s", len(latest.Messages), latest.HasMore, latest.Cursor)
 	}
 	if older := do(ChatRequestDTO{Operation: "history", Cursor: latest.Cursor}); len(older.Messages) != 11 || older.HasMore || older.Messages[0].ID != first.ID {
 		t.Errorf("%d older messages, more %v", len(older.Messages), older.HasMore)
 	}
-	if fresh := do(ChatRequestDTO{Operation: "history", Cursor: first.ID, Forward: true}); len(fresh.Messages) != friendsPage+10 || fresh.HasMore || fresh.Cursor != latest.LatestID {
+	if fresh := do(ChatRequestDTO{Operation: "history", Cursor: first.ID, Forward: true}); len(fresh.Messages) != friendchat.PageSize+10 || fresh.HasMore || fresh.Cursor != latest.LatestID {
 		t.Errorf("%d new messages, cursor %s", len(fresh.Messages), fresh.Cursor)
 	}
 	if liked := do(ChatRequestDTO{Operation: "react", Cursor: first.ID, Text: "🔥", Forward: true}).Messages[0]; len(liked.Reactions) != 1 || !liked.Reactions[0].Mine {
@@ -82,31 +83,26 @@ func TestFriendsUseTheChat(t *testing.T) {
 	}
 }
 
-func TestFriendFileID(t *testing.T) {
-	for index := range friends.MaxFiles {
-		if number, got, err := friendFile(friendFileID(7, index)); err != nil || number != 7 || got != index {
-			t.Errorf("%d: %d %d %v", index, number, got, err)
-		}
-	}
-}
-
 func TestRestoreOfFriendsKeepsTheClientOnFailure(t *testing.T) {
 	s, other := friendsService(t), friendsService(t)
-	client, _ := other.friendsClient()
+	client, _ := other.friends.Client()
+	config := friends.Config{DataDir: t.TempDir()}
+	s.friends.Close()
+	s.friends.Open(config)
 	copied, err := client.Backup("long password")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done, err := s.restoreFriends(copied, "long password", false); done || err == nil || !strings.Contains(err.Error(), "friends-other-identity") {
-		t.Errorf("another key: %v %v", done, err)
+	if err := s.friends.Restore(copied, "long password", false); err == nil || !strings.Contains(err.Error(), "friends-other-identity") {
+		t.Errorf("another key: %v", err)
 	}
 	if !s.Friends().Available {
 		t.Error("the messages are closed")
 	}
-	if done, err := s.restoreFriends(copied, "long password", true); !done || err != nil {
-		t.Errorf("replace: %v %v", done, err)
+	if err := s.friends.Restore(copied, "long password", true); err != nil {
+		t.Errorf("replace: %v", err)
 	}
-	OpenFriends(s, s.friendsConfig, nil)
+	OpenFriends(s, config, nil)
 	if s.Friends().Contact != other.Friends().Contact {
 		t.Error("the key was not restored")
 	}

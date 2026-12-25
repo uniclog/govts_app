@@ -9,6 +9,7 @@ import (
 
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
 	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/internal/friendchat"
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/admin"
 	sdkchat "uniclog.io/sonoryx/sdk/chat"
@@ -28,11 +29,11 @@ type command struct {
 	AttachmentIDs []string `json:"attachmentIds,omitempty"`
 }
 type result struct {
-	Type  string    `json:"type"`
-	ID    string    `json:"id"`
-	OK    bool      `json:"ok"`
-	Error string    `json:"error,omitempty"`
-	Page  *chatPage `json:"page,omitempty"`
+	Type  string           `json:"type"`
+	ID    string           `json:"id"`
+	OK    bool             `json:"ok"`
+	Error string           `json:"error,omitempty"`
+	Page  *friendchat.Page `json:"page,omitempty"`
 }
 type channelView struct {
 	ID      string `json:"id"`
@@ -119,41 +120,10 @@ func state(s *session.Session, kind string) snapshot {
 	return result
 }
 
-type chatMessage struct {
-	ID          string         `json:"id"`
-	SenderID    string         `json:"senderId"`
-	SenderName  string         `json:"senderName"`
-	Text        string         `json:"text"`
-	At          int64          `json:"sentAtMs"`
-	Deleted     bool           `json:"deleted"`
-	Revision    string         `json:"revision"`
-	Reactions   []reactionView `json:"reactions,omitempty"`
-	Attachments []string       `json:"attachmentIds,omitempty"`
-}
-type reactionView struct {
-	Emoji string `json:"emoji"`
-	Count uint16 `json:"count"`
-	Mine  bool   `json:"mine"`
-}
-type dialogView struct {
-	UserID string `json:"userId"`
-	Name   string `json:"name"`
-	Unread uint32 `json:"unread"`
-}
-type chatPage struct {
-	ChannelID string        `json:"channelId,omitempty"`
-	UserID    string        `json:"userId,omitempty"`
-	Cursor    string        `json:"cursor"`
-	HasMore   bool          `json:"hasMore"`
-	Messages  []chatMessage `json:"messages"`
-	Dialogs   []dialogView  `json:"dialogs,omitempty"`
-	PinnedIDs []string      `json:"pinnedIds,omitempty"`
-}
-
 var errCommand = errors.New("Некорректная команда")
 var errChatChannel = errors.New("Канальный чат доступен после входа в этот канал")
 
-func execute(ctx context.Context, s *session.Session, c command) (*chatPage, error) {
+func execute(ctx context.Context, s *session.Session, c command) (*friendchat.Page, error) {
 	if c.Type != "chat.send" && len(c.AttachmentIDs) != 0 {
 		return nil, errCommand
 	}
@@ -192,7 +162,7 @@ func execute(ctx context.Context, s *session.Session, c command) (*chatPage, err
 	}
 }
 
-func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error) {
+func chat(ctx context.Context, s *session.Session, c command) (*friendchat.Page, error) {
 	usesForward := c.Type == "chat.history" || c.Type == "chat.react" || c.Type == "chat.pin" || c.Type == "chat.pins"
 	if c.Value != nil || (c.Type != "chat.send" && c.ClientID != "") ||
 		(c.Type != "chat.send" && c.Type != "chat.react" && c.Text != "") ||
@@ -273,24 +243,8 @@ func chat(ctx context.Context, s *session.Session, c command) (*chatPage, error)
 	if err != nil {
 		return nil, err
 	}
-	out := &chatPage{ChannelID: c.ChannelID, UserID: c.UserID, Cursor: signed(page.Cursor), HasMore: page.HasMore, Messages: make([]chatMessage, 0, len(page.Messages))}
-	for _, m := range page.Messages {
-		message := chatMessage{ID: signed(m.ID), SenderID: signed(m.SenderID), SenderName: m.SenderName, Text: m.Text, At: m.SentAtMS, Deleted: m.Deleted, Revision: signed(m.Revision)}
-		for _, reaction := range m.Reactions {
-			message.Reactions = append(message.Reactions, reactionView(reaction))
-		}
-		for _, id := range m.AttachmentIDs {
-			message.Attachments = append(message.Attachments, signed(id))
-		}
-		out.Messages = append(out.Messages, message)
-	}
-	for _, dialog := range page.Dialogs {
-		out.Dialogs = append(out.Dialogs, dialogView{UserID: signed(dialog.UserID), Name: dialog.DisplayName, Unread: dialog.Unread})
-	}
-	for _, id := range page.PinnedIDs {
-		out.PinnedIDs = append(out.PinnedIDs, signed(id))
-	}
-	return out, nil
+	out := friendchat.FromServer(page)
+	return &out, nil
 }
 
 func commandError(kind string, err error) string {

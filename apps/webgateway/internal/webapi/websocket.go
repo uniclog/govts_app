@@ -44,6 +44,7 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(8192)
+	s.OpenFriends()
 	ctx, cancel := context.WithCancel(s.Context())
 	defer cancel()
 	updates, unsubscribe := s.Client.Subscribe(ctx)
@@ -171,6 +172,13 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 			if err != nil || write(encoded) != nil {
 				return
 			}
+		case <-s.FriendsWoken():
+			for _, kind := range s.FriendsEvents() {
+				encoded, err := json.Marshal(friendsChanged{Type: "friends", Kind: kind})
+				if err != nil || write(encoded) != nil {
+					return
+				}
+			}
 		case reply := <-results:
 			encoded, err := json.Marshal(reply)
 			if err != nil || write(encoded) != nil {
@@ -215,6 +223,12 @@ type memberJoined struct {
 
 func memberJoinedView(event sdk.MemberEvent) memberJoined {
 	return memberJoined{Type: "member-joined", SessionID: decimal(event.SessionID), Name: event.Name, ChannelID: decimal(event.ChannelID)}
+}
+
+// friendsChanged tells the page that its messages with friends have changed.
+type friendsChanged struct {
+	Type string `json:"type"`
+	Kind string `json:"kind"`
 }
 
 type eventBatch struct {

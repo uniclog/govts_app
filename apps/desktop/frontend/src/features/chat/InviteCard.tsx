@@ -1,8 +1,8 @@
 import {useEffect, useRef, useState} from "react";
-import type {ChatMessageDTO} from "../../api";
+import type {ChatMessageDTO} from "@client/api";
 import {Icon} from "../../components/Icon";
 import {errorText} from "../../locales";
-import {useLocale} from "../../locales/Locale";
+import {useLocale} from "@client/locale";
 import {channelNotificationScope} from "./channelNotifications";
 import {friendsContext} from "./chatStore";
 import {isInvited, useFriendsContext} from "./friends";

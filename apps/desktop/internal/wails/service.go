@@ -9,6 +9,7 @@ import (
 	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
 	"uniclog.io/sonoryx/internal/clientsettings"
+	"uniclog.io/sonoryx/internal/friendchat"
 	"uniclog.io/sonoryx/internal/serverstatus"
 	"uniclog.io/sonoryx/sdk"
 )
@@ -26,7 +27,7 @@ type Service struct {
 	audio *nativeaudio.Controller
 	preferences
 	connectionState
-	friendsState
+	friends friendchat.Chat
 	// audioSwitchMu orders microphone and speaker clicks with their cues.
 	audioSwitchMu     sync.Mutex
 	hotkeyKeys        map[string]string

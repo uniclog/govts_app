@@ -6,7 +6,15 @@ import versions from "../../version/version.json" with { type: "json" };
 const fontPackages = new URL("./node_modules/@fontsource/", import.meta.url);
 
 export default defineConfig({
-  resolve: { alias: { "@fontsource": fileURLToPath(fontPackages).replace(/[\\/]$/, "") } },
+  resolve: {
+    alias: {
+      "@fontsource": fileURLToPath(fontPackages).replace(/[\\/]$/, ""),
+      // What the desktop chat components take from the client they run in.
+      "@client/api": fileURLToPath(new URL("./src/api/chat.ts", import.meta.url)),
+      "@client/locale": fileURLToPath(new URL("./src/i18n/Locale.tsx", import.meta.url)),
+    },
+    dedupe: ["react", "react-dom"],
+  },
   build: { assetsInlineLimit: (path) => path.endsWith(".woff2") ? false : undefined },
   plugins: [{
     name: "sonoryx-web-version",

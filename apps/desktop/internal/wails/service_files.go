@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"uniclog.io/sonoryx/internal/friendchat"
 	"uniclog.io/sonoryx/sdk/chat"
 	"uniclog.io/sonoryx/sdk/files"
 )
@@ -44,7 +45,7 @@ func (s *Service) filesIn(expected string) *files.Client { return s.sdk.Files().
 
 func (s *Service) FileQueue(expected string) []FileTaskDTO {
 	if expected == friendsContext {
-		return s.friendsQueue()
+		return s.friends.Queue()
 	}
 	list := []FileTaskDTO{}
 	for _, t := range s.filesIn(expected).List() {
@@ -74,7 +75,7 @@ func (s *Service) FileAttached(expected string, ids []string) error {
 
 func (s *Service) FileControl(expected, id, action string) error {
 	if expected == friendsContext {
-		client, err := s.friendsClient()
+		client, err := s.friends.Client()
 		if err != nil {
 			return err
 		}
@@ -85,7 +86,7 @@ func (s *Service) FileControl(expected, id, action string) error {
 
 func (s *Service) FileCapabilities(expected string) (map[string]any, error) {
 	if expected == friendsContext {
-		return friendCapabilities(), nil
+		return friendchat.Capabilities(), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
@@ -127,7 +128,7 @@ func (s *Service) FileAdmin(expected, method, cursor string, input map[string]an
 }
 
 func (s *Service) FilePick(expected, kind, targetID string) ([]FileTaskDTO, error) {
-	upload := func(path string) (FileTaskDTO, error) { return s.friendUpload(targetID, path) }
+	upload := func(path string) (FileTaskDTO, error) { return s.friends.Upload(targetID, path) }
 	if expected != friendsContext {
 		target, err := fileTarget(kind, targetID)
 		if err != nil {
@@ -165,7 +166,7 @@ func (s *Service) FilePick(expected, kind, targetID string) ([]FileTaskDTO, erro
 
 func (s *Service) FileMetadata(expected string, ids []string) ([]files.Attachment, error) {
 	if expected == friendsContext {
-		return s.friendFiles(ids)
+		return s.friends.Files(ids)
 	}
 	values := make([]int64, 0, len(ids))
 	for _, value := range ids {
@@ -182,7 +183,13 @@ func (s *Service) FileMetadata(expected string, ids []string) ([]files.Attachmen
 
 func (s *Service) FilePreview(expected, id string) (string, error) {
 	if expected == friendsContext {
-		return s.friendPreview(id)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		data, err := s.friends.Preview(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data), nil
 	}
 	value, err := attachmentID(id)
 	if err != nil {
@@ -201,7 +208,7 @@ func (s *Service) FilePreview(expected, id string) (string, error) {
 func (s *Service) FileOriginalImage(ctx context.Context, expected, id string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	open := func() ([]byte, string, error) { return s.friendImage(ctx, id) }
+	open := func() ([]byte, string, error) { return s.friends.Image(ctx, id) }
 	if expected != friendsContext {
 		value, err := attachmentID(id)
 		if err != nil {
@@ -267,7 +274,7 @@ const friendStage = friendsContext + ":"
 // Drop/paste data crosses the bridge in bounded chunks.
 func (s *Service) FileStageCreate(expected string) (string, error) {
 	if expected == friendsContext {
-		client, err := s.friendsClient()
+		client, err := s.friends.Client()
 		if err != nil {
 			return "", err
 		}
@@ -288,7 +295,7 @@ func (s *Service) FileStageWrite(id string, offset int64, data string) error {
 		return err
 	}
 	if stage, ok := strings.CutPrefix(id, friendStage); ok {
-		client, err := s.friendsClient()
+		client, err := s.friends.Client()
 		if err != nil {
 			return err
 		}
@@ -299,7 +306,7 @@ func (s *Service) FileStageWrite(id string, offset int64, data string) error {
 
 func (s *Service) FileStageFinish(expected, kind, targetID, id, name string) (FileTaskDTO, error) {
 	if expected == friendsContext {
-		return s.finishFriendUpload(targetID, strings.TrimPrefix(id, friendStage), name)
+		return s.friends.FinishUpload(targetID, strings.TrimPrefix(id, friendStage), name)
 	}
 	target, err := fileTarget(kind, targetID)
 	if err != nil {
@@ -311,7 +318,7 @@ func (s *Service) FileStageFinish(expected, kind, targetID, id, name string) (Fi
 
 func (s *Service) FileStageCancel(id string) error {
 	if stage, ok := strings.CutPrefix(id, friendStage); ok {
-		client, err := s.friendsClient()
+		client, err := s.friends.Client()
 		if err != nil {
 			return err
 		}

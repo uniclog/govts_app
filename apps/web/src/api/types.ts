@@ -1,3 +1,5 @@
+import type { ChatPageDTO } from "./chat";
+
 export type Status = "connecting" | "connected" | "reconnecting" | "disconnected";
 
 export interface Channel {
@@ -57,35 +59,7 @@ export interface ScreenStream {
   channelId: string;
 }
 
-export interface ChatMessage {
-  id: string;
-  revision: string;
-  senderId: string;
-  senderName: string;
-  text: string;
-  sentAtMs: number;
-  deleted: boolean;
-  reactions?: { emoji: string; count: number; mine: boolean }[];
-  attachmentIds?: string[];
-}
-
-export interface ChatPage {
-  channelId?: string;
-  userId?: string;
-  cursor: string;
-  hasMore: boolean;
-  messages: ChatMessage[];
-  dialogs?: Dialog[];
-  pinnedIds?: string[];
-}
-
-export interface Dialog {
-  userId: string;
-  name: string;
-  unread: number;
-}
-
-export type ChatTarget = { channelId: string; userId?: never } | { userId: string; channelId?: never };
+type ChatTarget = { channelId: string; userId?: never } | { userId: string; channelId?: never };
 
 type ChatCommand =
   | { type: "chat.watermark" }
@@ -111,8 +85,9 @@ export interface ClientEvent {
 // MemberJoined: the client core saw someone else enter the local channel.
 export interface MemberJoined { type: "member-joined"; sessionId: string; name: string; channelId: string }
 export type ServerEvent = Snapshot | { type: "events"; events: ClientEvent[] } | MemberJoined |
-  { type: "result"; id: string; ok: boolean; error?: string; page?: ChatPage };
-export type Send = (command: Command) => Promise<ChatPage | undefined>;
+  { type: "result"; id: string; ok: boolean; error?: string; page?: ChatPageDTO } |
+  { type: "friends"; kind: string };
+export type Send = (command: Command) => Promise<ChatPageDTO | undefined>;
 
 export interface WebSession {
   expiresAt: string | null;

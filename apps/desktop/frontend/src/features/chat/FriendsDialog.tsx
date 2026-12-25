@@ -1,9 +1,9 @@
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
-import {desktopAPI, type FriendsView, type RecentServer} from "../../api";
+import {desktopAPI, type FriendsView, type RecentServer} from "@client/api";
 import {Icon} from "../../components/Icon";
 import {errorText} from "../../locales";
-import {useLocale} from "../../locales/Locale";
+import {useLocale} from "@client/locale";
 import {isContact, type Friends} from "./friends";
 
 const maxServers = 3;
@@ -105,7 +105,8 @@ export function FriendsDialog({friends, view, onClose}: {friends: Friends; view:
                 <small>{index === 0 ? m.friends.main : m.friends.spare}{server.online ? "" : ` · ${problemText(server.problem, server.online, m)}`}</small></span>
                 {chosen.length > 1 && <button type="button" className="friend-tool" title={m.friends.removeServer} aria-label={`${m.friends.removeServer}: ${server.title}`} onClick={() => void run(() => desktopAPI.friendsRemoveServer(server.server))}><Icon name="close"/></button>}</div>)}
             {adding ? <ServerButtons view={view} onError={setError} onChanged={async () => { setAdding(false); await friends.reload(); }}/>
-                : chosen.length < maxServers && <button className="friend-button" type="button" onClick={() => setAdding(true)}>{m.friends.addServer}</button>}
+                // Only the web gateway names a server: its own, the only one to register on.
+                : chosen.length < maxServers && !chosen.some((server) => server.name) && <button className="friend-button" type="button" onClick={() => setAdding(true)}>{m.friends.addServer}</button>}
         </section>
         <section><h3>{m.friends.backup}</h3><p>{restored ? m.friends.restored : backupAt ? m.friends.backupAt(new Date(backupAt).toLocaleString(htmlLang)) : m.friends.backupNone}</p>
             <div className="friend-line"><input type="password" autoComplete="new-password" value={password} placeholder={`${m.friends.backupPassword}. ${m.friends.passwordHint}`} aria-label={m.friends.backupPassword} onChange={(event) => setPassword(event.target.value)}/>

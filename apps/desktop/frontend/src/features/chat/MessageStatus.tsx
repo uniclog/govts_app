@@ -1,5 +1,5 @@
 import {Icon} from "../../components/Icon";
-import {useLocale} from "../../locales/Locale";
+import {useLocale} from "@client/locale";
 
 // How far an own message to a friend has come; a failed one can be sent again.
 export function MessageStatus({status, onResend}: {status: string; onResend?: () => void}) {
