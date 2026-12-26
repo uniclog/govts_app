@@ -6,11 +6,27 @@ import (
 	"fmt"
 
 	lib "github.com/MarcosTypeAP/go-rnnoise"
+	"uniclog.io/sonoryx/internal/audio"
 )
 
 // Available reports whether this build carries the RNNoise model. Builds
 // without cgo, or with the nornnoise tag, pass audio through unchanged.
 const Available = true
+
+// NewMicrophoneFilter creates a filter for the client's capture format.
+func NewMicrophoneFilter(config audio.CodecConfig, settings Settings) (audio.PCMFilter, error) {
+	if config.SampleRate != SampleRate || config.Channels != 1 {
+		return nil, fmt.Errorf("RNNoise requires %d Hz mono audio, got %d Hz with %d channels", SampleRate, config.SampleRate, config.Channels)
+	}
+	if config.SamplesPerFrame%FrameSize != 0 {
+		return nil, fmt.Errorf("RNNoise frame size %d does not divide client frame size %d", FrameSize, config.SamplesPerFrame)
+	}
+	processor, err := New(settings)
+	if err != nil {
+		return nil, fmt.Errorf("create RNNoise processor: %w", err)
+	}
+	return processor, nil
+}
 
 // Both conversions fail to compile if the C library changes its frame size.
 const (

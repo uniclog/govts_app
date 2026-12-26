@@ -3,7 +3,33 @@ package rnnoise
 import (
 	"errors"
 	"testing"
+
+	"uniclog.io/sonoryx/internal/audio"
 )
+
+func TestMicrophoneFilterRespectsBuildAvailability(t *testing.T) {
+	config := audio.DefaultCodecConfig()
+	filter, err := NewMicrophoneFilter(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filter != nil {
+		defer filter.Close()
+	}
+	if (filter != nil) != Available {
+		t.Fatalf("filter present = %t, available = %t", filter != nil, Available)
+	}
+
+	config.SamplesPerFrame++
+	filter, err = NewMicrophoneFilter(config, nil)
+	if filter != nil {
+		filter.Close()
+		t.Fatal("unexpected filter for a partial RNNoise frame")
+	}
+	if (err != nil) != Available {
+		t.Fatalf("partial frame error = %v, available = %t", err, Available)
+	}
+}
 
 func TestProcessorAcceptsClientFrame(t *testing.T) {
 	p, err := New()
