@@ -1,10 +1,28 @@
+//go:build !nowebrtcvad
+
 package vad
 
 import (
 	"fmt"
 
 	webrtcvad "github.com/rolandhe/go-vad"
+	"uniclog.io/sonoryx/internal/audio"
 )
+
+const WebRTCAvailable = true
+
+func NewMicrophoneDetector(config audio.CodecConfig) (Detector, error) {
+	detector, err := NewWebRTC(WebRTCConfig{
+		SampleRate:      config.SampleRate,
+		Channels:        config.Channels,
+		SamplesPerFrame: config.SamplesPerFrame,
+		Aggressiveness:  ModeAggressive,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create WebRTC VAD: %w", err)
+	}
+	return detector, nil
+}
 
 const (
 	ModeQuality        = 0

@@ -12,6 +12,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/audio/rnnoise"
+	"uniclog.io/sonoryx/internal/audio/vad"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/sdk/device"
@@ -34,6 +35,10 @@ const (
 // NoiseSuppressionAvailable reports whether this build carries RNNoise. It
 // needs cgo; without it SetNoiseSuppression has no effect.
 func NoiseSuppressionAvailable() bool { return rnnoise.Available }
+
+// WebRTCVADAvailable reports whether speech detection is built in.
+// Without it the voice gate uses the input level for all enabled modes.
+func WebRTCVADAvailable() bool { return vad.WebRTCAvailable }
 
 var (
 	// ErrMicrophoneBusy: a voice session holds the microphone.

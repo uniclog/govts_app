@@ -165,11 +165,12 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                     </section>
                     <section className="settings-card">
                         <SettingToggle title={m.settings.vad}
-                                       description={m.settings.vadHint}
+                                       description={view.audio.webRTCVADAvailable ? m.settings.vadHint : m.settings.vadLevelOnly}
                                        checked={view.audio.vadEnabled}
                                        onChange={(value) => invoke(() => desktopAPI.setVADEnabled(value))}/>
-                        <Select id="vad-mode" className="mode-select" label={m.settings.mode} value={view.audio.vadMode}
-                                disabled={!view.audio.vadEnabled}
+                        <Select id="vad-mode" className="mode-select" label={m.settings.mode}
+                                value={view.audio.webRTCVADAvailable ? view.audio.vadMode : "level"}
+                                disabled={!view.audio.vadEnabled || !view.audio.webRTCVADAvailable}
                                 options={vadModeOptions(m)}
                                 labelExtra={<span className={`gate-indicator ${view.audio.vadOpen ? "open" : ""}`}>{view.audio.vadOpen ? m.settings.transmitting : m.settings.waitingSpeech}</span>}
                                 onChange={(value) => void invoke(() => desktopAPI.setVADMode(value))}/>

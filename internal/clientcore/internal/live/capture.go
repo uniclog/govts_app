@@ -108,6 +108,9 @@ func EncodeLoopWithPipeline(
 					settings := states[0].Audio.VADSnapshot()
 					gateConfig = settings.GateConfig()
 				}
+				if !vad.WebRTCAvailable && detector == nil && gateConfig.Mode != voicegate.ModeDisabled {
+					gateConfig.Mode = voicegate.ModeLevel
+				}
 				if err := gate.Configure(gateConfig); err != nil {
 					return fmt.Errorf("configure microphone voice gate: %w", err)
 				}
@@ -119,7 +122,9 @@ func EncodeLoopWithPipeline(
 				}
 				vadEnabled = currentVADEnabled
 				haveVADSetting = true
-				if currentVADEnabled {
+				if gateConfig.Mode == voicegate.ModeLevel && detector == nil {
+					result.LevelDBFS = vad.LevelDBFS(pcmFrame.Samples)
+				} else if currentVADEnabled {
 					if detector == nil {
 						return errors.New("microphone VAD is enabled without a detector")
 					}

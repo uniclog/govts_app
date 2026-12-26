@@ -58,6 +58,7 @@ const emptyView: ClientViewDTO = {
         rnnoiseSensitivity: 1,
         microphoneGain: 1,
         vadEnabled: false,
+        webRTCVADAvailable: false,
         vadMode: "hybrid",
         vadSensitivity: 0.5,
         vadOpen: false

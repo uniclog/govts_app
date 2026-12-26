@@ -461,6 +461,7 @@ export const en = {
         denoiseAmountHint: "Higher values suppress more background noise.",
         vad: "Voice activity detection (VAD)",
         vadHint: "The microphone sends audio when speech is detected.",
+        vadLevelOnly: "This build uses the microphone level to activate transmission. WebRTC speech detection is unavailable.",
         mode: "Mode",
         transmitting: "Transmitting",
         waitingSpeech: "Waiting for speech",

@@ -54,15 +54,17 @@ func runSession(parent context.Context, conn *udp.ClientPacketConn, state *voice
 			runErr = errors.Join(runErr, fmt.Errorf("close microphone filter: %w", err))
 		}
 	}()
-	detector, err := newMicrophoneVAD(codecConfig)
+	detector, err := audiovad.NewMicrophoneDetector(codecConfig)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := detector.Close(); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("close microphone VAD: %w", err))
-		}
-	}()
+	if detector != nil {
+		defer func() {
+			if err := detector.Close(); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("close microphone VAD: %w", err))
+			}
+		}()
+	}
 	gate, err := voicegate.New(state.Audio.VADSnapshot().GateConfig())
 	if err != nil {
 		return fmt.Errorf("create microphone voice gate: %w", err)
@@ -271,19 +273,6 @@ func newMicrophoneFilter(config audio.CodecConfig, settings audiornnoise.Setting
 		return nil, fmt.Errorf("create RNNoise processor: %w", err)
 	}
 	return processor, nil
-}
-
-func newMicrophoneVAD(config audio.CodecConfig) (audiovad.Detector, error) {
-	detector, err := audiovad.NewWebRTC(audiovad.WebRTCConfig{
-		SampleRate:      config.SampleRate,
-		Channels:        config.Channels,
-		SamplesPerFrame: config.SamplesPerFrame,
-		Aggressiveness:  audiovad.ModeAggressive,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create WebRTC VAD: %w", err)
-	}
-	return detector, nil
 }
 
 type lockedOutput struct {

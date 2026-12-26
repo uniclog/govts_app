@@ -68,6 +68,7 @@ type AudioStateDTO struct {
 	RNNoiseSensitivity float32 `json:"rnnoiseSensitivity"`
 	MicrophoneGain     float32 `json:"microphoneGain"`
 	VADEnabled         bool    `json:"vadEnabled"`
+	WebRTCVADAvailable bool    `json:"webRTCVADAvailable"`
 	VADMode            string  `json:"vadMode"`
 	VADSensitivity     float32 `json:"vadSensitivity"`
 	VADOpen            bool    `json:"vadOpen"`
@@ -256,6 +257,7 @@ func viewDTO(state sdk.State, lastError string) ClientViewDTO {
 			RNNoiseSensitivity: audio.NoiseStrength,
 			MicrophoneGain:     audio.MicrophoneGain,
 			VADEnabled:         audio.VADEnabled,
+			WebRTCVADAvailable: voice.WebRTCVADAvailable(),
 			VADMode:            audio.VADMode,
 			VADSensitivity:     audio.VADSensitivity,
 			VADOpen:            audio.VADOpen,

@@ -160,14 +160,12 @@ func BenchmarkMicrophoneFilterVADGate48k20ms(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = filter.Close() })
-	detector, err := vad.NewWebRTC(vad.WebRTCConfig{
-		SampleRate:      48000,
-		Channels:        1,
-		SamplesPerFrame: 960,
-		Aggressiveness:  vad.ModeAggressive,
-	})
+	detector, err := vad.NewMicrophoneDetector(audio.DefaultCodecConfig())
 	if err != nil {
 		b.Fatal(err)
+	}
+	if detector == nil {
+		b.Skip("WebRTC VAD is unavailable")
 	}
 	b.Cleanup(func() { _ = detector.Close() })
 	config := DefaultConfig()
