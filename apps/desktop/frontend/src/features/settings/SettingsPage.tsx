@@ -278,7 +278,11 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                                    checked={view.deafenOnAway}
                                    onChange={(value) => invoke(() => desktopAPI.setDeafenOnAway(value))}/>
                 </section>
-                <HotkeySettings/></>}
+                {view.hotkeysAvailable ? <HotkeySettings/> : <section className="settings-card">
+                    <h3>{m.settings.hotkeys}</h3>
+                    <p className="device-hint">{m.settings.hotkeysUnavailable}</p>
+                </section>}
+                </>}
                 {section === "updates" && <UpdatesPanel updates={updates}/>}
             </div>
             </div>

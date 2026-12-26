@@ -36,6 +36,9 @@ type HotkeyDTO struct {
 // StartHotkeys arms the saved shortcuts when they are enabled. The listener
 // is not created while they are off, so nothing is captured.
 func StartHotkeys(s *Service) {
+	if !hotkeys.Available {
+		return
+	}
 	s.hotkeyLifecycleMu.Lock()
 	defer s.hotkeyLifecycleMu.Unlock()
 	s.settingsMu.RLock()
@@ -86,7 +89,7 @@ func StopHotkeys(s *Service) {
 func (s *Service) HotkeysEnabled() bool {
 	s.settingsMu.RLock()
 	defer s.settingsMu.RUnlock()
-	return s.hotkeysEnabled
+	return hotkeys.Available && s.hotkeysEnabled
 }
 
 func (s *Service) SetHotkeysEnabled(value bool) error {
@@ -100,7 +103,7 @@ func (s *Service) SetHotkeysEnabled(value bool) error {
 func (s *Service) Hotkeys() []HotkeyDTO {
 	s.settingsMu.RLock()
 	keys := cloneStringMap(s.hotkeyKeys)
-	enabled := s.hotkeysEnabled
+	enabled := hotkeys.Available && s.hotkeysEnabled
 	s.settingsMu.RUnlock()
 	s.hotkeyMu.Lock()
 	failed := s.hotkeyErrors

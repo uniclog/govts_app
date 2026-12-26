@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
 )
 
 func TestHotkeyCaptureLeaseRestoresHotkeysWithoutRenderer(t *testing.T) {
@@ -32,7 +34,7 @@ func TestHotkeyCaptureLeaseRestoresHotkeysWithoutRenderer(t *testing.T) {
 			t.Fatal("recording did not expire without EndHotkeyCapture")
 		}
 	}
-	if !s.HotkeysEnabled() {
+	if s.HotkeysEnabled() != hotkeys.Available {
 		t.Fatal("expiry changed the saved enabled preference")
 	}
 	if !errors.Is(s.RenewHotkeyCapture(token), errHotkeyCaptureExpired) {

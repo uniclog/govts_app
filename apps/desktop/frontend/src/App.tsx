@@ -46,6 +46,7 @@ const emptyView: ClientViewDTO = {
     chatContext: "", userId: "0", chatRevision: "0",
     connectionStatus: "disconnected",
     server: {name: ""}, revision: "0", sessionId: "0", channelId: "0", snapshotFresh: false,
+    hotkeysAvailable: false,
     canKick: false, canBan: false, canDrag: false, canAdmin: false, isOwner: false, joinLevel: 0,
     channels: [], participants: [], screenStreams: [],
     audio: {

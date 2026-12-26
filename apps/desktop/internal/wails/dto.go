@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"uniclog.io/sonoryx/apps/desktop/internal/hotkeys"
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/sdk"
@@ -153,6 +154,7 @@ type ClientViewDTO struct {
 	IsOwner          bool              `json:"isOwner"`
 	JoinLevel        uint16            `json:"joinLevel,omitempty"` // administrators only
 	SnapshotFresh    bool              `json:"snapshotFresh"`
+	HotkeysAvailable bool              `json:"hotkeysAvailable"`
 	Channels         []ChannelDTO      `json:"channels"`
 	Participants     []ParticipantDTO  `json:"participants"`
 	ScreenStreams    []ScreenStreamDTO `json:"screenStreams"`
@@ -241,6 +243,7 @@ func viewDTO(state sdk.State, lastError string) ClientViewDTO {
 		IsOwner:          state.Permissions&protocol.PrivilegeOwner != 0,
 		JoinLevel:        levelFor(state.JoinLevel),
 		SnapshotFresh:    state.Fresh,
+		HotkeysAvailable: hotkeys.Available,
 		Channels:         channels,
 		Participants:     participants,
 		ScreenStreams:    streams,

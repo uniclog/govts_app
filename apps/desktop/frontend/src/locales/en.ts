@@ -395,6 +395,7 @@ export const en = {
         deafenOnAway: "Turn off the speaker on Away",
         deafenOnAwayHint: "Away turns off the speaker. I'm here turns it back on when that transition was the one that turned it off.",
         hotkeys: "Hotkeys",
+        hotkeysUnavailable: "Global hotkeys are unavailable in this build.",
         hotkeysHint: "Press a letter, top-row digit or F1–F12, optionally with Ctrl, Alt, Shift or Win. Modifiers must match exactly. Right Alt is reserved for AltGr. Hotkeys are paused while recording.",
         hotkeysEnabled: "Enable hotkeys",
         hotkeysEnabledHint: "Off by default. Once on, they work in any layout and case, even when the window is minimized or hidden in the tray, and they play the same cues as the buttons.",
