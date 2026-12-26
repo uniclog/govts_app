@@ -17,11 +17,12 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/internal/appversion"
+	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/audio/voicegate"
 	"uniclog.io/sonoryx/internal/auth"
-	"uniclog.io/sonoryx/internal/fileclient"
 	voiceclient "uniclog.io/sonoryx/internal/clientcore/internal/live"
 	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/internal/fileclient"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/serveraddr"
@@ -709,6 +710,38 @@ func (a *App) SetParticipantVolume(id uint64, value float32) error {
 }
 
 func (a *App) SetRNNoiseEnabled(value bool) { a.state.Audio.SetRNNoiseEnabled(value) }
+
+func (a *App) LocalVQEAvailable() bool {
+	backend, ok := a.audio.(interface{ LocalVQEAvailable() bool })
+	return ok && backend.LocalVQEAvailable()
+}
+
+func (a *App) EchoCancellationAvailable() bool {
+	backend, ok := a.audio.(interface{ EchoCancellationAvailable() bool })
+	return ok && backend.EchoCancellationAvailable()
+}
+
+func (a *App) SetNoiseSuppressor(mode string) error {
+	switch mode {
+	case audio.NoiseOff, audio.NoiseRNNoise:
+	case audio.NoiseGTCRN:
+		if !a.LocalVQEAvailable() {
+			return errors.New("LocalVQE is unavailable")
+		}
+	default:
+		return fmt.Errorf("unknown noise suppressor %q", mode)
+	}
+	a.state.Audio.SetNoiseSuppressor(mode)
+	return nil
+}
+
+func (a *App) SetEchoCancellation(value bool) error {
+	if value && !a.EchoCancellationAvailable() {
+		return errors.New("echo cancellation is unavailable")
+	}
+	a.state.Audio.SetEchoCancellation(value)
+	return nil
+}
 
 func (a *App) SetRNNoiseSensitivity(value float32) error {
 	return a.state.Audio.SetRNNoiseSensitivity(value)

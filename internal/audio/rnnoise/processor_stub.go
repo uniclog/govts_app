@@ -2,12 +2,19 @@
 
 package rnnoise
 
-import "fmt"
+import (
+	"fmt"
+
+	"uniclog.io/sonoryx/internal/audio"
+)
 
 // Available reports whether this build carries the RNNoise model. This build
 // has no C toolchain or opted out with the nornnoise tag: the processor keeps
 // the same contract but leaves the samples unchanged.
 const Available = false
+
+// NewMicrophoneFilter skips the optional capture stage when RNNoise is unavailable.
+func NewMicrophoneFilter(audio.CodecConfig, Settings) (audio.PCMFilter, error) { return nil, nil }
 
 // Processor is the pass-through stand-in for builds without RNNoise.
 type Processor struct {

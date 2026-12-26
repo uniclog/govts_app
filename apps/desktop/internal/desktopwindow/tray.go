@@ -21,7 +21,10 @@ func (c *Controller) installTray(app *application.App, client *sdk.Client, servi
 	menu.AddSeparator()
 	microphone := menu.Add("Выключить микрофон")
 	speaker := menu.Add("Заглушить динамик")
-	screen := menu.Add("Демонстрация экрана")
+	var screen *application.MenuItem
+	if screenEnabled {
+		screen = menu.Add("Демонстрация экрана")
+	}
 	var hasCapture atomic.Bool
 	refreshCapture := func() {
 		devices, err := nativeaudio.ListDevices()
@@ -50,17 +53,19 @@ func (c *Controller) installTray(app *application.App, client *sdk.Client, servi
 		}
 		syncMenu()
 	})
-	screen.OnClick(func(*application.Context) {
-		view := client.State()
-		if !screenShareReady(view) {
-			syncMenu()
-			return
-		}
-		if !screenShareActive(view) {
-			c.Show()
-		}
-		app.Event.Emit("tray-screen-share", true)
-	})
+	if screen != nil {
+		screen.OnClick(func(*application.Context) {
+			view := client.State()
+			if !screenShareReady(view) {
+				syncMenu()
+				return
+			}
+			if !screenShareActive(view) {
+				c.Show()
+			}
+			app.Event.Emit("tray-screen-share", true)
+		})
+	}
 	app.Event.On("client-state-changed", func(*application.CustomEvent) {
 		syncMenu()
 	})
@@ -109,6 +114,9 @@ func syncTrayMenu(client *sdk.Client, hasCapture bool, microphone, speaker, scre
 		speaker.SetLabel("Включить динамик")
 	} else {
 		speaker.SetLabel("Заглушить динамик")
+	}
+	if screen == nil {
+		return
 	}
 	if !screenShareReady(view) {
 		screen.SetLabel("Демонстрация экрана")

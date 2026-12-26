@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import type {Dispatch, SetStateAction} from "react";
 import {useReducer} from "react";
 import type {ClientEventDTO, ClientViewDTO, ParticipantDTO} from "./api";
-import {desktopAPI} from "./api";
+import {desktopAPI, screenAPI, screenEnabled} from "./api";
 import {mergeEventTail} from "./model";
 import {ScreenMediaController} from "./features/screen/screenMedia";
 import {ScreenStageTile, ScreenViewerWindow} from "./features/screen/ScreenViews";
@@ -42,20 +42,31 @@ import {SettingsPage} from "./features/settings/SettingsPage";
 const contentTabs = ["chat", "dialogs", "events"] as const;
 type ContentTab = typeof contentTabs[number];
 
+const useSharing = screenEnabled ? useScreenSharing : () => null;
+
 const emptyView: ClientViewDTO = {
     chatContext: "", userId: "0", chatRevision: "0",
     connectionStatus: "disconnected",
     server: {name: ""}, revision: "0", sessionId: "0", channelId: "0", snapshotFresh: false,
+    hotkeysAvailable: false,
     canKick: false, canBan: false, canDrag: false, canAdmin: false, isOwner: false, joinLevel: 0,
     channels: [], participants: [], screenStreams: [],
     audio: {
         muted: false,
         deafened: false,
         captureAvailable: true,
+        rnnoiseAvailable: false,
         rnnoiseEnabled: true,
+        noiseSuppressor: "rnnoise",
+        echoCancellation: false,
+        localVQEAvailable: false,
+        echoCancellationAvailable: false,
+        processingLoading: false,
+        processingFailed: false,
         rnnoiseSensitivity: 1,
         microphoneGain: 1,
         vadEnabled: false,
+        webRTCVADAvailable: false,
         vadMode: "hybrid",
         vadSensitivity: 0.5,
         vadOpen: false
@@ -109,7 +120,7 @@ function App() {
     };
     const params = new URLSearchParams(window.location.search);
     const streamID = params.get("screen");
-    if (streamID) return <><ScreenViewerWindow streamID={streamID} ownerName={params.get("owner") || m.screen.participant}/><MediaTrustDialog/></>;
+    if (screenEnabled && streamID) return <><ScreenViewerWindow streamID={streamID} ownerName={params.get("owner") || m.screen.participant}/><MediaTrustDialog/></>;
     return <MainApp appearance={appearance} setTheme={setTheme} updateAppearance={updateAppearance}/>;
 }
 
@@ -227,13 +238,15 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     }, [refreshServers]);
     const lastSequence = useRef("0");
     const screenMedia = useRef<ScreenMediaController | null>(null);
-    if (!screenMedia.current) screenMedia.current = new ScreenMediaController();
-    const sharing = useScreenSharing(view, screenMedia.current, setActionError);
+    if (screenEnabled && !screenMedia.current) screenMedia.current = new ScreenMediaController();
+    const sharing = useSharing(view, screenMedia.current!, setActionError);
     const sharingRef = useRef(sharing);
     sharingRef.current = sharing;
-    useEffect(() => desktopAPI.onTrayScreenShare(() => { void sharingRef.current.toggle(); }), []);
+    useEffect(() => {
+        if (screenEnabled) return screenAPI.onTrayScreenShare(() => { void sharingRef.current?.toggle(); });
+    }, []);
     const updates = useUpdates(() => {
-        if (sharing.pending) throw new Error(errorCode("screen-picker-update"));
+        if (sharing?.pending) throw new Error(errorCode("screen-picker-update"));
         chatStore?.prepareUpdate();
         friends.store?.prepareUpdate();
     });
@@ -243,7 +256,7 @@ function MainApp({appearance, setTheme, updateAppearance}: {
             const next = await desktopAPI.snapshot();
             next.channels ??= [];
             next.participants ??= [];
-            next.screenStreams ??= [];
+            next.screenStreams = screenEnabled ? next.screenStreams ?? [] : [];
             setView(next);
         } catch (error) {
             setActionError(rawError(error));
@@ -400,7 +413,7 @@ function MainApp({appearance, setTheme, updateAppearance}: {
             <ChannelsPage onPageChange={setPage} view={view} screenMedia={screenMedia.current} events={events} invoke={invoke} onWake={wakeParticipant} refreshingServers={refreshingServers} onRefreshServers={() => void refreshServers()}
                           stageBackdrop={appearance.stageBackdrop}
                           onReconnect={(address) => invoke(async () => {
-                              if (sharing.pending) throw new Error(errorCode("screen-picker-switch"));
+                              if (sharing?.pending) throw new Error(errorCode("screen-picker-switch"));
                               await screenMedia.current?.close();
                               clearEvents();
                               await desktopAPI.reconnectServer(address);
@@ -415,10 +428,10 @@ function MainApp({appearance, setTheme, updateAppearance}: {
         {page === "settings" && <SettingsOverlay onClose={closeSettings}>
             <SettingsPage view={view} invoke={invoke} appearance={appearance} setTheme={setTheme} updateAppearance={updateAppearance} updates={updates}/>
         </SettingsOverlay>}
-        <ScreenShareDialog sharing={sharing}/>
+        {screenEnabled && sharing && <ScreenShareDialog sharing={sharing}/>}
         <UpdateDialog updates={updates}/>
         <LinkConfirmDialog/>
-        <MediaTrustDialog/>
+        {screenEnabled && <MediaTrustDialog/>}
     </div></FriendsContext.Provider>;
 }
 
@@ -438,7 +451,7 @@ function WakeNotice({until, now, label}: {until: number; now: number; label: str
 
 function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onReconnect, onWake, contentTab, setContentTab, person, setPerson, friends, chatStore, refreshingServers, onRefreshServers, stageBackdrop, onPageChange}: {
     onPageChange: (page: Page) => void;
-    screenMedia: ScreenMediaController;
+    screenMedia: ScreenMediaController | null;
     refreshingServers: boolean;
     onRefreshServers: () => void;
     onWake: (sessionId: string) => void;
@@ -446,7 +459,7 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
     view: ClientViewDTO;
     events: ClientEventDTO[];
     invoke: (operation: () => Promise<unknown>) => Promise<void>
-    sharing: ScreenSharingState;
+    sharing: ScreenSharingState | null;
     onError: (message: string) => void;
     contentTab: ContentTab;
     setContentTab: Dispatch<SetStateAction<ContentTab>>;
@@ -543,7 +556,7 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
                         <div className="stage-member-summary"><Icon name="users"/>{members.length}{selected.maxUsers ? ` / ${selected.maxUsers}` : ""}</div>
                         <div className="participants-strip" data-single={members.length + channelStreams.length === 1}>
                             {members.map((participant) => <div className="stage-participant-group" key={participant.sessionId}><ParticipantRow participant={participant} variant="stage" sharingScreen={screenOwners.has(participant.sessionId)} canKick={view.canKick} canBan={view.canBan} canDrag={false} canWake={participant.channelId === view.channelId} onWake={(person) => onWake(person.sessionId)} depth={0} onError={onError} onMessage={openMessage} onDragStart={(event) => event.preventDefault()} onDragEnd={() => {}}/></div>)}
-                            {channelStreams.map((stream) => <ScreenStageTile key={stream.id} stream={stream} ownerName={participants.find((person) => person.sessionId === stream.ownerSessionId)?.displayName || m.screen.participant} local={stream.ownerSessionId === view.sessionId} connected={view.connectionStatus === "connected"} onError={onError} screenMedia={screenMedia}/>)}
+                            {screenEnabled && screenMedia && channelStreams.map((stream) => <ScreenStageTile key={stream.id} stream={stream} ownerName={participants.find((person) => person.sessionId === stream.ownerSessionId)?.displayName || m.screen.participant} local={stream.ownerSessionId === view.sessionId} connected={view.connectionStatus === "connected"} onError={onError} screenMedia={screenMedia}/>)}
                             {!members.length && !channelStreams.length && <div className="stage-empty">{m.channels.emptyStage}</div>}
                         </div>
                     </div>

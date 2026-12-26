@@ -1,8 +1,9 @@
-//go:build !windows
+//go:build !windows || nohotkeys
 
 package hotkeys
 
-// Global hotkeys are implemented only on Windows; elsewhere they are ignored.
+const Available = false
+
 type noopBackend struct{}
 
 func startBackend(func(action string)) (backend, error) { return noopBackend{}, nil }

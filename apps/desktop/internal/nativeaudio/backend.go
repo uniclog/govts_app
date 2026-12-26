@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/aec3"
+	"uniclog.io/sonoryx/internal/audio/localvqe"
 )
 
 const deviceChangeTimeout = 10 * time.Second
@@ -52,6 +54,10 @@ func NewController(logger *log.Logger) *Controller {
 // AttachPipeline wires the desktop devices to client DSP before the app starts.
 func (d *Controller) AttachPipeline(pipeline previewPipeline) { d.pipeline = pipeline }
 
+func (d *Controller) LocalVQEAvailable() bool { return localvqe.Available() }
+
+func (d *Controller) EchoCancellationAvailable() bool { return aec3.Available }
+
 func (d *Controller) NewSession() audio.Session {
 	return &deviceSession{controller: d, selection: d.DeviceSelection()}
 }
@@ -69,6 +75,14 @@ func (s *deviceSession) OpenRecorder(config audio.CodecConfig) (audio.Recorder, 
 		return nil, err
 	}
 	s.recorder = recorder
+	recorder.denoiser = localvqe.NewProcessor()
+	if aec3.Available && s.player != nil {
+		ref := &aec3.Reference{}
+		s.player.ticks.mu.Lock()
+		s.player.ticks.reference = ref
+		s.player.ticks.mu.Unlock()
+		recorder.canceller = aec3.New(ref)
+	}
 	return recorder, err
 }
 

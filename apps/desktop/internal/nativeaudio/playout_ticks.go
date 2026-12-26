@@ -1,6 +1,10 @@
 package nativeaudio
 
-import "sync"
+import (
+	"sync"
+
+	"uniclog.io/sonoryx/internal/audio/aec3"
+)
 
 // playoutTicks counts the codec frames the current output device consumed
 // for audio.PlayoutClock. It outlives device switches, so the pipeline keeps
@@ -14,10 +18,11 @@ import "sync"
 // device's callback that is still running is ignored from then on, because
 // the check and the count happen under the same lock as the hand-over.
 type playoutTicks struct {
-	mu      sync.Mutex
-	device  uint64
-	pending int
-	ready   chan struct{}
+	mu        sync.Mutex
+	device    uint64
+	pending   int
+	ready     chan struct{}
+	reference *aec3.Reference
 }
 
 func newPlayoutTicks() *playoutTicks {
@@ -47,7 +52,18 @@ func (t *playoutTicks) handOver(device uint64) {
 	t.mu.Lock()
 	t.device = device
 	t.pending = 0
+	if t.reference != nil {
+		t.reference.Reset()
+	}
 	t.mu.Unlock()
+}
+
+func (t *playoutTicks) recordOutput(device uint64, pcm []byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if device == t.device && t.reference != nil {
+		t.reference.Push(pcm)
+	}
 }
 
 func (t *playoutTicks) take() (int, uint64) {

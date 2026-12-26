@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"time"
@@ -97,7 +98,8 @@ func EncodeLoopWithPipeline(
 					return fmt.Errorf("filter microphone PCM: %w", err)
 				}
 			}
-			processedLevel := normalizedMeterLevel(vad.LevelDBFS(pcmFrame.Samples))
+			processedDBFS := vad.LevelDBFS(pcmFrame.Samples)
+			processedLevel := normalizedMeterLevel(processedDBFS)
 
 			frames := []audio.PCMFrame{pcmFrame}
 			var result vad.Result
@@ -107,6 +109,9 @@ func EncodeLoopWithPipeline(
 				if len(states) > 0 {
 					settings := states[0].Audio.VADSnapshot()
 					gateConfig = settings.GateConfig()
+				}
+				if !vad.WebRTCAvailable && detector == nil && gateConfig.Mode != voicegate.ModeDisabled {
+					gateConfig.Mode = voicegate.ModeLevel
 				}
 				if err := gate.Configure(gateConfig); err != nil {
 					return fmt.Errorf("configure microphone voice gate: %w", err)
@@ -119,7 +124,9 @@ func EncodeLoopWithPipeline(
 				}
 				vadEnabled = currentVADEnabled
 				haveVADSetting = true
-				if currentVADEnabled {
+				if gateConfig.Mode == voicegate.ModeLevel && detector == nil {
+					result.LevelDBFS = processedDBFS
+				} else if currentVADEnabled {
 					if detector == nil {
 						return errors.New("microphone VAD is enabled without a detector")
 					}
@@ -302,6 +309,15 @@ func RecordLoop(
 	controls ...*AudioControlState,
 ) error {
 	defer close(pcmCh)
+	processor, _ := recorder.(audio.MicrophoneProcessor)
+	if processor != nil && len(controls) > 0 {
+		_, _, epoch := controls[0].Snapshot()
+		controls[0].setProcessingStatus(epoch, false, false)
+		defer func() {
+			_, _, epoch := controls[0].Snapshot()
+			controls[0].setProcessingStatus(epoch, false, false)
+		}()
+	}
 
 	for {
 		select {
@@ -329,12 +345,28 @@ func RecordLoop(
 			Duration:     frameDuration,
 		}
 		if len(controls) > 0 {
-			applyGain(frame.Samples, controls[0].MicrophoneGain())
 			muted, _, current := controls[0].Snapshot()
 			if muted || current != epoch {
+				if processor != nil {
+					processor.ObserveMutedMicrophone(frame.Samples, controls[0].NoiseProcessing().Echo)
+				}
+				applyGain(frame.Samples, controls[0].MicrophoneGain())
 				controls[0].SetAudioMeter(normalizedMeterLevel(vad.LevelDBFS(frame.Samples)), 0, 0)
 				continue
 			}
+			if processor != nil {
+				processing := controls[0].NoiseProcessing()
+				// A failed denoiser must not take the echo cancellation with it.
+				denoise := processing.Suppressor == audio.NoiseGTCRN && !processing.Failed
+				loading, err := processor.ProcessMicrophone(frame.Samples, denoise, processing.Echo, epoch)
+				if err != nil {
+					log.Printf("microphone processing unavailable: %v", err)
+				}
+				if loading != processing.Loading || err != nil {
+					controls[0].setProcessingStatus(epoch, loading, err != nil)
+				}
+			}
+			applyGain(frame.Samples, controls[0].MicrophoneGain())
 		}
 		select {
 		case pcmCh <- frame:

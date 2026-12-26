@@ -124,6 +124,25 @@ func TestCaptureVoiceGateSkipsEncodeUntilSpeechConfirmed(t *testing.T) {
 	}
 }
 
+func TestCaptureWithoutWebRTCUsesLevelForSavedModes(t *testing.T) {
+	if vad.WebRTCAvailable {
+		t.Skip("requires nowebrtcvad")
+	}
+	for _, mode := range []voicegate.Mode{voicegate.ModeVAD, voicegate.ModeHybrid, voicegate.ModeLevel} {
+		for _, sample := range []int16{0, 30000} {
+			state := liveTestState()
+			if err := state.Audio.SetVADMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			state.Audio.SetVADEnabled(true)
+			_, calls, err := runCapturePipeline(t, state, nil, sample, sample, sample, sample)
+			if err != nil || (calls > 0) != (sample != 0) {
+				t.Fatalf("%s: input %d encoded %d frames, error %v", mode, sample, calls, err)
+			}
+		}
+	}
+}
+
 func TestCaptureDisabledVADIsPassthrough(t *testing.T) {
 	state := liveTestState()
 	detector := &sequenceDetector{err: errors.New("must not be called")}

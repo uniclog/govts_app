@@ -165,6 +165,21 @@ type PCMFilter interface {
 	Close() error
 }
 
+// MicrophoneProcessor is an optional recorder stage with access to playback.
+// The capture loop calls it before applying software microphone gain.
+type MicrophoneProcessor interface {
+	// The first result reports that the selected processor is still loading.
+	ProcessMicrophone(samples []int16, denoise, echo bool, epoch uint64) (loading bool, err error)
+	// ObserveMutedMicrophone follows the current echo setting without changing samples.
+	ObserveMutedMicrophone(samples []int16, echo bool)
+}
+
+const (
+	NoiseOff     = "off"
+	NoiseRNNoise = "rnnoise"
+	NoiseGTCRN   = "gtcrn"
+)
+
 // Session opens PCM streams for one voice session.
 type Session interface {
 	OpenRecorder(CodecConfig) (Recorder, error)

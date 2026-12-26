@@ -30,6 +30,10 @@ type ClientViewState struct {
 	Muted, Deafened    bool
 	CaptureAvailable   bool
 	RNNoiseEnabled     bool
+	NoiseSuppressor    string
+	EchoCancellation   bool
+	ProcessingLoading  bool
+	ProcessingFailed   bool
 	RNNoiseSensitivity float32
 	MicrophoneGain     float32
 	VADEnabled         bool
@@ -316,7 +320,7 @@ func (s *State) SnapshotView() ClientViewState {
 	snapshot := s.snapshot.Clone()
 	muted, deafened, _ := s.Audio.Snapshot()
 	captureAvailable := s.Audio.CaptureAvailable()
-	rnnoiseEnabled := s.Audio.RNNoiseEnabled()
+	processing := s.Audio.NoiseProcessing()
 	rnnoiseSensitivity := s.Audio.RNNoiseSensitivity()
 	microphoneGain := s.Audio.MicrophoneGain()
 	vadSettings := s.Audio.VADSnapshot()
@@ -325,7 +329,8 @@ func (s *State) SnapshotView() ClientViewState {
 		Channels: snapshot.Channels, Participants: snapshot.Participants, ScreenStreams: snapshot.ScreenStreams, SessionID: s.sessionID, ChannelID: s.channelID,
 		JoinLevel: s.joinLevel, Permissions: s.permissions,
 		ChatRevision:  s.chatRevision,
-		SnapshotFresh: s.snapshotFresh, Muted: muted, Deafened: deafened, CaptureAvailable: captureAvailable, RNNoiseEnabled: rnnoiseEnabled, RNNoiseSensitivity: rnnoiseSensitivity, MicrophoneGain: microphoneGain,
+		SnapshotFresh: s.snapshotFresh, Muted: muted, Deafened: deafened, CaptureAvailable: captureAvailable, RNNoiseEnabled: processing.Suppressor == audio.NoiseRNNoise, RNNoiseSensitivity: rnnoiseSensitivity, MicrophoneGain: microphoneGain,
+		NoiseSuppressor: processing.Suppressor, EchoCancellation: processing.Echo, ProcessingLoading: processing.Loading, ProcessingFailed: processing.Failed,
 		VADEnabled: vadSettings.Enabled, VADMode: string(vadSettings.Mode), VADSensitivity: vadSettings.Sensitivity,
 		VADOpen: vadSettings.Open, Speaking: make(map[uint64]bool),
 		SoundPack: soundPack, SoundVolume: soundVolume, MuteOnAway: s.Audio.MuteOnAway(), DeafenOnAway: s.Audio.DeafenOnAway(), SoundCues: s.Audio.SoundCues(),

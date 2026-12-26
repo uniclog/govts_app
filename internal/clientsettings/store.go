@@ -23,6 +23,8 @@ type Settings struct {
 	PlaybackDeviceID      string            `json:"playbackDeviceId"`
 	Deafened              bool              `json:"deafened"`
 	RNNoiseEnabled        bool              `json:"rnnoiseEnabled"`
+	NoiseSuppressor       string            `json:"noiseSuppressor,omitempty"`
+	EchoCancellation      bool              `json:"echoCancellation,omitempty"`
 	RNNoiseSensitivity    float32           `json:"rnnoiseSensitivity"`
 	MicrophoneGain        float32           `json:"microphoneGain"`
 	VADEnabled            bool              `json:"vadEnabled"`

@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !nohotkeys
 
 package hotkeys
 
@@ -15,6 +15,8 @@ import (
 	"golang.org/x/sys/windows"
 	"uniclog.io/sonoryx/internal/clientsettings"
 )
+
+const Available = true
 
 const (
 	whKeyboardLL = 13

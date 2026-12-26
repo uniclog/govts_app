@@ -1,4 +1,4 @@
-import {desktopAPI, logDiagnostic} from "../../api";
+import {screenAPI, logDiagnostic} from "../../api";
 
 // Stream sound source, captured natively in Go with WASAPI process loopback:
 // all sound except Sonoryx, or one app. "off" is also used when the server or
@@ -91,7 +91,7 @@ export class ScreenAudioBridge {
         const track = destination.stream.getAudioTracks()[0];
         track.contentHint = "music";
         let id: string;
-        try { id = await desktopAPI.startScreenAudio(pid); }
+        try { id = await screenAPI.startScreenAudio(pid); }
         catch (error) { track.stop(); node.disconnect(); throw error; }
         await context.resume().catch(() => undefined);
         const bridge = new ScreenAudioBridge(id, context, node, track);
@@ -102,7 +102,7 @@ export class ScreenAudioBridge {
     private async pump() {
         while (this.running) {
             try {
-                const data = await desktopAPI.readScreenAudio(this.id);
+                const data = await screenAPI.readScreenAudio(this.id);
                 if (!this.running) return;
                 if (data) {
                     const buffer = decodeBase64(data);
@@ -121,7 +121,7 @@ export class ScreenAudioBridge {
         this.track.stop();
         this.node.disconnect();
         closeAudioContext(this.context);
-        void desktopAPI.stopScreenAudio(this.id).catch((error) => logDiagnostic("screen_audio_stop", error));
+        void screenAPI.stopScreenAudio(this.id).catch((error) => logDiagnostic("screen_audio_stop", error));
     }
 }
 

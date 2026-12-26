@@ -12,6 +12,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/audio/rnnoise"
+	"uniclog.io/sonoryx/internal/audio/vad"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/sdk/device"
@@ -34,6 +35,10 @@ const (
 // NoiseSuppressionAvailable reports whether this build carries RNNoise. It
 // needs cgo; without it SetNoiseSuppression has no effect.
 func NoiseSuppressionAvailable() bool { return rnnoise.Available }
+
+// WebRTCVADAvailable reports whether speech detection is built in.
+// Without it the voice gate uses the input level for all enabled modes.
+func WebRTCVADAvailable() bool { return vad.WebRTCAvailable }
 
 var (
 	// ErrMicrophoneBusy: a voice session holds the microphone.
@@ -131,11 +136,30 @@ func (c *Client) SetRememberVolumes(remember bool) {
 	c.profile.PushVolumes(c.server())
 }
 
-// SetNoiseSuppression turns RNNoise on or off. Without RNNoise in the build
-// (see NoiseSuppressionAvailable) it has no effect.
+// SetNoiseSuppression selects RNNoise when available or turns noise suppression off.
 func (c *Client) SetNoiseSuppression(enabled bool) {
+	if enabled && !rnnoise.Available {
+		return
+	}
 	c.core.SetRNNoiseEnabled(enabled)
-	c.profile.SaveAudio()
+	c.profile.SaveNoiseSuppressor()
+}
+
+// SetNoiseSuppressor selects off, rnnoise or gtcrn for microphone noise.
+func (c *Client) SetNoiseSuppressor(mode string) error {
+	if mode == audio.NoiseRNNoise && !rnnoise.Available {
+		return errors.New("RNNoise is unavailable")
+	}
+	if err := c.core.SetNoiseSuppressor(mode); err != nil {
+		return err
+	}
+	c.profile.SaveNoiseSuppressor()
+	return nil
+}
+
+// SetEchoCancellation controls the playback reference independently of noise suppression.
+func (c *Client) SetEchoCancellation(enabled bool) error {
+	return c.saved(c.core.SetEchoCancellation(enabled))
 }
 
 // SetNoiseStrength mixes the denoised signal with the original (0..1).

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/soundprefs"
@@ -19,6 +20,8 @@ type Preferences struct {
 	Locale           string  `json:"locale"`
 	Deafened         bool    `json:"deafened"`
 	NoiseSuppression bool    `json:"noiseSuppression"`
+	NoiseSuppressor  string  `json:"noiseSuppressor"`
+	EchoCancellation bool    `json:"echoCancellation"`
 	NoiseStrength    float32 `json:"noiseStrength"`
 	MicrophoneGain   float32 `json:"microphoneGain"`
 	VADEnabled       bool    `json:"vadEnabled"`
@@ -43,7 +46,8 @@ func (c *Client) Preferences() Preferences {
 	locale, _ := clientsettings.NormalizeLocale(data.Locale)
 	return Preferences{
 		DisplayName: data.DisplayName, Locale: locale, Deafened: c.core.SavedDeafened(),
-		NoiseSuppression: view.RNNoiseEnabled, NoiseStrength: view.RNNoiseSensitivity, MicrophoneGain: view.MicrophoneGain,
+		NoiseSuppression: view.NoiseSuppressor != audio.NoiseOff, NoiseSuppressor: view.NoiseSuppressor,
+		EchoCancellation: view.EchoCancellation, NoiseStrength: view.RNNoiseSensitivity, MicrophoneGain: view.MicrophoneGain,
 		VADEnabled: view.VADEnabled, VADMode: view.VADMode, VADSensitivity: view.VADSensitivity,
 		SoundPack: view.SoundPack, SoundVolume: view.SoundVolume, SoundCues: soundprefs.SoundCueStates(view.SoundCues),
 		MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway, VoiceReserveKiB: c.core.VoiceReserveKiB(),

@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/rnnoise"
+	"uniclog.io/sonoryx/internal/audio/vad"
 	"uniclog.io/sonoryx/internal/audio/voicegate"
 	voiceclient "uniclog.io/sonoryx/internal/clientcore/internal/live"
 )
@@ -18,16 +20,20 @@ func (previewSink) Encode([]int16) ([]byte, error) { return nil, nil }
 
 func (a *App) RunMicrophonePreview(ctx context.Context, open func(audio.CodecConfig) (audio.Recorder, error)) (runErr error) {
 	codecConfig := audio.DefaultCodecConfig()
-	filter, err := newMicrophoneFilter(codecConfig, a.state.Audio)
+	filter, err := rnnoise.NewMicrophoneFilter(codecConfig, a.state.Audio)
 	if err != nil {
 		return err
 	}
-	defer func() { runErr = errors.Join(runErr, wrapError("close microphone filter", filter.Close())) }()
-	detector, err := newMicrophoneVAD(codecConfig)
+	if filter != nil {
+		defer func() { runErr = errors.Join(runErr, wrapError("close microphone filter", filter.Close())) }()
+	}
+	detector, err := vad.NewMicrophoneDetector(codecConfig)
 	if err != nil {
 		return err
 	}
-	defer func() { runErr = errors.Join(runErr, wrapError("close microphone VAD", detector.Close())) }()
+	if detector != nil {
+		defer func() { runErr = errors.Join(runErr, wrapError("close microphone VAD", detector.Close())) }()
+	}
 	gate, err := voicegate.New(a.state.Audio.VADSnapshot().GateConfig())
 	if err != nil {
 		return fmt.Errorf("create microphone voice gate: %w", err)

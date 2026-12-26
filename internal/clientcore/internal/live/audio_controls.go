@@ -24,7 +24,10 @@ type AudioControlState struct {
 	commandPlaybackPaused bool
 	muted, deafened       bool
 	captureAvailable      bool
-	rnnoiseEnabled        bool
+	noiseSuppressor       string
+	echoCancellation      bool
+	processingLoading     bool
+	processingFailed      bool
 	rnnoiseSensitivity    float32
 	microphoneGain        float32
 	vadEnabled            bool
@@ -65,7 +68,7 @@ func NewAudioControlState(onChange func()) *AudioControlState {
 	return &AudioControlState{
 		onChange:           onChange,
 		captureAvailable:   true,
-		rnnoiseEnabled:     true,
+		noiseSuppressor:    audio.NoiseRNNoise,
 		rnnoiseSensitivity: 1,
 		microphoneGain:     1,
 		vadMode:            voicegate.ModeHybrid,
@@ -189,7 +192,7 @@ func (a *AudioControlState) SetMicrophoneGain(value float32) error {
 func (a *AudioControlState) RNNoiseEnabled() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.rnnoiseEnabled
+	return a.noiseSuppressor == audio.NoiseRNNoise
 }
 
 func (a *AudioControlState) RNNoiseSensitivity() float32 {
@@ -213,9 +216,73 @@ func (a *AudioControlState) SetRNNoiseSensitivity(value float32) error {
 }
 
 func (a *AudioControlState) SetRNNoiseEnabled(value bool) {
+	mode := audio.NoiseOff
+	if value {
+		mode = audio.NoiseRNNoise
+	}
+	a.SetNoiseSuppressor(mode)
+}
+
+type NoiseProcessing struct {
+	Suppressor string
+	Echo       bool
+	Loading    bool
+	Failed     bool
+}
+
+func (a *AudioControlState) NoiseProcessing() NoiseProcessing {
 	a.mu.Lock()
-	changed := a.rnnoiseEnabled != value
-	a.rnnoiseEnabled = value
+	defer a.mu.Unlock()
+	return NoiseProcessing{
+		Suppressor: a.noiseSuppressor, Echo: a.echoCancellation,
+		Loading: a.processingLoading, Failed: a.processingFailed,
+	}
+}
+
+func (a *AudioControlState) SetNoiseSuppressor(mode string) {
+	a.sendMu.Lock()
+	a.mu.Lock()
+	changed := a.noiseSuppressor != mode
+	if changed {
+		a.noiseSuppressor = mode
+		a.processingLoading = false
+		a.processingFailed = false
+		a.epoch++
+	}
+	a.mu.Unlock()
+	a.sendMu.Unlock()
+	if changed && a.onChange != nil {
+		a.onChange()
+	}
+}
+
+func (a *AudioControlState) SetEchoCancellation(value bool) {
+	a.sendMu.Lock()
+	a.mu.Lock()
+	changed := a.echoCancellation != value
+	if changed {
+		a.echoCancellation = value
+		a.processingLoading = false
+		a.processingFailed = false
+		a.epoch++
+	}
+	a.mu.Unlock()
+	a.sendMu.Unlock()
+	if changed && a.onChange != nil {
+		a.onChange()
+	}
+}
+
+// A late result from an earlier selection must not override a newer one.
+func (a *AudioControlState) setProcessingStatus(epoch uint64, loading, failed bool) {
+	a.mu.Lock()
+	if epoch != a.epoch {
+		a.mu.Unlock()
+		return
+	}
+	changed := a.processingLoading != loading || a.processingFailed != failed
+	a.processingLoading = loading
+	a.processingFailed = failed
 	a.mu.Unlock()
 	if changed && a.onChange != nil {
 		a.onChange()

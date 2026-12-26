@@ -178,6 +178,14 @@ func (s *Service) SetRNNoiseEnabled(value bool) error {
 	return nil
 }
 
+func (s *Service) SetNoiseSuppressor(mode string) error {
+	return s.sdk.Voice().SetNoiseSuppressor(mode)
+}
+
+func (s *Service) SetEchoCancellation(enabled bool) error {
+	return s.sdk.Voice().SetEchoCancellation(enabled)
+}
+
 func (s *Service) SetRNNoiseSensitivity(value float32) error {
 	return s.sdk.Voice().SetNoiseStrength(value)
 }

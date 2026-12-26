@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
-	audiornnoise "uniclog.io/sonoryx/internal/audio/rnnoise"
-	audiovad "uniclog.io/sonoryx/internal/audio/vad"
+	"uniclog.io/sonoryx/internal/audio/rnnoise"
+	"uniclog.io/sonoryx/internal/audio/vad"
 	"uniclog.io/sonoryx/internal/audio/voicegate"
 	voiceclient "uniclog.io/sonoryx/internal/clientcore/internal/live"
 	"uniclog.io/sonoryx/internal/domain"
@@ -45,24 +45,20 @@ func runSession(parent context.Context, conn *udp.ClientPacketConn, state *voice
 	if err != nil {
 		return fmt.Errorf("create Opus encoder: %w", err)
 	}
-	filter, err := newMicrophoneFilter(codecConfig, state.Audio)
+	filter, err := rnnoise.NewMicrophoneFilter(codecConfig, state.Audio)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := filter.Close(); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("close microphone filter: %w", err))
-		}
-	}()
-	detector, err := newMicrophoneVAD(codecConfig)
+	if filter != nil {
+		defer func() { runErr = errors.Join(runErr, wrapError("close microphone filter", filter.Close())) }()
+	}
+	detector, err := vad.NewMicrophoneDetector(codecConfig)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := detector.Close(); err != nil {
-			runErr = errors.Join(runErr, fmt.Errorf("close microphone VAD: %w", err))
-		}
-	}()
+	if detector != nil {
+		defer func() { runErr = errors.Join(runErr, wrapError("close microphone VAD", detector.Close())) }()
+	}
 	gate, err := voicegate.New(state.Audio.VADSnapshot().GateConfig())
 	if err != nil {
 		return fmt.Errorf("create microphone voice gate: %w", err)
@@ -257,33 +253,6 @@ func defaultChannelForConnection(snapshot domain.ServerSnapshot) (domain.Channel
 		}
 	}
 	return 0, errors.New("server has no unrestricted default channel")
-}
-
-func newMicrophoneFilter(config audio.CodecConfig, settings audiornnoise.Settings) (audio.PCMFilter, error) {
-	if config.SampleRate != audiornnoise.SampleRate || config.Channels != 1 {
-		return nil, fmt.Errorf("RNNoise requires 48000 Hz mono audio, got %d Hz with %d channels", config.SampleRate, config.Channels)
-	}
-	if config.SamplesPerFrame%audiornnoise.FrameSize != 0 {
-		return nil, fmt.Errorf("RNNoise frame size %d does not divide client frame size %d", audiornnoise.FrameSize, config.SamplesPerFrame)
-	}
-	processor, err := audiornnoise.New(settings)
-	if err != nil {
-		return nil, fmt.Errorf("create RNNoise processor: %w", err)
-	}
-	return processor, nil
-}
-
-func newMicrophoneVAD(config audio.CodecConfig) (audiovad.Detector, error) {
-	detector, err := audiovad.NewWebRTC(audiovad.WebRTCConfig{
-		SampleRate:      config.SampleRate,
-		Channels:        config.Channels,
-		SamplesPerFrame: config.SamplesPerFrame,
-		Aggressiveness:  audiovad.ModeAggressive,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create WebRTC VAD: %w", err)
-	}
-	return detector, nil
 }
 
 type lockedOutput struct {

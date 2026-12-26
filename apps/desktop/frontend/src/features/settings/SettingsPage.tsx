@@ -46,6 +46,11 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     const [memberPopups, setMemberPopups] = useState(loadMemberPopups);
     const [sensitivity, setSensitivity] = useState(view.audio.vadSensitivity);
     useEffect(() => setSensitivity(view.audio.vadSensitivity), [view.audio.vadSensitivity]);
+    const noiseOptions: SelectOption[] = [{value: "off", label: m.settings.denoiseOff}];
+    if (view.audio.rnnoiseAvailable) noiseOptions.push({value: "rnnoise", label: "RNNoise"});
+    if (view.audio.localVQEAvailable) noiseOptions.push({value: "gtcrn", label: "LocalVQE"});
+    const noiseSuppressor = noiseOptions.some((option) => option.value === view.audio.noiseSuppressor)
+        ? view.audio.noiseSuppressor : "off";
     const [rnnoiseSensitivity, setRNNoiseSensitivity] = useState(view.audio.rnnoiseSensitivity);
     useEffect(() => setRNNoiseSensitivity(view.audio.rnnoiseSensitivity), [view.audio.rnnoiseSensitivity]);
     const [microphoneGain, setMicrophoneGain] = useState(view.audio.microphoneGain);
@@ -151,23 +156,32 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                                            onCommit={(value) => invoke(() => desktopAPI.setMicrophoneGain(value))}/>
                     </section>
                     <section className="settings-card">
-                        <SettingToggle title={m.settings.denoise}
-                                       description={m.settings.denoiseHint}
-                                       checked={view.audio.rnnoiseEnabled}
-                                       onChange={(value) => invoke(() => desktopAPI.setRNNoiseEnabled(value))}/>
-                        <SensitivitySlider label={m.settings.denoiseAmount}
-                                           description={m.settings.denoiseAmountHint}
-                                           value={rnnoiseSensitivity} disabled={!view.audio.rnnoiseEnabled}
-                                           onChange={setRNNoiseSensitivity}
-                                           onCommit={(value) => invoke(() => desktopAPI.setRNNoiseSensitivity(value))}/>
+                        <Select id="noise-suppressor" label={m.settings.denoise}
+                                value={noiseSuppressor} options={noiseOptions}
+                                disabled={noiseOptions.length === 1}
+                                hint={noiseOptions.length === 1 ? m.settings.denoiseUnavailable : m.settings.denoiseHint}
+                                onChange={(value) => void invoke(() => desktopAPI.setNoiseSuppressor(value))}/>
+                        {noiseSuppressor === "rnnoise" && <SensitivitySlider label={m.settings.denoiseAmount}
+                            description={m.settings.denoiseAmountHint}
+                            value={rnnoiseSensitivity} disabled={false}
+                            onChange={setRNNoiseSensitivity}
+                            onCommit={(value) => invoke(() => desktopAPI.setRNNoiseSensitivity(value))}/>}
+                        <SettingToggle title={m.settings.echoCancellation}
+                                       description={view.audio.echoCancellationAvailable ? m.settings.echoHint : m.settings.echoUnavailable}
+                                       checked={view.audio.echoCancellationAvailable && view.audio.echoCancellation}
+                                       disabled={!view.audio.echoCancellationAvailable}
+                                       onChange={(value) => invoke(() => desktopAPI.setEchoCancellation(value))}/>
+                        {view.audio.processingLoading && <p className="device-hint" role="status">{m.settings.processingLoading}</p>}
+                        {view.audio.processingFailed && <p className="device-error" role="alert">{m.settings.processingFailed}</p>}
                     </section>
                     <section className="settings-card">
                         <SettingToggle title={m.settings.vad}
-                                       description={m.settings.vadHint}
+                                       description={view.audio.webRTCVADAvailable ? m.settings.vadHint : m.settings.vadLevelOnly}
                                        checked={view.audio.vadEnabled}
                                        onChange={(value) => invoke(() => desktopAPI.setVADEnabled(value))}/>
-                        <Select id="vad-mode" className="mode-select" label={m.settings.mode} value={view.audio.vadMode}
-                                disabled={!view.audio.vadEnabled}
+                        <Select id="vad-mode" className="mode-select" label={m.settings.mode}
+                                value={view.audio.webRTCVADAvailable ? view.audio.vadMode : "level"}
+                                disabled={!view.audio.vadEnabled || !view.audio.webRTCVADAvailable}
                                 options={vadModeOptions(m)}
                                 labelExtra={<span className={`gate-indicator ${view.audio.vadOpen ? "open" : ""}`}>{view.audio.vadOpen ? m.settings.transmitting : m.settings.waitingSpeech}</span>}
                                 onChange={(value) => void invoke(() => desktopAPI.setVADMode(value))}/>
@@ -276,7 +290,11 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                                    checked={view.deafenOnAway}
                                    onChange={(value) => invoke(() => desktopAPI.setDeafenOnAway(value))}/>
                 </section>
-                <HotkeySettings/></>}
+                {view.hotkeysAvailable ? <HotkeySettings/> : <section className="settings-card">
+                    <h3>{m.settings.hotkeys}</h3>
+                    <p className="device-hint">{m.settings.hotkeysUnavailable}</p>
+                </section>}
+                </>}
                 {section === "updates" && <UpdatesPanel updates={updates}/>}
             </div>
             </div>
@@ -284,15 +302,16 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     </section>;
 }
 
-function SettingToggle({title, description, checked, onChange}: {
+function SettingToggle({title, description, checked, disabled, onChange}: {
     title: string;
     description: string;
     checked: boolean;
+    disabled?: boolean;
     onChange: (value: boolean) => Promise<void>
 }) {
     return <div className="setting-toggle">
         <div><strong>{title}</strong><p>{description}</p></div>
-        <label className="switch"><input type="checkbox" checked={checked}
+        <label className="switch"><input type="checkbox" checked={checked} disabled={disabled}
                                          onChange={(event) => void onChange(event.target.checked)}/><span/></label>
     </div>;
 }

@@ -1,11 +1,11 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
-import {desktopAPI} from "../../api";
+import {screenAPI} from "../../api";
 import {ScreenMediaController} from "./screenMedia";
 import {defaultScreenSettings} from "./screenProfiles";
 
 vi.mock("../../api", () => ({
     logDiagnostic: vi.fn(),
-    desktopAPI: {
+    screenAPI: {
         mediaServerIdentity: vi.fn(), trustMediaServer: vi.fn(), screenCapabilities: vi.fn(),
         publishScreen: vi.fn(), stopScreen: vi.fn(), subscribeScreen: vi.fn(), unsubscribeScreen: vi.fn(),
     },
@@ -75,12 +75,12 @@ beforeEach(() => {
     const getCapabilities = () => ({codecs: [{mimeType: "video/VP8", clockRate: 90000}, {mimeType: "video/VP9", clockRate: 90000, sdpFmtpLine: "profile-id=0"}]});
     vi.stubGlobal("RTCRtpSender", {getCapabilities});
     vi.stubGlobal("RTCRtpReceiver", {getCapabilities});
-    vi.mocked(desktopAPI.mediaServerIdentity).mockResolvedValue({trusted: true} as any);
-    vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({legacy: true});
-    vi.mocked(desktopAPI.publishScreen).mockResolvedValue({streamId: "1", answer: {type: "answer", sdp: answerSDP}} as any);
-    vi.mocked(desktopAPI.subscribeScreen).mockResolvedValue({answer: {type: "answer", sdp: answerSDP}} as any);
-    vi.mocked(desktopAPI.stopScreen).mockResolvedValue(undefined);
-    vi.mocked(desktopAPI.unsubscribeScreen).mockResolvedValue(undefined);
+    vi.mocked(screenAPI.mediaServerIdentity).mockResolvedValue({trusted: true} as any);
+    vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({legacy: true});
+    vi.mocked(screenAPI.publishScreen).mockResolvedValue({streamId: "1", answer: {type: "answer", sdp: answerSDP}} as any);
+    vi.mocked(screenAPI.subscribeScreen).mockResolvedValue({answer: {type: "answer", sdp: answerSDP}} as any);
+    vi.mocked(screenAPI.stopScreen).mockResolvedValue(undefined);
+    vi.mocked(screenAPI.unsubscribeScreen).mockResolvedValue(undefined);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -89,19 +89,19 @@ describe("screen publisher lifecycle", () => {
     beforeEach(async () => {
         controller = new ScreenMediaController();
         await controller.preparePublishing();
-        vi.mocked(desktopAPI.mediaServerIdentity).mockClear();
+        vi.mocked(screenAPI.mediaServerIdentity).mockClear();
     });
 
     it("does not capture without explicit preparation", async () => {
         await expect(new ScreenMediaController().publish(vi.fn())).rejects.toThrow("media-key-confirmation-required");
         expect(getDisplayMedia).not.toHaveBeenCalled();
-        expect(desktopAPI.publishScreen).not.toHaveBeenCalled();
+        expect(screenAPI.publishScreen).not.toHaveBeenCalled();
     });
 
     it("opens the picker before the first asynchronous bridge call", async () => {
         const publishing = controller.publish(vi.fn());
         expect(getDisplayMedia).toHaveBeenCalledOnce();
-        expect(desktopAPI.mediaServerIdentity).not.toHaveBeenCalled();
+        expect(screenAPI.mediaServerIdentity).not.toHaveBeenCalled();
         await publishing;
         expect(preferences.mock.calls[0][0].map((c: any) => c.mimeType)).toEqual(["video/VP8"]);
         await controller.close();
@@ -115,15 +115,15 @@ describe("screen publisher lifecycle", () => {
 
     it("does not silently replace an unsupported explicit codec on an old server", async () => {
         await expect(controller.publish(vi.fn(), {...defaultScreenSettings, codec: "VP9"})).rejects.toThrow(/unavailable/);
-        expect(desktopAPI.publishScreen).not.toHaveBeenCalled();
+        expect(screenAPI.publishScreen).not.toHaveBeenCalled();
         expect(track.stop).toHaveBeenCalledOnce();
         expect(pcs[0].close).toHaveBeenCalledOnce();
     });
 
     it("cleans up an allocated server stream when the answer rejects its requested codec", async () => {
-        vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({codecs: [{mimeType: "video/VP9", sdpFmtpLine: "profile-id=0", payloadType: 98}]});
+        vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({codecs: [{mimeType: "video/VP9", sdpFmtpLine: "profile-id=0", payloadType: 98}]});
         await expect(controller.publish(vi.fn(), {...defaultScreenSettings, codec: "VP9"})).rejects.toThrow(/negotiated VP8/);
-        expect(desktopAPI.stopScreen).toHaveBeenCalledWith("1");
+        expect(screenAPI.stopScreen).toHaveBeenCalledWith("1");
         expect(track.stop).toHaveBeenCalledOnce();
     });
 
@@ -141,9 +141,9 @@ describe("screen publisher lifecycle", () => {
 
     it("checks the server H.264 level as well as the browser level", async () => {
         vi.stubGlobal("RTCRtpSender", {getCapabilities: () => ({codecs: [{mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: "packetization-mode=1;profile-level-id=42e034"}]})});
-        vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({codecs: [{mimeType: "video/H264", sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f", payloadType: 102}]});
+        vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({codecs: [{mimeType: "video/H264", sdpFmtpLine: "packetization-mode=1;profile-level-id=42e01f", payloadType: 102}]});
         await expect(controller.publish(vi.fn(), {...defaultScreenSettings, codec: "H264"})).rejects.toThrow(/profile\/level/);
-        expect(desktopAPI.publishScreen).not.toHaveBeenCalled();
+        expect(screenAPI.publishScreen).not.toHaveBeenCalled();
     });
 
     it("offers the verified H.264 level for 1080p60 without modifying codec preferences", async () => {
@@ -155,13 +155,13 @@ describe("screen publisher lifecycle", () => {
         }});
         track.getSettings.mockReturnValue({width: 1920, height: 1080, frameRate: 60});
         offerSDP = `v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 ${original}\r\n`;
-        vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({codecs: [
+        vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({codecs: [
             {...h264, sdpFmtpLine: original.replace("42e01f", "42e034"), payloadType: 102},
         ]});
-        vi.mocked(desktopAPI.publishScreen).mockImplementation((offer) =>
-            Promise.resolve({streamId: "1", answer: offer}) as ReturnType<typeof desktopAPI.publishScreen>);
+        vi.mocked(screenAPI.publishScreen).mockImplementation((offer) =>
+            Promise.resolve({streamId: "1", answer: offer}) as ReturnType<typeof screenAPI.publishScreen>);
         await controller.publish(vi.fn(), {...defaultScreenSettings, codec: "H264", fps: 60});
-        expect(desktopAPI.publishScreen).toHaveBeenCalledWith(expect.objectContaining({
+        expect(screenAPI.publishScreen).toHaveBeenCalledWith(expect.objectContaining({
             sdp: expect.stringContaining("profile-level-id=42e02a"),
         }));
         expect(preferences).toHaveBeenCalledWith([h264]);
@@ -175,7 +175,7 @@ describe("screen publisher lifecycle", () => {
         const encodingInfo = vi.fn(() => query.promise);
         vi.stubGlobal("RTCRtpSender", {getCapabilities: () => ({codecs: [h264]})});
         vi.stubGlobal("navigator", {mediaDevices: {getDisplayMedia}, mediaCapabilities: {encodingInfo}});
-        vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({codecs: [{...h264,
+        vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({codecs: [{...h264,
             sdpFmtpLine: h264.sdpFmtpLine.replace("42e01f", "42e034"), payloadType: 102}]});
         const publishing = controller.publish(vi.fn(), {...defaultScreenSettings, codec: "H264"});
         const rejected = expect(publishing).rejects.toMatchObject({name: "AbortError"});
@@ -186,16 +186,16 @@ describe("screen publisher lifecycle", () => {
         query.resolve({supported: true});
         await rejected;
         expect(preferences).not.toHaveBeenCalled();
-        expect(desktopAPI.publishScreen).not.toHaveBeenCalled();
+        expect(screenAPI.publishScreen).not.toHaveBeenCalled();
         expect(track.stop).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
     });
 
     it("does not negotiate a different AV1 profile by matching only MIME", async () => {
         vi.stubGlobal("RTCRtpSender", {getCapabilities: () => ({codecs: [{mimeType: "video/AV1", clockRate: 90000, sdpFmtpLine: "profile=0"}]})});
-        vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({codecs: [{mimeType: "video/AV1", sdpFmtpLine: "profile=1", payloadType: 104}]});
+        vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({codecs: [{mimeType: "video/AV1", sdpFmtpLine: "profile=1", payloadType: 104}]});
         await expect(controller.publish(vi.fn(), {...defaultScreenSettings, codec: "AV1"})).rejects.toThrow(/unavailable/);
-        expect(desktopAPI.publishScreen).not.toHaveBeenCalled();
+        expect(screenAPI.publishScreen).not.toHaveBeenCalled();
     });
 
     it("sets an encoder FPS ceiling when the capture backend rejects constraints", async () => {
@@ -222,11 +222,11 @@ describe("screen publisher lifecycle", () => {
 describe("screen viewer lifecycle", () => {
     it("does not spend the video timeout while waiting for capabilities", async () => {
         const capabilities = deferred<any>();
-        vi.mocked(desktopAPI.screenCapabilities).mockReturnValueOnce(capabilities.promise);
+        vi.mocked(screenAPI.screenCapabilities).mockReturnValueOnce(capabilities.promise);
         const controller = new ScreenMediaController();
         const subscribing = controller.subscribe("1");
         await vi.advanceTimersByTimeAsync(30_000);
-        expect(desktopAPI.subscribeScreen).not.toHaveBeenCalled();
+        expect(screenAPI.subscribeScreen).not.toHaveBeenCalled();
         expect(vi.getTimerCount()).toBe(0);
         capabilities.resolve({legacy: true});
         expect(await subscribing).toBe(capture);
@@ -235,18 +235,18 @@ describe("screen viewer lifecycle", () => {
 
     it("does not apply an answer received after cancellation and cleans up the subscription", async () => {
         const response = deferred<any>();
-        vi.mocked(desktopAPI.subscribeScreen).mockReturnValueOnce(response.promise as ReturnType<typeof desktopAPI.subscribeScreen>);
+        vi.mocked(screenAPI.subscribeScreen).mockReturnValueOnce(response.promise as ReturnType<typeof screenAPI.subscribeScreen>);
         const applyAnswer = vi.spyOn(FakePC.prototype, "setRemoteDescription");
         const controller = new ScreenMediaController();
         const subscribing = controller.subscribe("1");
         const rejected = expect(subscribing).rejects.toMatchObject({name: "AbortError"});
         await vi.advanceTimersByTimeAsync(0);
-        expect(desktopAPI.subscribeScreen).toHaveBeenCalledOnce();
+        expect(screenAPI.subscribeScreen).toHaveBeenCalledOnce();
         await controller.unsubscribe();
         response.resolve({answer: {type: "answer", sdp: answerSDP}});
         await rejected;
         expect(applyAnswer).not.toHaveBeenCalled();
-        expect(desktopAPI.unsubscribeScreen).toHaveBeenCalledWith("1", expect.any(String));
+        expect(screenAPI.unsubscribeScreen).toHaveBeenCalledWith("1", expect.any(String));
         expect(vi.getTimerCount()).toBe(0);
         applyAnswer.mockRestore();
     });
@@ -256,13 +256,13 @@ describe("screen viewer lifecycle", () => {
         const h264 = {mimeType: "video/H264", clockRate: 90000, sdpFmtpLine: original};
         vi.stubGlobal("RTCRtpReceiver", {getCapabilities: () => ({codecs: [h264]})});
         vi.stubGlobal("navigator", {mediaCapabilities: {decodingInfo: vi.fn().mockResolvedValue({supported: true})}});
-        vi.mocked(desktopAPI.screenCapabilities).mockResolvedValue({codecs: [
+        vi.mocked(screenAPI.screenCapabilities).mockResolvedValue({codecs: [
             {...h264, sdpFmtpLine: original.replace("42e01f", "42e034"), payloadType: 102},
         ]});
         offerSDP = `v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 ${original}\r\n`;
         const controller = new ScreenMediaController();
         await controller.subscribe("1");
-        expect(desktopAPI.subscribeScreen).toHaveBeenCalledWith("1", expect.any(String), expect.objectContaining({
+        expect(screenAPI.subscribeScreen).toHaveBeenCalledWith("1", expect.any(String), expect.objectContaining({
             sdp: expect.stringContaining("profile-level-id=42e034"),
         }));
         expect(preferences).toHaveBeenCalledWith([h264]);
@@ -276,7 +276,7 @@ describe("screen viewer lifecycle", () => {
         controller.dispose();
         await assertion;
         expect(pcs).toHaveLength(0);
-        expect(desktopAPI.subscribeScreen).not.toHaveBeenCalled();
+        expect(screenAPI.subscribeScreen).not.toHaveBeenCalled();
     });
 
     it("closes pending connections and timers when receiver setup throws", async () => {
@@ -296,9 +296,9 @@ describe("screen viewer lifecycle", () => {
     });
 
     it("removes a server subscription when signaling fails", async () => {
-        vi.mocked(desktopAPI.subscribeScreen).mockRejectedValueOnce(new Error("SDP mismatch"));
+        vi.mocked(screenAPI.subscribeScreen).mockRejectedValueOnce(new Error("SDP mismatch"));
         await expect(new ScreenMediaController().subscribe("1")).rejects.toThrow("SDP mismatch");
-        expect(desktopAPI.unsubscribeScreen).toHaveBeenCalledWith("1", expect.any(String));
+        expect(screenAPI.unsubscribeScreen).toHaveBeenCalledWith("1", expect.any(String));
         expect(pcs[0].close).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
     });

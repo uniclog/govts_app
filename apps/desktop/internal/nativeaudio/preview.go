@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/localvqe"
 )
 
 type previewPipeline interface {
@@ -129,6 +130,8 @@ func (d *Controller) syncPreviewLocked() {
 			if recorder == nil {
 				return nil, err
 			}
+			// A preview has no remote audio. Only the denoiser is applicable.
+			recorder.denoiser = localvqe.NewProcessor()
 			return recorder, err
 		}); err != nil && !errors.Is(err, context.Canceled) {
 			d.logger.Printf("microphone preview: %v", err)

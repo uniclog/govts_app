@@ -19,7 +19,6 @@ export type {
     ConnectRequest,
     ParticipantDTO,
     ScreenStreamDTO,
-    MediaTrustDTO,
     ChatRequestDTO,
     ChatPageDTO,
 } from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
@@ -30,6 +29,8 @@ import type {AudioMeterDTO, ConnectRequest, ChatRequestDTO} from "../bindings/un
 
 export type ServerIdentityChange = {endpoint: string; previousFingerprint: string; newFingerprint: string};
 export type MediaServerIdentity = {fingerprint: string; trusted: boolean; known: boolean; server: string; sessionId: string; context: string; previousFingerprint: string};
+export type MediaTrustDTO = MediaServerIdentity;
+type ScreenDescription = {type: string; sdp: string};
 export type MemberJoinedDTO = {sessionId: string; name: string; channelId: string};
 export type AnnouncementsDTO = {join: boolean; leave: boolean; away: boolean; returned: boolean; voice: string; language: string};
 export type ClientViewDTO = import("../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails").ClientViewDTO & {
@@ -166,6 +167,8 @@ export const desktopAPI = {
     presencePopup: (title: string, body: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.PresencePopup", title, body),
     setDeafened: (value: boolean) => Service.SetDeafened(value),
     setRNNoiseEnabled: (value: boolean) => Service.SetRNNoiseEnabled(value),
+    setNoiseSuppressor: (mode: string) => Service.SetNoiseSuppressor(mode),
+    setEchoCancellation: (enabled: boolean) => Service.SetEchoCancellation(enabled),
     setRNNoiseSensitivity: (value: number) => Service.SetRNNoiseSensitivity(value),
     setMicrophoneGain: (value: number) => Service.SetMicrophoneGain(value),
     setVADEnabled: (value: boolean) => Service.SetVADEnabled(value),
@@ -186,6 +189,18 @@ export const desktopAPI = {
     setCloseToTray: (value: boolean): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.SetCloseToTray", value),
     rememberParticipantVolumes: (): Promise<boolean> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.RememberParticipantVolumes"),
     setRememberParticipantVolumes: (value: boolean): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.SetRememberParticipantVolumes", value),
+    onStateChanged: (listener: () => void) => Events.On("client-state-changed", listener),
+    onEventLogChanged: (listener: () => void) => Events.On("client-event-log-changed", listener),
+    onAudioMeter: (listener: (sample: AudioMeterDTO) => void) =>
+        Events.On("audio-meter", (event) => listener(event.data as AudioMeterDTO)),
+    // The client core saw someone else enter the local channel.
+    onMemberJoined: (listener: (event: MemberJoinedDTO) => void) =>
+        Events.On("member-joined", (event) => listener(event.data as MemberJoinedDTO)),
+};
+
+export const screenEnabled = import.meta.env.VITE_DESKTOP_SCREEN !== "false";
+
+export const screenAPI = {
     mediaServerIdentity: (): Promise<MediaServerIdentity> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.MediaServerIdentity"),
     confirmMediaServerIdentity: (identity: MediaServerIdentity): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.ConfirmMediaServerIdentity", identity),
     screenCapabilities: () => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.ScreenCapabilities") as Promise<{legacy?: boolean; codecs?: {mimeType: string; sdpFmtpLine: string; payloadType: number}[]; audio?: {mimeType: string; sdpFmtpLine: string; payloadType: number}[]}>,
@@ -195,19 +210,13 @@ export const desktopAPI = {
     // 48 kHz stereo s16le PCM as base64; empty while the source is silent.
     readScreenAudio: (id: string): Promise<string | null> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.ReadScreenAudio", id),
     stopScreenAudio: (id: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.StopScreenAudio", id),
-    trustMediaServer: (fingerprint: string) => Service.TrustMediaServer(fingerprint),
-    publishScreen: (offer: {type: string; sdp: string}) => Service.PublishScreen(offer),
-    subscribeScreen: (streamID: string, subscriberID: string, offer: {type: string; sdp: string}) =>
-        Service.SubscribeScreen(streamID, subscriberID, offer),
-    stopScreen: (streamID: string) => Service.StopScreen(streamID),
-    unsubscribeScreen: (streamID: string, subscriberID: string) => Service.UnsubscribeScreen(streamID, subscriberID),
-    openScreenWindow: (streamID: string, ownerName: string) => Service.OpenScreenWindow(streamID, ownerName),
-    onStateChanged: (listener: () => void) => Events.On("client-state-changed", listener),
+    trustMediaServer: (fingerprint: string) => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.TrustMediaServer", fingerprint),
+    publishScreen: (offer: ScreenDescription) =>
+        Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.PublishScreen", offer) as Promise<{streamId: string; answer: ScreenDescription}>,
+    subscribeScreen: (streamID: string, subscriberID: string, offer: ScreenDescription) =>
+        Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.SubscribeScreen", streamID, subscriberID, offer) as Promise<{answer: ScreenDescription}>,
+    stopScreen: (streamID: string) => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.StopScreen", streamID),
+    unsubscribeScreen: (streamID: string, subscriberID: string) => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.UnsubscribeScreen", streamID, subscriberID),
+    openScreenWindow: (streamID: string, ownerName: string) => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.OpenScreenWindow", streamID, ownerName),
     onTrayScreenShare: (listener: () => void) => Events.On("tray-screen-share", () => listener()),
-    onEventLogChanged: (listener: () => void) => Events.On("client-event-log-changed", listener),
-    onAudioMeter: (listener: (sample: AudioMeterDTO) => void) =>
-        Events.On("audio-meter", (event) => listener(event.data as AudioMeterDTO)),
-    // The client core saw someone else enter the local channel.
-    onMemberJoined: (listener: (event: MemberJoinedDTO) => void) =>
-        Events.On("member-joined", (event) => listener(event.data as MemberJoinedDTO)),
 };
