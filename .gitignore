@@ -52,4 +52,5 @@ node_modules/
 /sonoryx-network.db-wal
 /sonoryx-network.db-shm
 /apps/desktop/frontend/bindings/
+/internal/audio/localvqe/runtime/
 /network-chat-data/

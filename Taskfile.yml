@@ -15,8 +15,15 @@ tasks:
     cmds:
       - go run ./cmd/release-version -wails-config build/config.yml -windows-info build/windows/info.json
 
+  localvqe:prepare:
+    internal: true
+    platforms: [windows]
+    cmds:
+      - '{{if has "localvqe" (splitList "," (.DESKTOP_TAGS | default ""))}}powershell -NoProfile -File scripts/localvqe/prepare.ps1{{end}}'
+
   bindings:
     desc: Generate type-safe Wails bindings for the desktop service
+    deps: [localvqe:prepare]
     cmds:
       - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate bindings {{if .DESKTOP_TAGS}}-f=-tags={{.DESKTOP_TAGS | shellQuote}}{{end}} -d {{.FRONTEND_DIR}}/bindings -clean=true -ts -i ./apps/desktop
 

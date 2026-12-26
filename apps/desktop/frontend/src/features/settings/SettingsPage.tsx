@@ -46,7 +46,11 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     const [memberPopups, setMemberPopups] = useState(loadMemberPopups);
     const [sensitivity, setSensitivity] = useState(view.audio.vadSensitivity);
     useEffect(() => setSensitivity(view.audio.vadSensitivity), [view.audio.vadSensitivity]);
-    const rnnoiseActive = view.audio.rnnoiseAvailable && view.audio.rnnoiseEnabled;
+    const noiseOptions: SelectOption[] = [{value: "off", label: m.settings.denoiseOff}];
+    if (view.audio.rnnoiseAvailable) noiseOptions.push({value: "rnnoise", label: "RNNoise"});
+    if (view.audio.localVQEAvailable) noiseOptions.push({value: "gtcrn", label: "GTCRN-AEC"});
+    const noiseSuppressor = noiseOptions.some((option) => option.value === view.audio.noiseSuppressor)
+        ? view.audio.noiseSuppressor : "off";
     const [rnnoiseSensitivity, setRNNoiseSensitivity] = useState(view.audio.rnnoiseSensitivity);
     useEffect(() => setRNNoiseSensitivity(view.audio.rnnoiseSensitivity), [view.audio.rnnoiseSensitivity]);
     const [microphoneGain, setMicrophoneGain] = useState(view.audio.microphoneGain);
@@ -152,16 +156,23 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                                            onCommit={(value) => invoke(() => desktopAPI.setMicrophoneGain(value))}/>
                     </section>
                     <section className="settings-card">
-                        <SettingToggle title={m.settings.denoise}
-                                       description={view.audio.rnnoiseAvailable ? m.settings.denoiseHint : m.settings.denoiseUnavailable}
-                                       checked={rnnoiseActive}
-                                       disabled={!view.audio.rnnoiseAvailable}
-                                       onChange={(value) => invoke(() => desktopAPI.setRNNoiseEnabled(value))}/>
-                        <SensitivitySlider label={m.settings.denoiseAmount}
-                                           description={m.settings.denoiseAmountHint}
-                                           value={rnnoiseSensitivity} disabled={!rnnoiseActive}
-                                           onChange={setRNNoiseSensitivity}
-                                           onCommit={(value) => invoke(() => desktopAPI.setRNNoiseSensitivity(value))}/>
+                        <Select id="noise-suppressor" label={m.settings.denoise}
+                                value={noiseSuppressor} options={noiseOptions}
+                                disabled={noiseOptions.length === 1}
+                                hint={noiseOptions.length === 1 ? m.settings.denoiseUnavailable : m.settings.denoiseHint}
+                                onChange={(value) => void invoke(() => desktopAPI.setNoiseSuppressor(value))}/>
+                        {noiseSuppressor === "rnnoise" && <SensitivitySlider label={m.settings.denoiseAmount}
+                            description={m.settings.denoiseAmountHint}
+                            value={rnnoiseSensitivity} disabled={false}
+                            onChange={setRNNoiseSensitivity}
+                            onCommit={(value) => invoke(() => desktopAPI.setRNNoiseSensitivity(value))}/>}
+                        <SettingToggle title={m.settings.echoCancellation}
+                                       description={view.audio.localVQEAvailable ? m.settings.echoHint : m.settings.echoUnavailable}
+                                       checked={view.audio.localVQEAvailable && view.audio.echoCancellation}
+                                       disabled={!view.audio.localVQEAvailable}
+                                       onChange={(value) => invoke(() => desktopAPI.setEchoCancellation(value))}/>
+                        {view.audio.processingLoading && <p className="device-hint" role="status">{m.settings.processingLoading}</p>}
+                        {view.audio.processingFailed && <p className="device-error" role="alert">{m.settings.processingFailed}</p>}
                     </section>
                     <section className="settings-card">
                         <SettingToggle title={m.settings.vad}

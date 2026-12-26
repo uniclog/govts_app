@@ -3,6 +3,8 @@ package sdk
 import (
 	"maps"
 
+	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/rnnoise"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/domain"
 )
@@ -39,6 +41,9 @@ func channelAudio(profile domain.AudioProfile) ChannelAudio {
 }
 
 func (c *Client) stateFrom(view clientcore.ClientViewState) State {
+	localVQE := c.core.LocalVQEAvailable()
+	noiseEnabled := view.RNNoiseEnabled && rnnoise.Available ||
+		view.NoiseSuppressor == audio.NoiseGTCRN && localVQE && !view.ProcessingLoading && !view.ProcessingFailed
 	state := State{
 		Status: statusFrom(view.ConnectionStatus),
 		Server: ServerInfo{
@@ -58,21 +63,26 @@ func (c *Client) stateFrom(view clientcore.ClientViewState) State {
 		Participants:  make([]Participant, 0, len(view.Participants)),
 		ScreenStreams: make([]ScreenStream, 0, len(view.ScreenStreams)),
 		Audio: AudioState{
-			Muted:            view.Muted,
-			Deafened:         view.Deafened,
-			CaptureAvailable: view.CaptureAvailable,
-			NoiseSuppression: view.RNNoiseEnabled,
-			NoiseStrength:    view.RNNoiseSensitivity,
-			MicrophoneGain:   view.MicrophoneGain,
-			VADEnabled:       view.VADEnabled,
-			VADMode:          view.VADMode,
-			VADSensitivity:   view.VADSensitivity,
-			VADOpen:          view.VADOpen,
-			SoundPack:        view.SoundPack,
-			SoundVolume:      view.SoundVolume,
-			SoundCues:        maps.Clone(view.SoundCues),
-			MuteOnAway:       view.MuteOnAway,
-			DeafenOnAway:     view.DeafenOnAway,
+			Muted:             view.Muted,
+			Deafened:          view.Deafened,
+			CaptureAvailable:  view.CaptureAvailable,
+			NoiseSuppression:  noiseEnabled,
+			NoiseSuppressor:   view.NoiseSuppressor,
+			EchoCancellation:  view.EchoCancellation,
+			LocalVQEAvailable: localVQE,
+			ProcessingLoading: view.ProcessingLoading,
+			ProcessingFailed:  view.ProcessingFailed,
+			NoiseStrength:     view.RNNoiseSensitivity,
+			MicrophoneGain:    view.MicrophoneGain,
+			VADEnabled:        view.VADEnabled,
+			VADMode:           view.VADMode,
+			VADSensitivity:    view.VADSensitivity,
+			VADOpen:           view.VADOpen,
+			SoundPack:         view.SoundPack,
+			SoundVolume:       view.SoundVolume,
+			SoundCues:         maps.Clone(view.SoundCues),
+			MuteOnAway:        view.MuteOnAway,
+			DeafenOnAway:      view.DeafenOnAway,
 		},
 	}
 	for _, ch := range view.Channels {

@@ -65,6 +65,11 @@ type AudioStateDTO struct {
 	CaptureAvailable   bool    `json:"captureAvailable"`
 	RNNoiseAvailable   bool    `json:"rnnoiseAvailable"`
 	RNNoiseEnabled     bool    `json:"rnnoiseEnabled"`
+	NoiseSuppressor    string  `json:"noiseSuppressor"`
+	EchoCancellation   bool    `json:"echoCancellation"`
+	LocalVQEAvailable  bool    `json:"localVQEAvailable"`
+	ProcessingLoading  bool    `json:"processingLoading"`
+	ProcessingFailed   bool    `json:"processingFailed"`
 	RNNoiseSensitivity float32 `json:"rnnoiseSensitivity"`
 	MicrophoneGain     float32 `json:"microphoneGain"`
 	VADEnabled         bool    `json:"vadEnabled"`
@@ -253,7 +258,12 @@ func viewDTO(state sdk.State, lastError string) ClientViewDTO {
 			Deafened:           audio.Deafened,
 			CaptureAvailable:   audio.CaptureAvailable,
 			RNNoiseAvailable:   voice.NoiseSuppressionAvailable(),
-			RNNoiseEnabled:     audio.NoiseSuppression,
+			RNNoiseEnabled:     audio.NoiseSuppression && audio.NoiseSuppressor == "rnnoise",
+			NoiseSuppressor:    audio.NoiseSuppressor,
+			EchoCancellation:   audio.EchoCancellation,
+			LocalVQEAvailable:  audio.LocalVQEAvailable,
+			ProcessingLoading:  audio.ProcessingLoading,
+			ProcessingFailed:   audio.ProcessingFailed,
 			RNNoiseSensitivity: audio.NoiseStrength,
 			MicrophoneGain:     audio.MicrophoneGain,
 			VADEnabled:         audio.VADEnabled,

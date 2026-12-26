@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/soundprefs"
@@ -74,6 +75,12 @@ func Open(dir string, core *clientcore.App, logf func(string, ...any)) *Store {
 		ApplyAnnouncements(core, data.Announcements, data.Locale),
 	)
 	core.SetRNNoiseEnabled(data.RNNoiseEnabled)
+	if data.NoiseSuppressor != "" && (data.NoiseSuppressor != audio.NoiseGTCRN || core.LocalVQEAvailable()) {
+		restore = errors.Join(restore, core.SetNoiseSuppressor(data.NoiseSuppressor))
+	}
+	if data.EchoCancellation && core.LocalVQEAvailable() {
+		restore = errors.Join(restore, core.SetEchoCancellation(true))
+	}
 	core.SetVADEnabled(data.VADEnabled)
 	core.SetMuteOnAway(data.MuteOnAway)
 	core.SetDeafenOnAway(data.DeafenOnAway)
@@ -177,6 +184,8 @@ func (p *Store) SaveAudio() {
 		s.VoiceUplinkReserveKiB = reserve
 		s.Deafened = deafened
 		s.RNNoiseEnabled = view.RNNoiseEnabled
+		s.NoiseSuppressor = view.NoiseSuppressor
+		s.EchoCancellation = view.EchoCancellation
 		s.RNNoiseSensitivity = view.RNNoiseSensitivity
 		s.MicrophoneGain = view.MicrophoneGain
 		s.VADEnabled = view.VADEnabled

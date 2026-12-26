@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/localvqe"
 
 	"github.com/gen2brain/malgo"
 )
@@ -82,6 +83,9 @@ func playbackCallback(buffer *playbackBuffer, lastCallback *atomic.Int64, ticks 
 	trace := audio.PlayoutLogEnabled()
 	return func(output, _ []byte, _ uint32) {
 		consumed, missing := buffer.readWithUnderrun(output, trace)
+		if localvqe.Compiled && ticks != nil {
+			ticks.recordOutput(id, output)
+		}
 		now := time.Now()
 		lastCallback.Store(now.UnixNano())
 		ticks.add(id, consumed)

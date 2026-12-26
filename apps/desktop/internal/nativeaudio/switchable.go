@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/localvqe"
 )
 
 type captureDevice interface {
@@ -37,6 +38,7 @@ type SwitchableRecorder struct {
 	closed         bool
 	open           func(audio.CodecConfig, string) (captureDevice, error)
 	onAvailability func(bool)
+	processor      *localvqe.Processor
 }
 
 func NewSwitchableRecorder(config audio.CodecConfig, deviceID string) (*SwitchableRecorder, error) {
@@ -253,6 +255,16 @@ func (r *SwitchableRecorder) openAfterReleasingExclusive(config audio.CodecConfi
 	return nil, switchErr
 }
 
+func (r *SwitchableRecorder) ProcessMicrophone(samples []int16, denoise, echo bool, epoch uint64) (bool, error) {
+	if r.processor == nil {
+		return false, nil
+	}
+	r.mu.Lock()
+	generation := r.generation
+	r.mu.Unlock()
+	return r.processor.Process(samples, denoise, echo, epoch, generation)
+}
+
 func (r *SwitchableRecorder) Close() error {
 	r.mu.Lock()
 	if r.closed {
@@ -265,6 +277,9 @@ func (r *SwitchableRecorder) Close() error {
 	r.recorder = nil
 	r.cond.Broadcast()
 	r.mu.Unlock()
+	if r.processor != nil {
+		r.processor.Close()
+	}
 	if recorder == nil {
 		return nil
 	}

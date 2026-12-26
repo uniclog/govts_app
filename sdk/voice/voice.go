@@ -143,6 +143,19 @@ func (c *Client) SetNoiseSuppression(enabled bool) {
 	c.profile.SaveAudio()
 }
 
+// SetNoiseSuppressor selects off, rnnoise or gtcrn for microphone noise.
+func (c *Client) SetNoiseSuppressor(mode string) error {
+	if mode == audio.NoiseRNNoise && !rnnoise.Available {
+		return errors.New("RNNoise is unavailable")
+	}
+	return c.saved(c.core.SetNoiseSuppressor(mode))
+}
+
+// SetEchoCancellation controls the playback reference independently of noise suppression.
+func (c *Client) SetEchoCancellation(enabled bool) error {
+	return c.saved(c.core.SetEchoCancellation(enabled))
+}
+
 // SetNoiseStrength mixes the denoised signal with the original (0..1).
 func (c *Client) SetNoiseStrength(value float32) error {
 	return c.saved(c.core.SetRNNoiseSensitivity(value))

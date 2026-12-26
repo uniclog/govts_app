@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"time"
@@ -308,6 +309,15 @@ func RecordLoop(
 	controls ...*AudioControlState,
 ) error {
 	defer close(pcmCh)
+	processor, _ := recorder.(audio.MicrophoneProcessor)
+	if processor != nil && len(controls) > 0 {
+		_, _, epoch := controls[0].Snapshot()
+		controls[0].setProcessingStatus(epoch, false, false)
+		defer func() {
+			_, _, epoch := controls[0].Snapshot()
+			controls[0].setProcessingStatus(epoch, false, false)
+		}()
+	}
 
 	for {
 		select {
@@ -335,12 +345,25 @@ func RecordLoop(
 			Duration:     frameDuration,
 		}
 		if len(controls) > 0 {
-			applyGain(frame.Samples, controls[0].MicrophoneGain())
 			muted, _, current := controls[0].Snapshot()
 			if muted || current != epoch {
+				applyGain(frame.Samples, controls[0].MicrophoneGain())
 				controls[0].SetAudioMeter(normalizedMeterLevel(vad.LevelDBFS(frame.Samples)), 0, 0)
 				continue
 			}
+			if processor != nil {
+				processing := controls[0].NoiseProcessing()
+				if !processing.Failed {
+					loading, err := processor.ProcessMicrophone(frame.Samples, processing.Suppressor == audio.NoiseGTCRN, processing.Echo, epoch)
+					if err != nil {
+						log.Printf("microphone processing unavailable: %v", err)
+					}
+					if loading != processing.Loading || err != nil {
+						controls[0].setProcessingStatus(epoch, loading, err != nil)
+					}
+				}
+			}
+			applyGain(frame.Samples, controls[0].MicrophoneGain())
 		}
 		select {
 		case pcmCh <- frame:
