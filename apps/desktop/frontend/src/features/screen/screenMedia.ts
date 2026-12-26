@@ -1,4 +1,4 @@
-import {desktopAPI, logDiagnostic} from "../../api";
+import {screenAPI, logDiagnostic} from "../../api";
 import {errorCode} from "../../locales";
 import {ScreenStatsCollector, type ScreenStats} from "./screenStats";
 import {ScreenStatsLog} from "./screenStatsLog";
@@ -194,10 +194,10 @@ let trustInFlight: Promise<void> | undefined;
 // Concurrent publish and subscribe calls share one confirmation.
 function ensureTrusted(): Promise<void> {
     trustInFlight ??= (async () => {
-        const identity = await desktopAPI.mediaServerIdentity();
+        const identity = await screenAPI.mediaServerIdentity();
         if (identity.trusted) return;
         if (!await confirmMediaServer(identity)) throw new DOMException(errorCode("screen-aborted"), "AbortError");
-        await desktopAPI.confirmMediaServerIdentity(identity);
+        await screenAPI.confirmMediaServerIdentity(identity);
     })().finally(() => { trustInFlight = undefined; });
     return trustInFlight;
 }
@@ -331,7 +331,7 @@ export class ScreenMediaController {
             senderParameters.degradationPreference = profile.degradationPreference;
             await transceiver.sender.setParameters(senderParameters).catch((error) => { logDiagnostic("screen_sender_parameters", error); });
             checkCurrent();
-            const server = await desktopAPI.screenCapabilities();
+            const server = await screenAPI.screenCapabilities();
             checkCurrent();
             const h264Formats = await preferCodecs(transceiver, settings, server, captureTrack.getSettings(), () => {
                 checkCurrent();
@@ -356,7 +356,7 @@ export class ScreenMediaController {
             const offer = await localOffer(pc, h264Formats);
             checkCurrent();
             checkCapture();
-            const result = await desktopAPI.publishScreen(offer);
+            const result = await screenAPI.publishScreen(offer);
             streamID = result.streamId;
             checkCurrent();
             await pc.setRemoteDescription({type: "answer", sdp: result.answer.sdp});
@@ -393,7 +393,7 @@ export class ScreenMediaController {
                 releaseCapture();
                 active.cleanup?.();
                 if (pc.connectionState !== "closed") pc.close();
-                void desktopAPI.stopScreen(streamID).catch((error) => { logDiagnostic("screen_stop_cleanup", error); });
+                void screenAPI.stopScreen(streamID).catch((error) => { logDiagnostic("screen_stop_cleanup", error); });
                 onEnded();
             };
             active.cleanup = () => {
@@ -410,7 +410,7 @@ export class ScreenMediaController {
             if (this.pendingPublisher === pending) this.pendingPublisher = undefined;
             releaseCapture();
             pc.close();
-            if (streamID) await desktopAPI.stopScreen(streamID).catch((error) => { logDiagnostic("screen_publish_cleanup", error); });
+            if (streamID) await screenAPI.stopScreen(streamID).catch((error) => { logDiagnostic("screen_publish_cleanup", error); });
             checkCurrent();
             throw error;
         }
@@ -449,7 +449,7 @@ export class ScreenMediaController {
         });
         active.releaseSound();
         if (active.pc.signalingState !== "closed") active.pc.close();
-        await desktopAPI.stopScreen(active.streamID);
+        await screenAPI.stopScreen(active.streamID);
     }
 
     async subscribe(streamID: string): Promise<MediaStream> {
@@ -472,7 +472,7 @@ export class ScreenMediaController {
             const receiver = pc.addTransceiver("video", {direction: "recvonly"});
             const receiveCodecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs;
             if (receiveCodecs && receiver.setCodecPreferences) receiver.setCodecPreferences(receiveCodecs);
-            const server: ServerCodecs = await desktopAPI.screenCapabilities().catch((reason) => {
+            const server: ServerCodecs = await screenAPI.screenCapabilities().catch((reason) => {
                 logDiagnostic("screen_viewer_capabilities_failed", reason);
                 return {};
             });
@@ -484,7 +484,7 @@ export class ScreenMediaController {
             pc.addTransceiver("audio", {direction: "recvonly"});
             const offer = await localOffer(pc, h264Formats);
             checkCurrent();
-            const result = await desktopAPI.subscribeScreen(streamID, subscriberID, offer);
+            const result = await screenAPI.subscribeScreen(streamID, subscriberID, offer);
             checkCurrent();
             // Start the video timeout only after signaling, but install the
             // listener before setRemoteDescription dispatches the track event.
@@ -505,7 +505,7 @@ export class ScreenMediaController {
             if (this.pendingViewer === pc) this.pendingViewer = undefined;
             logDiagnostic("screen_subscribe_failed", error);
             pc.close();
-            await desktopAPI.unsubscribeScreen(streamID, subscriberID).catch((reason) => logDiagnostic("screen_subscribe_cleanup", reason));
+            await screenAPI.unsubscribeScreen(streamID, subscriberID).catch((reason) => logDiagnostic("screen_subscribe_cleanup", reason));
             checkCurrent();
             throw error;
         }
@@ -520,7 +520,7 @@ export class ScreenMediaController {
         this.viewerStats.reset();
         if (!active) return;
         active.pc.close();
-        await desktopAPI.unsubscribeScreen(active.streamID, active.subscriberID);
+        await screenAPI.unsubscribeScreen(active.streamID, active.subscriberID);
     }
 
     async close(): Promise<void> {
@@ -546,8 +546,8 @@ export class ScreenMediaController {
         publisher?.cleanup?.();
         publisher?.pc.close();
         viewer?.pc.close();
-        if (publisher) void desktopAPI.stopScreen(publisher.streamID).catch((error) => logDiagnostic("screen_dispose_cleanup", error));
-        if (viewer) void desktopAPI.unsubscribeScreen(viewer.streamID, viewer.subscriberID).catch((error) => logDiagnostic("screen_dispose_cleanup", error));
+        if (publisher) void screenAPI.stopScreen(publisher.streamID).catch((error) => logDiagnostic("screen_dispose_cleanup", error));
+        if (viewer) void screenAPI.unsubscribeScreen(viewer.streamID, viewer.subscriberID).catch((error) => logDiagnostic("screen_dispose_cleanup", error));
         this.publisherStats.reset();
         this.viewerStats.reset();
         this.stopDiagnostics();

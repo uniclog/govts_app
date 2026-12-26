@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import type {ClientViewDTO} from "../../api";
-import {desktopAPI, logDiagnostic} from "../../api";
+import {screenAPI, logDiagnostic} from "../../api";
 import {ScreenMediaController, ScreenCodecLimitError, senderCodecAvailable, senderH264Level, h264SettingsFit, h264SupportedSettings} from "./screenMedia";
 import {logScreenCodecCapabilities} from "./screenCodecDiagnostics";
 import {supportedH264Options, type H264Option} from "./screenH264";
@@ -111,7 +111,7 @@ export function ScreenShareDialog({sharing}: {sharing: ScreenSharingState}) {
     const {m} = useLocale();
     const dialogRef = useRef<HTMLDialogElement>(null);
     const restoreFocus = useRef(false);
-    const [serverCodecs, setServerCodecs] = useState<Awaited<ReturnType<typeof desktopAPI.screenCapabilities>>>();
+    const [serverCodecs, setServerCodecs] = useState<Awaited<ReturnType<typeof screenAPI.screenCapabilities>>>();
     const [checkingCodecs, setCheckingCodecs] = useState(false);
     const [verifiedH264, setVerifiedH264] = useState<{server: typeof serverCodecs; bitrate: number; options: H264Option[]} | null>(null);
     useEffect(() => {
@@ -119,7 +119,7 @@ export function ScreenShareDialog({sharing}: {sharing: ScreenSharingState}) {
         let cancelled = false;
         setServerCodecs(undefined);
         setCheckingCodecs(true);
-        void desktopAPI.screenCapabilities().then((result) => {
+        void screenAPI.screenCapabilities().then((result) => {
             if (!cancelled) {
                 setServerCodecs(result);
                 void logScreenCodecCapabilities(result).catch((reason) => logDiagnostic("screen_h264_capabilities_failed", reason));
@@ -154,10 +154,10 @@ export function ScreenShareDialog({sharing}: {sharing: ScreenSharingState}) {
     const {nativeSound, setNativeSound, soundApp, setSoundApp} = sharing;
     useEffect(() => {
         if (!sharing.open || nativeSound !== null) return;
-        void desktopAPI.screenAudioSupported().then(setNativeSound).catch(() => setNativeSound(false));
+        void screenAPI.screenAudioSupported().then(setNativeSound).catch(() => setNativeSound(false));
     }, [sharing.open, nativeSound, setNativeSound]);
     // Process ids change between runs, so the last app is remembered by exe name.
-    const loadSoundApps = () => void desktopAPI.screenAudioApps().then((list) => {
+    const loadSoundApps = () => void screenAPI.screenAudioApps().then((list) => {
         const apps = list ?? [];
         setSoundApps(apps);
         if (apps.some((app) => app.pid === soundApp)) return;

@@ -18,7 +18,7 @@ tasks:
   bindings:
     desc: Generate type-safe Wails bindings for the desktop service
     cmds:
-      - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate bindings -d {{.FRONTEND_DIR}}/bindings -clean=true -ts -i ./apps/desktop
+      - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate bindings {{if .DESKTOP_TAGS}}-f=-tags={{.DESKTOP_TAGS | shellQuote}}{{end}} -d {{.FRONTEND_DIR}}/bindings -clean=true -ts -i ./apps/desktop
 
   frontend:install:
     dir: '{{.FRONTEND_DIR}}'
@@ -32,12 +32,16 @@ tasks:
 
   frontend:build:
     dir: '{{.FRONTEND_DIR}}'
+    env:
+      VITE_DESKTOP_SCREEN: '{{not (has "noscreen" (splitList "," (.DESKTOP_TAGS | default "")))}}'
     deps: [frontend:install, bindings]
     cmds:
       - npm run {{if eq .DEV "true"}}build:dev{{else}}build{{end}}
 
   frontend:dev:
     dir: '{{.FRONTEND_DIR}}'
+    env:
+      VITE_DESKTOP_SCREEN: '{{not (has "noscreen" (splitList "," (.DESKTOP_TAGS | default "")))}}'
     deps: [frontend:install]
     cmds:
       - npm run dev -- --port {{.VITE_PORT}} --strictPort
@@ -93,6 +97,8 @@ tasks:
 
   dev:
     desc: Run the desktop client with Wails/Vite hot reload
+    env:
+      DESKTOP_TAGS: '{{.DESKTOP_TAGS | default ""}}'
     deps: [version:prepare]
     cmds:
       - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} dev -config ./build/config.generated.yml -port {{.VITE_PORT}}

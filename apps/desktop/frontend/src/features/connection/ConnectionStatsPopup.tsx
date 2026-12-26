@@ -7,7 +7,7 @@ import type {ScreenStats} from "../screen/screenStats";
 import {useLocale} from "../../locales/Locale";
 
 export function ConnectionStatsPopup({sessionId, status, channelId, sharing, screenMedia}: {
-    sessionId: string; status: string; channelId: string; sharing: ScreenSharingState; screenMedia: ScreenMediaController;
+    sessionId: string; status: string; channelId: string; sharing: ScreenSharingState | null; screenMedia: ScreenMediaController | null;
 }) {
     const {m} = useLocale();
     const [open, setOpen] = useState(false);
@@ -18,7 +18,7 @@ export function ConnectionStatsPopup({sessionId, status, channelId, sharing, scr
     const [screenStats, setScreenStats] = useState<ScreenStats | null>(null);
     useEffect(() => {
         setScreenStats(null);
-        if (!open || !sharing.active || status !== "connected") return;
+        if (!open || !sharing?.active || !screenMedia || status !== "connected") return;
         let active = true;
         let busy = false;
         const request = async () => {
@@ -33,7 +33,7 @@ export function ConnectionStatsPopup({sessionId, status, channelId, sharing, scr
         void request();
         const timer = window.setInterval(() => void request(), 1000);
         return () => { active = false; window.clearInterval(timer); };
-    }, [open, sharing.active, status, sessionId, channelId, screenMedia]);
+    }, [open, sharing?.active, status, sessionId, channelId, screenMedia]);
 
     useEffect(() => {
         if (status === "disconnected") setOpen(false);
@@ -107,7 +107,7 @@ export function ConnectionStatsPopup({sessionId, status, channelId, sharing, scr
                 <div className="connection-stat-row"><span>{m.connection.late}</span><strong>↓ {stats?.incomingKnown ? stats.voice.incoming.late : "—"} / ↑ {stats?.outgoingKnown ? stats.voice.outgoing.late : "—"}</strong></div>
                 <div className="connection-stat-row"><span title={m.connection.burstsTitle}>{m.connection.bursts}</span><strong>{stats?.incomingKnown ? `${stats.lossBurstsSingle} / ${stats.lossBurstsDouble} / ${stats.lossBurstsLong}` : "—"}</strong></div>
             </details>
-            {sharing.active && status === "connected" && <section className="connection-screen-stats" aria-label={m.connection.shareStats}>
+            {sharing?.active && status === "connected" && <section className="connection-screen-stats" aria-label={m.connection.shareStats}>
                 <h2>{m.connection.shareTitle}</h2>
                 <div className="connection-stat-row"><span>{m.connection.quality}</span><strong>{screenStats?.selected ?? `${sharing.settings.resolution} / ${sharing.settings.fps} FPS / ${sharing.settings.codec}`}</strong></div>
                 <div className="connection-stat-row"><span>{m.connection.resolution}</span><strong>{screenStats?.width && screenStats.height ? `${screenStats.width}×${screenStats.height}` : "—"}</strong></div>

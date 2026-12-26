@@ -1,3 +1,5 @@
+//go:build !noscreen
+
 package wailsui
 
 import (

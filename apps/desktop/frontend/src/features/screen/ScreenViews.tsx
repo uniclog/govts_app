@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState, useSyncExternalStore, type SyntheticEvent} from "react";
 import {Window as WailsWindow} from "@wailsio/runtime";
 import type {ScreenStreamDTO} from "../../api";
-import {desktopAPI} from "../../api";
+import {desktopAPI, screenAPI} from "../../api";
 import {ScreenMediaController} from "./screenMedia";
 import type {ScreenStats} from "./screenStats";
 import {Icon} from "../../components/Icon";
@@ -150,7 +150,7 @@ export function ScreenStageTile({stream, ownerName, local, connected, onError, s
     const watch = async () => {
         if (pending) return;
         setPending(true);
-        try { await desktopAPI.openScreenWindow(stream.id, ownerName); }
+        try { await screenAPI.openScreenWindow(stream.id, ownerName); }
         catch (reason) { onError(rawError(reason)); }
         finally { setPending(false); }
     };

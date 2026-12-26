@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import type {ReactNode} from "react";
 import type {ClientViewDTO} from "../../api";
-import {desktopAPI} from "../../api";
+import {desktopAPI, screenEnabled} from "../../api";
 import {RecentServers} from "./RecentServers";
 import {Icon} from "../../components/Icon";
 import applicationIcon from "../../../../../../assets/desktop/logo.png";
@@ -121,7 +121,7 @@ export function ConnectionPage({view, error, onError, onRefresh, onClearEvents, 
         <div className="connection-tail"><ul className="connection-features">
             <li><span><Icon name="mic"/></span><strong>{m.connection.featureVoice}</strong><small>{m.connection.featureVoiceHint}</small></li>
             <li><span><Icon name="lock"/></span><strong>{m.connection.featureSecurity}</strong><small>{m.connection.featureSecurityHint}</small></li>
-            <li><span><Icon name="screen"/></span><strong>{m.connection.featureScreen}</strong><small>{m.connection.featureScreenHint}</small></li>
+            {screenEnabled && <li><span><Icon name="screen"/></span><strong>{m.connection.featureScreen}</strong><small>{m.connection.featureScreenHint}</small></li>}
         </ul></div>
         </div>
         </section>
@@ -186,7 +186,7 @@ export function StatusBar({view, updateAction}: {
 export function AudioControls({view, invoke, sharing}: {
     view: ClientViewDTO;
     invoke: (operation: () => Promise<unknown>) => Promise<void>;
-    sharing: ScreenSharingState;
+    sharing: ScreenSharingState | null;
 }) {
     const {m} = useLocale();
     const away = (view.participants ?? []).some((participant) => participant.local && participant.away);
@@ -208,11 +208,11 @@ export function AudioControls({view, invoke, sharing}: {
                 onClick={() => void invoke(() => desktopAPI.setAway(!away))}>
                 <Icon name="moon"/><span>{away ? m.connection.here : m.connection.away}</span>
             </button>
-        <button ref={sharing.buttonRef} className={`voice-control screen-share-button ${sharing.active ? "sharing" : ""}`}
+        {sharing && <button ref={sharing.buttonRef} className={`voice-control screen-share-button ${sharing.active ? "sharing" : ""}`}
             aria-label={sharing.active ? m.connection.stopShare : m.connection.startShare}
             title={sharing.active ? m.connection.stopShare : m.connection.startShare} aria-pressed={sharing.active}
             aria-haspopup={sharing.active ? undefined : "dialog"} disabled={sharing.pending || !sharing.available}
-            onClick={() => void sharing.toggle()}><Icon name="screen"/><span>{sharing.active ? m.connection.stopShare : m.connection.sharing}</span></button>
+            onClick={() => void sharing.toggle()}><Icon name="screen"/><span>{sharing.active ? m.connection.stopShare : m.connection.sharing}</span></button>}
         <button className="voice-control voice-disconnect" aria-label={m.connection.disconnect} title={m.connection.disconnect} onClick={() => void invoke(() => desktopAPI.disconnect())}><Icon name="hangup"/><span>{m.connection.leave}</span></button>
     </div>;
 }
