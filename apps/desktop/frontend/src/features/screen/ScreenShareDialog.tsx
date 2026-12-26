@@ -177,6 +177,7 @@ export function ScreenShareDialog({sharing}: {sharing: ScreenSharingState}) {
     const soundValue = sharing.soundSource;
     // A server or Windows without stream sound, or "app" with no app picked,
     // shares video only.
+    const checkingSound = serverSound && nativeSound === null && soundValue !== "off";
     const soundAvailable = serverSound && nativeSound === true;
     const effectiveSound: ScreenAudioChoice = !soundAvailable || soundValue === "app" && !soundApp ? {source: "off"} : {source: soundValue, pid: soundApp};
     const h264Level = sharing.codecLimit ?? senderH264Level(serverCodecs);
@@ -269,7 +270,7 @@ export function ScreenShareDialog({sharing}: {sharing: ScreenSharingState}) {
         {sharing.error && <p className="screen-error" role="alert">{errorText(sharing.error, m)}</p>}
         <div className="screen-dialog-actions">
             <button type="button" onClick={sharing.close}>{m.screen.cancel}</button>
-            <button className="primary-button" type="button" disabled={sharing.pending || !sharing.available || incompatible || sharing.codecLimit !== null || h264Selected && checkingCompatibility}
+            <button className="primary-button" type="button" disabled={sharing.pending || !sharing.available || checkingSound || incompatible || sharing.codecLimit !== null || h264Selected && checkingCompatibility}
                 onClick={() => {
                     // Remove the modal top layer before WebView2 opens its capture
                     // picker, while keeping getDisplayMedia in the click call chain.

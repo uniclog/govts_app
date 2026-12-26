@@ -34,8 +34,14 @@ func TestHotkeyCaptureLeaseRestoresHotkeysWithoutRenderer(t *testing.T) {
 			t.Fatal("recording did not expire without EndHotkeyCapture")
 		}
 	}
-	if s.HotkeysEnabled() != hotkeys.Available {
+	s.settingsMu.RLock()
+	savedEnabled := s.hotkeysEnabled
+	s.settingsMu.RUnlock()
+	if !savedEnabled {
 		t.Fatal("expiry changed the saved enabled preference")
+	}
+	if s.HotkeysEnabled() != hotkeys.Available {
+		t.Fatal("effective hotkey state does not match build availability")
 	}
 	if !errors.Is(s.RenewHotkeyCapture(token), errHotkeyCaptureExpired) {
 		t.Fatal("expired recording was renewed")

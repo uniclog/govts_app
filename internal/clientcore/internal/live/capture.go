@@ -97,7 +97,8 @@ func EncodeLoopWithPipeline(
 					return fmt.Errorf("filter microphone PCM: %w", err)
 				}
 			}
-			processedLevel := normalizedMeterLevel(vad.LevelDBFS(pcmFrame.Samples))
+			processedDBFS := vad.LevelDBFS(pcmFrame.Samples)
+			processedLevel := normalizedMeterLevel(processedDBFS)
 
 			frames := []audio.PCMFrame{pcmFrame}
 			var result vad.Result
@@ -123,7 +124,7 @@ func EncodeLoopWithPipeline(
 				vadEnabled = currentVADEnabled
 				haveVADSetting = true
 				if gateConfig.Mode == voicegate.ModeLevel && detector == nil {
-					result.LevelDBFS = vad.LevelDBFS(pcmFrame.Samples)
+					result.LevelDBFS = processedDBFS
 				} else if currentVADEnabled {
 					if detector == nil {
 						return errors.New("microphone VAD is enabled without a detector")
