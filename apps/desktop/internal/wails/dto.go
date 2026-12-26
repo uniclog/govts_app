@@ -8,6 +8,7 @@ import (
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/diag"
+	"uniclog.io/sonoryx/sdk/voice"
 )
 
 type ServerDTO struct {
@@ -61,6 +62,7 @@ type AudioStateDTO struct {
 	Muted              bool    `json:"muted"`
 	Deafened           bool    `json:"deafened"`
 	CaptureAvailable   bool    `json:"captureAvailable"`
+	RNNoiseAvailable   bool    `json:"rnnoiseAvailable"`
 	RNNoiseEnabled     bool    `json:"rnnoiseEnabled"`
 	RNNoiseSensitivity float32 `json:"rnnoiseSensitivity"`
 	MicrophoneGain     float32 `json:"microphoneGain"`
@@ -246,6 +248,7 @@ func viewDTO(state sdk.State, lastError string) ClientViewDTO {
 			Muted:              audio.Muted,
 			Deafened:           audio.Deafened,
 			CaptureAvailable:   audio.CaptureAvailable,
+			RNNoiseAvailable:   voice.NoiseSuppressionAvailable(),
 			RNNoiseEnabled:     audio.NoiseSuppression,
 			RNNoiseSensitivity: audio.NoiseStrength,
 			MicrophoneGain:     audio.MicrophoneGain,

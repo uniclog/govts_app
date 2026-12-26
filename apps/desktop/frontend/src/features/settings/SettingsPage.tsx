@@ -46,6 +46,7 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     const [memberPopups, setMemberPopups] = useState(loadMemberPopups);
     const [sensitivity, setSensitivity] = useState(view.audio.vadSensitivity);
     useEffect(() => setSensitivity(view.audio.vadSensitivity), [view.audio.vadSensitivity]);
+    const rnnoiseActive = view.audio.rnnoiseAvailable && view.audio.rnnoiseEnabled;
     const [rnnoiseSensitivity, setRNNoiseSensitivity] = useState(view.audio.rnnoiseSensitivity);
     useEffect(() => setRNNoiseSensitivity(view.audio.rnnoiseSensitivity), [view.audio.rnnoiseSensitivity]);
     const [microphoneGain, setMicrophoneGain] = useState(view.audio.microphoneGain);
@@ -152,12 +153,13 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                     </section>
                     <section className="settings-card">
                         <SettingToggle title={m.settings.denoise}
-                                       description={m.settings.denoiseHint}
-                                       checked={view.audio.rnnoiseEnabled}
+                                       description={view.audio.rnnoiseAvailable ? m.settings.denoiseHint : m.settings.denoiseUnavailable}
+                                       checked={rnnoiseActive}
+                                       disabled={!view.audio.rnnoiseAvailable}
                                        onChange={(value) => invoke(() => desktopAPI.setRNNoiseEnabled(value))}/>
                         <SensitivitySlider label={m.settings.denoiseAmount}
                                            description={m.settings.denoiseAmountHint}
-                                           value={rnnoiseSensitivity} disabled={!view.audio.rnnoiseEnabled}
+                                           value={rnnoiseSensitivity} disabled={!rnnoiseActive}
                                            onChange={setRNNoiseSensitivity}
                                            onCommit={(value) => invoke(() => desktopAPI.setRNNoiseSensitivity(value))}/>
                     </section>
@@ -284,15 +286,16 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     </section>;
 }
 
-function SettingToggle({title, description, checked, onChange}: {
+function SettingToggle({title, description, checked, disabled, onChange}: {
     title: string;
     description: string;
     checked: boolean;
+    disabled?: boolean;
     onChange: (value: boolean) => Promise<void>
 }) {
     return <div className="setting-toggle">
         <div><strong>{title}</strong><p>{description}</p></div>
-        <label className="switch"><input type="checkbox" checked={checked}
+        <label className="switch"><input type="checkbox" checked={checked} disabled={disabled}
                                          onChange={(event) => void onChange(event.target.checked)}/><span/></label>
     </div>;
 }

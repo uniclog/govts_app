@@ -455,6 +455,7 @@ export const en = {
         gainHint: "Below 100% is quieter, above is louder. Applied before noise suppression and the transmit gate.",
         denoise: "Noise suppression",
         denoiseHint: "Removes steady background noise before voice activity is analyzed.",
+        denoiseUnavailable: "RNNoise noise suppression is unavailable in this build.",
         denoiseAmount: "Noise suppression strength",
         denoiseAmountHint: "Higher values suppress more background noise.",
         vad: "Voice activity detection (VAD)",

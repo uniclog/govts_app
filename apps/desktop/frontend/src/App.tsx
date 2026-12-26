@@ -52,6 +52,7 @@ const emptyView: ClientViewDTO = {
         muted: false,
         deafened: false,
         captureAvailable: true,
+        rnnoiseAvailable: false,
         rnnoiseEnabled: true,
         rnnoiseSensitivity: 1,
         microphoneGain: 1,

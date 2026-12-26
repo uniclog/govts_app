@@ -49,26 +49,31 @@ tasks:
       - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate syso -arch {{ARCH}} -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.generated.json -out apps/desktop/rsrc_windows_{{ARCH}}.syso
 
   build:dev:
-    desc: Build the desktop backend for Wails development mode
+    desc: Build the desktop backend for Wails development mode (optional DESKTOP_TAGS=nornnoise)
+    vars:
+      DESKTOP_DEV_FLAGS: '{{if .DESKTOP_TAGS}}-tags {{.DESKTOP_TAGS | shellQuote}}{{end}}'
     deps: [bindings, version:prepare]
     cmds:
       - task: windows:resources
       # Keep the Vite-backed development executable separate from the
       # standalone application. It only contains the fallback page and must
       # not be mistaken for a distributable build.
-      - cmd: go build -buildvcs=false -gcflags=all="-l" -o bin/{{.BINARY_NAME}}-dev.exe ./apps/desktop
+      - cmd: go build {{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l" -o bin/{{.BINARY_NAME}}-dev.exe ./apps/desktop
         platforms: [windows]
-      - cmd: go build -buildvcs=false -gcflags=all="-l" -o bin/{{.BINARY_NAME}}-dev ./apps/desktop
+      - cmd: go build {{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l" -o bin/{{.BINARY_NAME}}-dev ./apps/desktop
         platforms: [linux, darwin]
 
   build:
-    desc: Build the Wails desktop client
+    desc: Build the Wails desktop client (optional DESKTOP_TAGS=nornnoise)
+    vars:
+      DESKTOP_DEV_FLAGS: '{{if .DESKTOP_TAGS}}-tags {{.DESKTOP_TAGS | shellQuote}}{{end}}'
+      DESKTOP_PRODUCTION_FLAGS: '-tags production{{if .DESKTOP_TAGS}},{{.DESKTOP_TAGS | shellQuote}}{{end}}'
     deps: [frontend:build, version:prepare]
     cmds:
       - task: windows:resources
-      - cmd: go build {{if ne .DEV "true"}}-tags production -trimpath -ldflags="-w -s -H windowsgui"{{else}}-buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}}.exe ./apps/desktop
+      - cmd: go build {{if ne .DEV "true"}}{{.DESKTOP_PRODUCTION_FLAGS}} -trimpath -ldflags="-w -s -H windowsgui"{{else}}{{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}}.exe ./apps/desktop
         platforms: [windows]
-      - cmd: go build {{if ne .DEV "true"}}-tags production -trimpath -ldflags="-w -s"{{else}}-buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}} ./apps/desktop
+      - cmd: go build {{if ne .DEV "true"}}{{.DESKTOP_PRODUCTION_FLAGS}} -trimpath -ldflags="-w -s"{{else}}{{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}} ./apps/desktop
         platforms: [linux, darwin]
 
   run:
