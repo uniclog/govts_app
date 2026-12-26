@@ -170,6 +170,8 @@ type PCMFilter interface {
 type MicrophoneProcessor interface {
 	// The first result reports that the selected processor is still loading.
 	ProcessMicrophone(samples []int16, denoise, echo bool, epoch uint64) (loading bool, err error)
+	// ObserveMutedMicrophone follows the current echo setting without changing samples.
+	ObserveMutedMicrophone(samples []int16, echo bool)
 }
 
 const (

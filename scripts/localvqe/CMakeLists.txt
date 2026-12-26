@@ -21,12 +21,16 @@ set(source "${LOCALVQE_SOURCE}/ggml")
 add_subdirectory("${source}/vendor/ggml" ggml EXCLUDE_FROM_ALL)
 add_library(localvqe STATIC
     "${source}/common.cpp"
+    "${source}/daf_frontend.cpp"
     "${source}/localvqe_api.cpp"
     "${source}/localvqe_graph.cpp"
     "${source}/model_hash.cpp"
     "${source}/gtcrn/gtcrn.cpp"
     "${source}/gtcrn/gtcrn_ggml.cpp"
 )
+# The STFT is plain loops that need these flags to be vectorised.
+set_source_files_properties("${source}/gtcrn/gtcrn.cpp" PROPERTIES COMPILE_OPTIONS
+    "-mavx2;-mfma;-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-fassociative-math")
 target_include_directories(localvqe PRIVATE "${source}" "${source}/gtcrn")
 target_compile_definitions(localvqe PRIVATE LOCALVQE_HAS_GTCRN LOCALVQE_BUILD)
 target_link_libraries(localvqe PRIVATE ggml)

@@ -88,20 +88,21 @@ type ScreenStream struct {
 
 // AudioState holds the local audio switches and processing settings.
 type AudioState struct {
-	Muted             bool    `json:"muted"`
-	Deafened          bool    `json:"deafened"`
-	CaptureAvailable  bool    `json:"captureAvailable"`
-	NoiseSuppression  bool    `json:"noiseSuppression"`
-	NoiseSuppressor   string  `json:"noiseSuppressor"`
-	EchoCancellation  bool    `json:"echoCancellation"`
-	LocalVQEAvailable bool    `json:"localVQEAvailable"`
-	ProcessingLoading bool    `json:"processingLoading"`
-	ProcessingFailed  bool    `json:"processingFailed"`
-	NoiseStrength     float32 `json:"noiseStrength"`
-	MicrophoneGain    float32 `json:"microphoneGain"`
-	VADEnabled        bool    `json:"vadEnabled"`
-	VADMode           string  `json:"vadMode"`
-	VADSensitivity    float32 `json:"vadSensitivity"`
+	Muted                     bool    `json:"muted"`
+	Deafened                  bool    `json:"deafened"`
+	CaptureAvailable          bool    `json:"captureAvailable"`
+	NoiseSuppression          bool    `json:"noiseSuppression"`
+	NoiseSuppressor           string  `json:"noiseSuppressor"`
+	EchoCancellation          bool    `json:"echoCancellation"`
+	LocalVQEAvailable         bool    `json:"localVQEAvailable"`
+	EchoCancellationAvailable bool    `json:"echoCancellationAvailable"`
+	ProcessingLoading         bool    `json:"processingLoading"`
+	ProcessingFailed          bool    `json:"processingFailed"`
+	NoiseStrength             float32 `json:"noiseStrength"`
+	MicrophoneGain            float32 `json:"microphoneGain"`
+	VADEnabled                bool    `json:"vadEnabled"`
+	VADMode                   string  `json:"vadMode"`
+	VADSensitivity            float32 `json:"vadSensitivity"`
 	// VADOpen: the voice gate currently lets the microphone through.
 	VADOpen      bool            `json:"vadOpen"`
 	SoundPack    string          `json:"soundPack"`

@@ -1,4 +1,4 @@
-//go:build localvqe && windows && amd64 && cgo
+//go:build (production || localvqe) && windows && amd64 && cgo
 
 package localvqe
 
@@ -21,13 +21,8 @@ import (
 	"golang.org/x/sys/cpu"
 )
 
-const Compiled = true
-
 //go:embed runtime/localvqe-pi-v1-49k-f32.gguf
-var fullModel []byte
-
-//go:embed runtime/localvqe-pi-aec-v1-49k-f32.gguf
-var echoModel []byte
+var weights []byte
 
 func Available() bool {
 	return cpu.X86.HasAVX2 && cpu.X86.HasFMA && cpu.X86.HasF16C && cpu.X86.HasBMI2
@@ -37,11 +32,7 @@ type model struct {
 	handle C.localvqe_ctx_t
 }
 
-func loadModel(denoise bool) (*model, error) {
-	weights := echoModel
-	if denoise {
-		weights = fullModel
-	}
+func loadModel() (*model, error) {
 	// LocalVQE takes a GGUF pathname. It reads the weights during construction.
 	file, err := os.CreateTemp("", "sonoryx-*.gguf")
 	if err != nil {
@@ -64,7 +55,7 @@ func loadModel(denoise bool) (*model, error) {
 	}
 	handle := C.localvqe_new_with_options(options)
 	if handle == 0 {
-		return nil, errors.New("load GTCRN-AEC model")
+		return nil, errors.New("load the GTCRN model")
 	}
 	if C.localvqe_sample_rate(handle) != 16000 || C.localvqe_hop_length(handle) != hop {
 		C.localvqe_free(handle)
@@ -73,8 +64,11 @@ func loadModel(denoise bool) (*model, error) {
 	return &model{handle: handle}, nil
 }
 
-func (m *model) process(mic, ref, out *[hop]int16) error {
-	code := C.localvqe_process_frame_s16(m.handle, (*C.int16_t)(&mic[0]), (*C.int16_t)(&ref[0]), hop, (*C.int16_t)(&out[0]))
+// silence stands in for the playback: WebRTC removes the echo before this model.
+var silence [hop]int16
+
+func (m *model) process(mic, out *[hop]int16) error {
+	code := C.localvqe_process_frame_s16(m.handle, (*C.int16_t)(&mic[0]), (*C.int16_t)(&silence[0]), hop, (*C.int16_t)(&out[0]))
 	if code != 0 {
 		return fmt.Errorf("LocalVQE frame %d: %s", code, C.GoString(C.localvqe_last_error(m.handle)))
 	}

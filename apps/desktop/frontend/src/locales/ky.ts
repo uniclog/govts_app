@@ -460,7 +460,7 @@ export const ky = {
         denoiseOff: "Өчүк",
         echoCancellation: "Жаңырыкты басуу",
         echoHint: "Динамиктен микрофонго түшкөн маектештердин үнүн басат.",
-        echoUnavailable: "Жаңырыкты басуу үчүн LocalVQE нускасы жана AVX2 колдоосу керек.",
+        echoUnavailable: "Бул нускада жаңырыкты басуу жеткиликсиз.",
         processingLoading: "LocalVQE жүктөлүүдө. Азырынча үн бул модель аркылуу иштетилбейт.",
         processingFailed: "LocalVQE жеткиликсиз. Тандооңуз сакталды. Кайра аракет кылуу үчүн режимди өзгөртүңүз.",
         denoiseAmount: "Ызы-чууну басуу күчү",

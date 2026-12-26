@@ -3,7 +3,7 @@ package nativeaudio
 import (
 	"sync"
 
-	"uniclog.io/sonoryx/internal/audio/localvqe"
+	"uniclog.io/sonoryx/internal/audio/aec3"
 )
 
 // playoutTicks counts the codec frames the current output device consumed
@@ -22,7 +22,7 @@ type playoutTicks struct {
 	device    uint64
 	pending   int
 	ready     chan struct{}
-	reference *localvqe.Reference
+	reference *aec3.Reference
 }
 
 func newPlayoutTicks() *playoutTicks {

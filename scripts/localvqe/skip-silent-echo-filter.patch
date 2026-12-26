@@ -1,0 +1,49 @@
+diff --git a/ggml/daf_frontend.cpp b/ggml/daf_frontend.cpp
+index bfe6198..2376020 100644
+--- a/ggml/daf_frontend.cpp
++++ b/ggml/daf_frontend.cpp
+@@ -145,6 +145,7 @@ void daf_reset(daf_frontend& fe) {
+     fe.P.assign((size_t)N*NB + 16, daf_frontend::P_INIT);
+     fe.x_old.assign(M, 0);
+     fe.p_idx = 0;
++    fe.silent_blocks = N + 2;   // the history is silent
+     fe.hg.assign(8, 0);
+     fe.hb.assign((size_t)NB*16, 0);
+     fe.hp.assign((size_t)N*8, 0);
+@@ -214,6 +215,7 @@ static void gcc_update(daf_frontend& fe) {
+     static thread_local std::vector<float> pad(NF), c(NF);
+     float rms = 0;
+     for (int i = 0; i < W; i++) rms += fe.ref_ring[i] * fe.ref_ring[i];
++    if (rms == 0) return;       // silence carries no delay information
+     rms = sqrtf(rms / W);
+     fe.gcc_maxrms = std::max(fe.gcc_maxrms, rms);
+     const bool keep = rms > fe.gcc_maxrms * powf(10.0f, -daf_frontend::G_GATE_DB / 20.0f);
+@@ -498,7 +500,15 @@ void daf_process(daf_frontend& fe, const float* mic, const float* ref,
+                 ? fe.ref_dline[((idx % DL) + DL) % DL] : 0.0f;
+         }
+         fe.ref_dpos = (fe.ref_dpos + M) % DL;
+-        daf_block(fe, mic + o, xs, e_out + o);
++        // Once the whole filter span is silent there is no echo: the filter
++        // would predict zero and learn nothing.
++        bool silent = true;
++        for (int i = 0; i < M; i++) silent &= xs[i] == 0.0f;
++        fe.silent_blocks = silent ? std::min(fe.silent_blocks + 1, daf_frontend::N + 2) : 0;
++        if (fe.silent_blocks > daf_frontend::N + 1)
++            std::memcpy(e_out + o, mic + o, M * sizeof(float));
++        else
++            daf_block(fe, mic + o, xs, e_out + o);
+     }
+     if (yhat_out)
+         for (int i = 0; i < hop; i++) yhat_out[i] = mic[i] - e_out[i];
+diff --git a/ggml/daf_frontend.h b/ggml/daf_frontend.h
+index f769781..ca65704 100644
+--- a/ggml/daf_frontend.h
++++ b/ggml/daf_frontend.h
+@@ -48,6 +48,7 @@ struct daf_frontend {
+     std::vector<float> P;                  // (N, NB)
+     std::vector<float> x_old;              // (M)
+     int p_idx = 0;
++    int silent_blocks = 0;                 // silent ref blocks in a row
+
+     // controller state
+     std::vector<float> hg;                 // (8)

@@ -60,6 +60,7 @@ const emptyView: ClientViewDTO = {
         noiseSuppressor: "rnnoise",
         echoCancellation: false,
         localVQEAvailable: false,
+        echoCancellationAvailable: false,
         processingLoading: false,
         processingFailed: false,
         rnnoiseSensitivity: 1,

@@ -460,7 +460,7 @@ export const en = {
         denoiseOff: "Off",
         echoCancellation: "Echo cancellation",
         echoHint: "Removes the sound of other participants coming from your speakers into your microphone.",
-        echoUnavailable: "Echo cancellation requires a LocalVQE build and AVX2 support.",
+        echoUnavailable: "Echo cancellation is not available in this build.",
         processingLoading: "Loading LocalVQE. Audio continues without this model until it is ready.",
         processingFailed: "LocalVQE is unavailable. Your selection is saved. Change the mode to retry.",
         denoiseAmount: "Noise suppression strength",

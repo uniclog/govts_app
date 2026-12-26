@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build-desktop:
     runs-on: windows-latest
+    env:
+      CGO_ENABLED: '1'
 
     steps:
       - name: Check out tagged source
@@ -43,8 +45,25 @@ jobs:
           cache: npm
           cache-dependency-path: apps/desktop/frontend/package-lock.json
 
+      - name: Prepare LocalVQE libraries and models
+        env:
+          # The same MinGW toolchain that cgo links with.
+          CC: gcc
+          CXX: g++
+        run: |
+          powershell -NoProfile -File scripts/localvqe/prepare.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'LocalVQE preparation failed' }
+
+      - name: Prepare echo cancellation library
+        env:
+          CC: gcc
+          CXX: g++
+        run: |
+          powershell -NoProfile -File scripts/aec3/prepare.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'echo cancellation preparation failed' }
+
       - name: Generate desktop bindings
-        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -d apps/desktop/frontend/bindings -clean=true -ts -i ./apps/desktop
+        run: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -f=-tags=production -d apps/desktop/frontend/bindings -clean=true -ts -i ./apps/desktop
 
       - name: Build desktop frontend
         run: |
@@ -53,6 +72,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
           npm run build --prefix apps/desktop/frontend
           if ($LASTEXITCODE -ne 0) { throw 'frontend build failed' }
+
+      - name: Check Windows desktop features
+        shell: pwsh
+        run: |
+          $sources = go list -tags production -deps -f '{{.ImportPath}} {{.GoFiles}} {{.CgoFiles}}' ./apps/desktop
+          if ($LASTEXITCODE -ne 0) { throw 'desktop dependency check failed' }
+          $features = @{
+            'internal/audio/aec3' = 'native_windows.go'
+            'internal/audio/localvqe' = 'native_windows.go'
+            'internal/audio/rnnoise' = 'processor_cgo.go'
+            'internal/audio/vad' = 'webrtc.go'
+            'apps/desktop/internal/hotkeys' = 'hotkeys_windows.go'
+            'apps/desktop/internal/desktopwindow' = 'screen.go'
+            'apps/desktop/internal/nativeaudio' = 'loopback_windows.go'
+          }
+          foreach ($package in $features.Keys) {
+            $files = $sources | Where-Object { $_.StartsWith("uniclog.io/sonoryx/$package ") }
+            if ($features[$package] -notin ($files -split '[\s\[\]]+')) {
+              throw "Missing production feature: $package"
+            }
+          }
 
       - name: Build Windows desktop client
         run: |

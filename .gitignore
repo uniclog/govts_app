@@ -53,4 +53,5 @@ node_modules/
 /sonoryx-network.db-shm
 /apps/desktop/frontend/bindings/
 /internal/audio/localvqe/runtime/
+/internal/audio/aec3/runtime/
 /network-chat-data/

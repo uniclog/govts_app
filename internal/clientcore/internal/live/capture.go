@@ -347,20 +347,23 @@ func RecordLoop(
 		if len(controls) > 0 {
 			muted, _, current := controls[0].Snapshot()
 			if muted || current != epoch {
+				if processor != nil {
+					processor.ObserveMutedMicrophone(frame.Samples, controls[0].NoiseProcessing().Echo)
+				}
 				applyGain(frame.Samples, controls[0].MicrophoneGain())
 				controls[0].SetAudioMeter(normalizedMeterLevel(vad.LevelDBFS(frame.Samples)), 0, 0)
 				continue
 			}
 			if processor != nil {
 				processing := controls[0].NoiseProcessing()
-				if !processing.Failed {
-					loading, err := processor.ProcessMicrophone(frame.Samples, processing.Suppressor == audio.NoiseGTCRN, processing.Echo, epoch)
-					if err != nil {
-						log.Printf("microphone processing unavailable: %v", err)
-					}
-					if loading != processing.Loading || err != nil {
-						controls[0].setProcessingStatus(epoch, loading, err != nil)
-					}
+				// A failed denoiser must not take the echo cancellation with it.
+				denoise := processing.Suppressor == audio.NoiseGTCRN && !processing.Failed
+				loading, err := processor.ProcessMicrophone(frame.Samples, denoise, processing.Echo, epoch)
+				if err != nil {
+					log.Printf("microphone processing unavailable: %v", err)
+				}
+				if loading != processing.Loading || err != nil {
+					controls[0].setProcessingStatus(epoch, loading, err != nil)
 				}
 			}
 			applyGain(frame.Samples, controls[0].MicrophoneGain())

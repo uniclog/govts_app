@@ -136,11 +136,13 @@ func (c *Client) SetRememberVolumes(remember bool) {
 	c.profile.PushVolumes(c.server())
 }
 
-// SetNoiseSuppression turns RNNoise on or off. Without RNNoise in the build
-// (see NoiseSuppressionAvailable) it has no effect.
+// SetNoiseSuppression selects RNNoise when available or turns noise suppression off.
 func (c *Client) SetNoiseSuppression(enabled bool) {
+	if enabled && !rnnoise.Available {
+		return
+	}
 	c.core.SetRNNoiseEnabled(enabled)
-	c.profile.SaveAudio()
+	c.profile.SaveNoiseSuppressor()
 }
 
 // SetNoiseSuppressor selects off, rnnoise or gtcrn for microphone noise.
@@ -148,7 +150,11 @@ func (c *Client) SetNoiseSuppressor(mode string) error {
 	if mode == audio.NoiseRNNoise && !rnnoise.Available {
 		return errors.New("RNNoise is unavailable")
 	}
-	return c.saved(c.core.SetNoiseSuppressor(mode))
+	if err := c.core.SetNoiseSuppressor(mode); err != nil {
+		return err
+	}
+	c.profile.SaveNoiseSuppressor()
+	return nil
 }
 
 // SetEchoCancellation controls the playback reference independently of noise suppression.

@@ -48,7 +48,7 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     useEffect(() => setSensitivity(view.audio.vadSensitivity), [view.audio.vadSensitivity]);
     const noiseOptions: SelectOption[] = [{value: "off", label: m.settings.denoiseOff}];
     if (view.audio.rnnoiseAvailable) noiseOptions.push({value: "rnnoise", label: "RNNoise"});
-    if (view.audio.localVQEAvailable) noiseOptions.push({value: "gtcrn", label: "GTCRN-AEC"});
+    if (view.audio.localVQEAvailable) noiseOptions.push({value: "gtcrn", label: "LocalVQE"});
     const noiseSuppressor = noiseOptions.some((option) => option.value === view.audio.noiseSuppressor)
         ? view.audio.noiseSuppressor : "off";
     const [rnnoiseSensitivity, setRNNoiseSensitivity] = useState(view.audio.rnnoiseSensitivity);
@@ -167,9 +167,9 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                             onChange={setRNNoiseSensitivity}
                             onCommit={(value) => invoke(() => desktopAPI.setRNNoiseSensitivity(value))}/>}
                         <SettingToggle title={m.settings.echoCancellation}
-                                       description={view.audio.localVQEAvailable ? m.settings.echoHint : m.settings.echoUnavailable}
-                                       checked={view.audio.localVQEAvailable && view.audio.echoCancellation}
-                                       disabled={!view.audio.localVQEAvailable}
+                                       description={view.audio.echoCancellationAvailable ? m.settings.echoHint : m.settings.echoUnavailable}
+                                       checked={view.audio.echoCancellationAvailable && view.audio.echoCancellation}
+                                       disabled={!view.audio.echoCancellationAvailable}
                                        onChange={(value) => invoke(() => desktopAPI.setEchoCancellation(value))}/>
                         {view.audio.processingLoading && <p className="device-hint" role="status">{m.settings.processingLoading}</p>}
                         {view.audio.processingFailed && <p className="device-error" role="alert">{m.settings.processingFailed}</p>}

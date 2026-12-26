@@ -3,11 +3,14 @@ package profile
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/rnnoise"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 )
@@ -64,5 +67,36 @@ func TestLoadReportsMissingFileUntilSaved(t *testing.T) {
 	loaded.Hotkeys = map[string]string{"mute": "M"}
 	if again, _ := store.Load(); again.Hotkeys != nil {
 		t.Fatal("Load shared its data with the caller")
+	}
+}
+
+// A build without LocalVQE must not erase choices that need it.
+func TestSaveAudioKeepsUnavailableLocalVQEChoices(t *testing.T) {
+	dir := t.TempDir()
+	saved := defaults()
+	saved.VADMode = "hybrid"
+	saved.RNNoiseEnabled = false
+	saved.NoiseSuppressor = audio.NoiseGTCRN
+	saved.EchoCancellation = true
+	if err := clientsettings.NewStore(filepath.Join(dir, "settings.json")).Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	core := clientcore.New(clientcore.Options{})
+	store := Open(dir, core, t.Logf)
+	want := audio.NoiseOff
+	if rnnoise.Available {
+		want = audio.NoiseRNNoise
+	}
+	if got := core.Snapshot().NoiseSuppressor; got != want {
+		t.Fatalf("fallback = %q, want %q", got, want)
+	}
+	store.SaveAudio()
+	if data := store.Read(); data.NoiseSuppressor != audio.NoiseGTCRN || !data.EchoCancellation {
+		t.Fatalf("saved choice = %q, echo %t", data.NoiseSuppressor, data.EchoCancellation)
+	}
+
+	store.SaveNoiseSuppressor()
+	if data := store.Read(); data.NoiseSuppressor != want {
+		t.Fatalf("a new choice was not saved: %q", data.NoiseSuppressor)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/aec3"
 	"uniclog.io/sonoryx/internal/audio/localvqe"
 )
 
@@ -55,6 +56,8 @@ func (d *Controller) AttachPipeline(pipeline previewPipeline) { d.pipeline = pip
 
 func (d *Controller) LocalVQEAvailable() bool { return localvqe.Available() }
 
+func (d *Controller) EchoCancellationAvailable() bool { return aec3.Available }
+
 func (d *Controller) NewSession() audio.Session {
 	return &deviceSession{controller: d, selection: d.DeviceSelection()}
 }
@@ -72,12 +75,13 @@ func (s *deviceSession) OpenRecorder(config audio.CodecConfig) (audio.Recorder, 
 		return nil, err
 	}
 	s.recorder = recorder
-	if localvqe.Available() && s.player != nil {
-		ref := &localvqe.Reference{}
+	recorder.denoiser = localvqe.NewProcessor()
+	if aec3.Available && s.player != nil {
+		ref := &aec3.Reference{}
 		s.player.ticks.mu.Lock()
 		s.player.ticks.reference = ref
 		s.player.ticks.mu.Unlock()
-		recorder.processor = localvqe.NewProcessor(ref)
+		recorder.canceller = aec3.New(ref)
 	}
 	return recorder, err
 }

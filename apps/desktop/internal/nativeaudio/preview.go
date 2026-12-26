@@ -131,7 +131,7 @@ func (d *Controller) syncPreviewLocked() {
 				return nil, err
 			}
 			// A preview has no remote audio. Only the denoiser is applicable.
-			recorder.processor = localvqe.NewProcessor(nil)
+			recorder.denoiser = localvqe.NewProcessor()
 			return recorder, err
 		}); err != nil && !errors.Is(err, context.Canceled) {
 			d.logger.Printf("microphone preview: %v", err)

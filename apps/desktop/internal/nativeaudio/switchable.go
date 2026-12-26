@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/aec3"
 	"uniclog.io/sonoryx/internal/audio/localvqe"
 )
 
@@ -38,7 +39,8 @@ type SwitchableRecorder struct {
 	closed         bool
 	open           func(audio.CodecConfig, string) (captureDevice, error)
 	onAvailability func(bool)
-	processor      *localvqe.Processor
+	canceller      *aec3.Canceller
+	denoiser       *localvqe.Processor
 }
 
 func NewSwitchableRecorder(config audio.CodecConfig, deviceID string) (*SwitchableRecorder, error) {
@@ -255,14 +257,33 @@ func (r *SwitchableRecorder) openAfterReleasingExclusive(config audio.CodecConfi
 	return nil, switchErr
 }
 
+// ProcessMicrophone removes the echo first, because the canceller compares the
+// microphone with the playback and a denoiser would distort that relation.
 func (r *SwitchableRecorder) ProcessMicrophone(samples []int16, denoise, echo bool, epoch uint64) (bool, error) {
-	if r.processor == nil {
+	r.mu.Lock()
+	generation := r.generation
+	r.mu.Unlock()
+	if r.canceller != nil {
+		if err := r.canceller.Process(samples, echo, epoch, generation); err != nil {
+			log.Printf("echo cancellation will retry: %v", err)
+		}
+	}
+	if r.denoiser == nil {
 		return false, nil
+	}
+	return r.denoiser.Process(samples, denoise, epoch, generation)
+}
+
+func (r *SwitchableRecorder) ObserveMutedMicrophone(samples []int16, echo bool) {
+	if r.canceller == nil {
+		return
 	}
 	r.mu.Lock()
 	generation := r.generation
 	r.mu.Unlock()
-	return r.processor.Process(samples, denoise, echo, epoch, generation)
+	if err := r.canceller.ObserveMuted(samples, echo, generation); err != nil {
+		log.Printf("echo cancellation will retry: %v", err)
+	}
 }
 
 func (r *SwitchableRecorder) Close() error {
@@ -277,8 +298,11 @@ func (r *SwitchableRecorder) Close() error {
 	r.recorder = nil
 	r.cond.Broadcast()
 	r.mu.Unlock()
-	if r.processor != nil {
-		r.processor.Close()
+	if r.canceller != nil {
+		r.canceller.Close()
+	}
+	if r.denoiser != nil {
+		r.denoiser.Close()
 	}
 	if recorder == nil {
 		return nil

@@ -7,6 +7,7 @@ vars:
   BINARY_NAME: Sonoryx
   FRONTEND_DIR: apps/desktop/frontend
   WAILS_VERSION: v3.1.0
+  BUILD_TAGS: '{{.DESKTOP_TAGS | default ""}}'
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 
 tasks:
@@ -19,13 +20,23 @@ tasks:
     internal: true
     platforms: [windows]
     cmds:
-      - '{{if has "localvqe" (splitList "," (.DESKTOP_TAGS | default ""))}}powershell -NoProfile -File scripts/localvqe/prepare.ps1{{end}}'
+      - '{{if or (eq .BUILD_TAGS "production") (has "localvqe" (splitList "," .BUILD_TAGS))}}powershell -NoProfile -File scripts/localvqe/prepare.ps1{{end}}'
+
+  aec3:prepare:
+    internal: true
+    platforms: [windows]
+    cmds:
+      - '{{if or (eq .BUILD_TAGS "production") (has "aec3" (splitList "," .BUILD_TAGS))}}powershell -NoProfile -File scripts/aec3/prepare.ps1{{end}}'
 
   bindings:
     desc: Generate type-safe Wails bindings for the desktop service
-    deps: [localvqe:prepare]
+    deps:
+      - task: localvqe:prepare
+        vars: { BUILD_TAGS: '{{.BUILD_TAGS}}' }
+      - task: aec3:prepare
+        vars: { BUILD_TAGS: '{{.BUILD_TAGS}}' }
     cmds:
-      - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate bindings {{if .DESKTOP_TAGS}}-f=-tags={{.DESKTOP_TAGS | shellQuote}}{{end}} -d {{.FRONTEND_DIR}}/bindings -clean=true -ts -i ./apps/desktop
+      - go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate bindings {{if .BUILD_TAGS}}-f=-tags={{.BUILD_TAGS | shellQuote}}{{end}} -d {{.FRONTEND_DIR}}/bindings -clean=true -ts -i ./apps/desktop
 
   frontend:install:
     dir: '{{.FRONTEND_DIR}}'
@@ -40,8 +51,11 @@ tasks:
   frontend:build:
     dir: '{{.FRONTEND_DIR}}'
     env:
-      VITE_DESKTOP_SCREEN: '{{not (has "noscreen" (splitList "," (.DESKTOP_TAGS | default "")))}}'
-    deps: [frontend:install, bindings]
+      VITE_DESKTOP_SCREEN: '{{not (has "noscreen" (splitList "," .BUILD_TAGS))}}'
+    deps:
+      - frontend:install
+      - task: bindings
+        vars: { BUILD_TAGS: '{{.BUILD_TAGS}}' }
     cmds:
       - npm run {{if eq .DEV "true"}}build:dev{{else}}build{{end}}
 
@@ -75,16 +89,19 @@ tasks:
         platforms: [linux, darwin]
 
   build:
-    desc: Build the Wails desktop client (optional DESKTOP_TAGS=nornnoise)
+    desc: Build the full desktop client. DESKTOP_TAGS applies only to development builds.
     vars:
-      DESKTOP_DEV_FLAGS: '{{if .DESKTOP_TAGS}}-tags {{.DESKTOP_TAGS | shellQuote}}{{end}}'
-      DESKTOP_PRODUCTION_FLAGS: '-tags production{{if .DESKTOP_TAGS}},{{.DESKTOP_TAGS | shellQuote}}{{end}}'
-    deps: [frontend:build, version:prepare]
+      BUILD_TAGS: '{{if eq .DEV "true"}}{{.DESKTOP_TAGS | default ""}}{{else}}production{{end}}'
+      DESKTOP_FLAGS: '{{if .BUILD_TAGS}}-tags {{.BUILD_TAGS | shellQuote}}{{end}}'
+    deps:
+      - task: frontend:build
+        vars: { BUILD_TAGS: '{{.BUILD_TAGS}}' }
+      - version:prepare
     cmds:
       - task: windows:resources
-      - cmd: go build {{if ne .DEV "true"}}{{.DESKTOP_PRODUCTION_FLAGS}} -trimpath -ldflags="-w -s -H windowsgui"{{else}}{{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}}.exe ./apps/desktop
+      - cmd: '{{if ne .DEV "true"}}CGO_ENABLED=1 {{end}}go build {{.DESKTOP_FLAGS}} {{if ne .DEV "true"}}-trimpath -ldflags="-w -s -H windowsgui"{{else}}-buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}}.exe ./apps/desktop'
         platforms: [windows]
-      - cmd: go build {{if ne .DEV "true"}}{{.DESKTOP_PRODUCTION_FLAGS}} -trimpath -ldflags="-w -s"{{else}}{{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}} ./apps/desktop
+      - cmd: go build {{.DESKTOP_FLAGS}} {{if ne .DEV "true"}}-trimpath -ldflags="-w -s"{{else}}-buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}} ./apps/desktop
         platforms: [linux, darwin]
 
   run:

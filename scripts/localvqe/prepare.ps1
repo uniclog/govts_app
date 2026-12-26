@@ -7,7 +7,6 @@ $build = Join-Path $cache 'build'
 $runtime = Join-Path $root 'internal/audio/localvqe/runtime'
 $models = @{
     'localvqe-pi-v1-49k-f32.gguf' = '0E0C82A8E9703E818B64DEDD0FC306394CF5BBB59FCEC1CCCA82099D352D0C26'
-    'localvqe-pi-aec-v1-49k-f32.gguf' = 'B80B75B9038D0D28079A84AFE7D4F0B8F6404F723AF4633C05ED4F96FB30B7B8'
 }
 
 function Invoke-Native([string]$program, [string[]]$arguments) {
@@ -40,6 +39,9 @@ if (!(Test-Path (Join-Path $ggml 'include/ggml.h'))) {
 }
 if (!(Select-String -Quiet -Path (Join-Path $ggml 'include/ggml.h') -Pattern 'ggml_gru')) {
     Invoke-Native git @('-C', $ggml, 'apply', '--whitespace=nowarn', '../../patches/ggml-gru.patch')
+}
+if (!(Select-String -Quiet -Path (Join-Path $source 'ggml/daf_frontend.h') -Pattern 'silent_blocks')) {
+    Invoke-Native git @('-C', $source, 'apply', '--whitespace=nowarn', (Join-Path $PSScriptRoot 'skip-silent-echo-filter.patch'))
 }
 Invoke-Native cmake @('-S', $PSScriptRoot, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
     '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY', "-DLOCALVQE_SOURCE=$source")

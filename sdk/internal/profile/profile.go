@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/audio/rnnoise"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/soundprefs"
@@ -42,7 +43,7 @@ type Store struct {
 
 func defaults() clientsettings.Settings {
 	return clientsettings.Settings{
-		VoiceUplinkReserveKiB: 128, RNNoiseEnabled: true, RNNoiseSensitivity: 1, MicrophoneGain: 1,
+		VoiceUplinkReserveKiB: 128, RNNoiseEnabled: rnnoise.Available, RNNoiseSensitivity: 1, MicrophoneGain: 1,
 		SoundVolume: soundprefs.DefaultSoundVolume, MuteOnAway: true, HotkeyNotifications: true,
 		RememberParticipantVolumes: true,
 	}
@@ -59,6 +60,7 @@ func Open(dir string, core *clientcore.App, logf func(string, ...any)) *Store {
 		}
 		p.loadErr = err
 		p.data = defaults()
+		core.SetRNNoiseEnabled(p.data.RNNoiseEnabled)
 		_ = ApplyAnnouncements(core, nil, "")
 		return p
 	}
@@ -74,11 +76,16 @@ func Open(dir string, core *clientcore.App, logf func(string, ...any)) *Store {
 		core.SetDeafened(data.Deafened),
 		ApplyAnnouncements(core, data.Announcements, data.Locale),
 	)
-	core.SetRNNoiseEnabled(data.RNNoiseEnabled)
-	if data.NoiseSuppressor != "" && (data.NoiseSuppressor != audio.NoiseGTCRN || core.LocalVQEAvailable()) {
+	if data.NoiseSuppressor == "" {
+		core.SetRNNoiseEnabled(data.RNNoiseEnabled && rnnoise.Available)
+	} else if data.NoiseSuppressor == audio.NoiseGTCRN && !core.LocalVQEAvailable() {
+		core.SetRNNoiseEnabled(rnnoise.Available)
+	} else if data.NoiseSuppressor == audio.NoiseRNNoise && !rnnoise.Available {
+		core.SetRNNoiseEnabled(false)
+	} else {
 		restore = errors.Join(restore, core.SetNoiseSuppressor(data.NoiseSuppressor))
 	}
-	if data.EchoCancellation && core.LocalVQEAvailable() {
+	if data.EchoCancellation && core.EchoCancellationAvailable() {
 		restore = errors.Join(restore, core.SetEchoCancellation(true))
 	}
 	core.SetVADEnabled(data.VADEnabled)
@@ -176,16 +183,34 @@ func (p *Store) Flush() error {
 
 // SaveAudio records the core's current audio settings.
 func (p *Store) SaveAudio() {
+	p.saveAudio(false)
+}
+
+// SaveNoiseSuppressor records an explicit choice, even when it matches the
+// temporary fallback for an unavailable filter.
+func (p *Store) SaveNoiseSuppressor() {
+	p.saveAudio(true)
+}
+
+func (p *Store) saveAudio(selected bool) {
 	view := p.core.Snapshot()
 	deafened := p.core.SavedDeafened()
 	reserve := p.core.VoiceReserveKiB()
 	announcements := p.core.Announcements()
+	localVQE, echo := p.core.LocalVQEAvailable(), p.core.EchoCancellationAvailable()
 	p.Update(func(s *clientsettings.Settings) {
 		s.VoiceUplinkReserveKiB = reserve
 		s.Deafened = deafened
 		s.RNNoiseEnabled = view.RNNoiseEnabled
-		s.NoiseSuppressor = view.NoiseSuppressor
-		s.EchoCancellation = view.EchoCancellation
+		// Keep the saved filter when another setting changes during fallback.
+		unavailable := s.NoiseSuppressor == audio.NoiseGTCRN && !localVQE ||
+			s.NoiseSuppressor == audio.NoiseRNNoise && !rnnoise.Available
+		if selected || !unavailable {
+			s.NoiseSuppressor = view.NoiseSuppressor
+		}
+		if echo {
+			s.EchoCancellation = view.EchoCancellation
+		}
 		s.RNNoiseSensitivity = view.RNNoiseSensitivity
 		s.MicrophoneGain = view.MicrophoneGain
 		s.VADEnabled = view.VADEnabled

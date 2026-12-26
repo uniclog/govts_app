@@ -3,6 +3,8 @@ package client
 import (
 	"bytes"
 	"context"
+	"io"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +13,48 @@ import (
 	"uniclog.io/sonoryx/internal/audio/voicegate"
 	"uniclog.io/sonoryx/internal/protocol"
 )
+
+type mutedRecorder struct {
+	controls *AudioControlState
+	observed []bool
+}
+
+func (r *mutedRecorder) Read(samples []int16) (int, error) {
+	switch len(r.observed) {
+	case 0:
+		r.controls.SetEchoCancellation(true)
+	case 1:
+		r.controls.SetEchoCancellation(false)
+	default:
+		return 0, io.EOF
+	}
+	return len(samples), nil
+}
+
+func (*mutedRecorder) Close() error { return nil }
+
+func (*mutedRecorder) ProcessMicrophone([]int16, bool, bool, uint64) (bool, error) {
+	panic("muted audio reached live processing")
+}
+
+func (r *mutedRecorder) ObserveMutedMicrophone(_ []int16, echo bool) {
+	r.observed = append(r.observed, echo)
+}
+
+func TestMutedCaptureFollowsEchoSetting(t *testing.T) {
+	controls := NewAudioControlState(nil)
+	if err := controls.SetMuted(true); err != nil {
+		t.Fatal(err)
+	}
+	recorder := &mutedRecorder{controls: controls}
+	frames := make(chan audio.PCMFrame, 2)
+	if err := RecordLoop(context.Background(), recorder, frames, 960, controls); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(recorder.observed, []bool{true, false}) || len(frames) != 0 {
+		t.Fatalf("echo settings %v, sent frames %d", recorder.observed, len(frames))
+	}
+}
 
 func TestAudioMeterClampsAndAdvancesSequence(t *testing.T) {
 	controls := NewAudioControlState(nil)

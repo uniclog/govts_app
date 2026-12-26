@@ -60,23 +60,24 @@ type ScreenStreamDTO struct {
 }
 
 type AudioStateDTO struct {
-	Muted              bool    `json:"muted"`
-	Deafened           bool    `json:"deafened"`
-	CaptureAvailable   bool    `json:"captureAvailable"`
-	RNNoiseAvailable   bool    `json:"rnnoiseAvailable"`
-	RNNoiseEnabled     bool    `json:"rnnoiseEnabled"`
-	NoiseSuppressor    string  `json:"noiseSuppressor"`
-	EchoCancellation   bool    `json:"echoCancellation"`
-	LocalVQEAvailable  bool    `json:"localVQEAvailable"`
-	ProcessingLoading  bool    `json:"processingLoading"`
-	ProcessingFailed   bool    `json:"processingFailed"`
-	RNNoiseSensitivity float32 `json:"rnnoiseSensitivity"`
-	MicrophoneGain     float32 `json:"microphoneGain"`
-	VADEnabled         bool    `json:"vadEnabled"`
-	WebRTCVADAvailable bool    `json:"webRTCVADAvailable"`
-	VADMode            string  `json:"vadMode"`
-	VADSensitivity     float32 `json:"vadSensitivity"`
-	VADOpen            bool    `json:"vadOpen"`
+	Muted                     bool    `json:"muted"`
+	Deafened                  bool    `json:"deafened"`
+	CaptureAvailable          bool    `json:"captureAvailable"`
+	RNNoiseAvailable          bool    `json:"rnnoiseAvailable"`
+	RNNoiseEnabled            bool    `json:"rnnoiseEnabled"`
+	NoiseSuppressor           string  `json:"noiseSuppressor"`
+	EchoCancellation          bool    `json:"echoCancellation"`
+	LocalVQEAvailable         bool    `json:"localVQEAvailable"`
+	EchoCancellationAvailable bool    `json:"echoCancellationAvailable"`
+	ProcessingLoading         bool    `json:"processingLoading"`
+	ProcessingFailed          bool    `json:"processingFailed"`
+	RNNoiseSensitivity        float32 `json:"rnnoiseSensitivity"`
+	MicrophoneGain            float32 `json:"microphoneGain"`
+	VADEnabled                bool    `json:"vadEnabled"`
+	WebRTCVADAvailable        bool    `json:"webRTCVADAvailable"`
+	VADMode                   string  `json:"vadMode"`
+	VADSensitivity            float32 `json:"vadSensitivity"`
+	VADOpen                   bool    `json:"vadOpen"`
 }
 
 type AudioDeviceDTO struct {
@@ -254,23 +255,24 @@ func viewDTO(state sdk.State, lastError string) ClientViewDTO {
 		Participants:     participants,
 		ScreenStreams:    streams,
 		Audio: AudioStateDTO{
-			Muted:              audio.Muted,
-			Deafened:           audio.Deafened,
-			CaptureAvailable:   audio.CaptureAvailable,
-			RNNoiseAvailable:   voice.NoiseSuppressionAvailable(),
-			RNNoiseEnabled:     audio.NoiseSuppression && audio.NoiseSuppressor == "rnnoise",
-			NoiseSuppressor:    audio.NoiseSuppressor,
-			EchoCancellation:   audio.EchoCancellation,
-			LocalVQEAvailable:  audio.LocalVQEAvailable,
-			ProcessingLoading:  audio.ProcessingLoading,
-			ProcessingFailed:   audio.ProcessingFailed,
-			RNNoiseSensitivity: audio.NoiseStrength,
-			MicrophoneGain:     audio.MicrophoneGain,
-			VADEnabled:         audio.VADEnabled,
-			WebRTCVADAvailable: voice.WebRTCVADAvailable(),
-			VADMode:            audio.VADMode,
-			VADSensitivity:     audio.VADSensitivity,
-			VADOpen:            audio.VADOpen,
+			Muted:                     audio.Muted,
+			Deafened:                  audio.Deafened,
+			CaptureAvailable:          audio.CaptureAvailable,
+			RNNoiseAvailable:          voice.NoiseSuppressionAvailable(),
+			RNNoiseEnabled:            audio.NoiseSuppression && audio.NoiseSuppressor == "rnnoise",
+			NoiseSuppressor:           audio.NoiseSuppressor,
+			EchoCancellation:          audio.EchoCancellation,
+			LocalVQEAvailable:         audio.LocalVQEAvailable,
+			EchoCancellationAvailable: audio.EchoCancellationAvailable,
+			ProcessingLoading:         audio.ProcessingLoading,
+			ProcessingFailed:          audio.ProcessingFailed,
+			RNNoiseSensitivity:        audio.NoiseStrength,
+			MicrophoneGain:            audio.MicrophoneGain,
+			VADEnabled:                audio.VADEnabled,
+			WebRTCVADAvailable:        voice.WebRTCVADAvailable(),
+			VADMode:                   audio.VADMode,
+			VADSensitivity:            audio.VADSensitivity,
+			VADOpen:                   audio.VADOpen,
 		},
 		SoundPack:    audio.SoundPack,
 		SoundVolume:  audio.SoundVolume,

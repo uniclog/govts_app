@@ -716,12 +716,17 @@ func (a *App) LocalVQEAvailable() bool {
 	return ok && backend.LocalVQEAvailable()
 }
 
+func (a *App) EchoCancellationAvailable() bool {
+	backend, ok := a.audio.(interface{ EchoCancellationAvailable() bool })
+	return ok && backend.EchoCancellationAvailable()
+}
+
 func (a *App) SetNoiseSuppressor(mode string) error {
 	switch mode {
 	case audio.NoiseOff, audio.NoiseRNNoise:
 	case audio.NoiseGTCRN:
 		if !a.LocalVQEAvailable() {
-			return errors.New("GTCRN-AEC is unavailable")
+			return errors.New("LocalVQE is unavailable")
 		}
 	default:
 		return fmt.Errorf("unknown noise suppressor %q", mode)
@@ -731,7 +736,7 @@ func (a *App) SetNoiseSuppressor(mode string) error {
 }
 
 func (a *App) SetEchoCancellation(value bool) error {
-	if value && !a.LocalVQEAvailable() {
+	if value && !a.EchoCancellationAvailable() {
 		return errors.New("echo cancellation is unavailable")
 	}
 	a.state.Audio.SetEchoCancellation(value)
