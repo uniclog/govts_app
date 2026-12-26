@@ -1,8 +1,8 @@
-//go:build !windows || !(amd64 || arm64)
+//go:build !windows || !(amd64 || arm64) || noscreenaudio || noscreen
 
 package nativeaudio
 
-// StartLoopback needs WASAPI process loopback, which only Windows provides.
+// Builds without WASAPI process loopback still support screen video.
 func StartLoopback(LoopbackTarget) (*LoopbackCapture, error) { return nil, ErrLoopbackUnsupported }
 
 func LoopbackApps() ([]LoopbackApp, error) { return nil, ErrLoopbackUnsupported }

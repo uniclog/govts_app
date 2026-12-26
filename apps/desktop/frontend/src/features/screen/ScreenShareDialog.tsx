@@ -177,7 +177,7 @@ export function ScreenShareDialog({sharing}: {sharing: ScreenSharingState}) {
     const soundValue = sharing.soundSource;
     // A server or Windows without stream sound, or "app" with no app picked,
     // shares video only.
-    const soundAvailable = serverSound && nativeSound !== false;
+    const soundAvailable = serverSound && nativeSound === true;
     const effectiveSound: ScreenAudioChoice = !soundAvailable || soundValue === "app" && !soundApp ? {source: "off"} : {source: soundValue, pid: soundApp};
     const h264Level = sharing.codecLimit ?? senderH264Level(serverCodecs);
     const verifiedOptions = verifiedH264?.server === serverCodecs && verifiedH264?.bitrate === sharing.settings.bitrate ? verifiedH264.options : null;

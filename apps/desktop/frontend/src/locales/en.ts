@@ -351,7 +351,7 @@ export const en = {
         unmute: "Unmute",
         volume: "Stream volume",
         enableSound: "Enable sound",
-        audio: {"label":"Sound","off":"No sound","system":"System sound","app":"App sound","pickApp":"App","noApps":"No app windows found","unsupportedServer":"The server does not forward stream sound.","unavailable":"Stream sound needs Windows 10 2004 or newer; this share will be video only."},
+        audio: {"label":"Sound","off":"No sound","system":"System sound","app":"App sound","pickApp":"App","noApps":"No app windows found","unsupportedServer":"The server does not forward stream sound.","unavailable":"Audio capture is unavailable. This share will be video only."},
         mediaTrustTitle: "Trust this media server?",
         mediaTrustChangedTitle: "Media server key changed",
         mediaTrustConflictingKeys: "Conflicting saved fingerprints (SHA-256)",
