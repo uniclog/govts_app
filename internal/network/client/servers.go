@@ -376,8 +376,8 @@ func (c *Client) tendMailbox(ctx context.Context, l *link, conn *Conn, renew boo
 	if err == nil {
 		return c.changeServers(func(servers map[network.ID]server) error {
 			s, ok := servers[l.id]
-			// Another server could have taken the place in the meantime.
-			if ok && (s.mailbox || countMailboxes(servers) < network.MaxUserMailbox) {
+			// A pending reply must not restore a mailbox removed during the request.
+			if ok && (s.mailbox || s.home > 0 && countMailboxes(servers) < network.MaxUserMailbox) {
 				s.mailbox, s.until = true, max(s.until, opened.Expires)
 				servers[l.id] = s
 			}
