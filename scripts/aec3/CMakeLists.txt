@@ -17,6 +17,13 @@ file(GLOB_RECURSE absl "${ABSEIL_SOURCE}/absl/*.cc")
 list(FILTER absl INCLUDE REGEX "/absl/(base|debugging|numeric|strings|synchronization|time|types)/")
 list(FILTER absl EXCLUDE REGEX "(_test|_testing|_benchmark|_benchmarks|_test_common|_test_helpers|test_util|test_utils)\\.cc$|/testing/|/benchmarks/|mock|_fuzz")
 
+# MinGW's WinRT headers fail to compile. Use Abseil's fallback for local time
+# zone lookup by targeting the original Windows 10 SDK in this file alone.
+if(MINGW)
+    set_source_files_properties("${ABSEIL_SOURCE}/absl/time/internal/cctz/src/time_zone_lookup.cc"
+        PROPERTIES COMPILE_DEFINITIONS "NTDDI_VERSION=NTDDI_WIN10")
+endif()
+
 add_library(aec3 STATIC "${CMAKE_CURRENT_SOURCE_DIR}/aec3.cc" ${sources} ${absl})
 target_include_directories(aec3 PRIVATE "${webrtc}" "${ABSEIL_SOURCE}")
 target_compile_definitions(aec3 PRIVATE
