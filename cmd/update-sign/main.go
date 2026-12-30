@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -23,14 +24,15 @@ func main() {
 	out := flag.String("out", "", "signed manifest destination")
 	packed := flag.String("packed", "", "optional zstd-compressed executable destination, signed in the manifest")
 	legacyOut := flag.String("legacy-out", "", "optional manifest for clients released before the Sonoryx rename")
+	module := flag.String("localvqe", "", "optional LocalVQE DLL to sign for this desktop version")
 	flag.Parse()
-	if err := run(*generate, *public, *binary, *version, *out, *packed, *legacyOut); err != nil {
+	if err := run(*generate, *public, *binary, *version, *out, *packed, *legacyOut, *module); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(generate, public, binary, version, out, packedOut, legacyOut string) error {
+func run(generate, public, binary, version, out, packedOut, legacyOut, module string) error {
 	if generate != "" {
 		if public == "" {
 			return fmt.Errorf("public-key is required")
@@ -103,6 +105,25 @@ func run(generate, public, binary, version, out, packedOut, legacyOut string) er
 	}
 	if packed != nil {
 		if err := os.WriteFile(packedOut, packed, 0644); err != nil {
+			return err
+		}
+	}
+	if module != "" {
+		if filepath.Base(module) != updatemanifest.LocalVQE {
+			return fmt.Errorf("expected %s", updatemanifest.LocalVQE)
+		}
+		data, err := os.ReadFile(module)
+		if err != nil {
+			return err
+		}
+		signed, err := updatemanifest.Sign(version, updatemanifest.LocalVQE, data, nil, key)
+		if err != nil {
+			return err
+		}
+		if _, err := updatemanifest.VerifyAs(signed, key.Public().(ed25519.PublicKey), updatemanifest.LocalVQE); err != nil {
+			return err
+		}
+		if err := os.WriteFile(module+".signature", signed, 0644); err != nil {
 			return err
 		}
 	}

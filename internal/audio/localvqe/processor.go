@@ -5,8 +5,32 @@ package localvqe
 import (
 	"errors"
 	"math"
+	"os"
 	"sync"
+
+	"golang.org/x/sys/cpu"
 )
+
+func Supported() bool {
+	return cpu.X86.HasAVX2 && cpu.X86.HasFMA && cpu.X86.HasF16C && cpu.X86.HasBMI2
+}
+
+// LocalVQE reads a GGUF by pathname during construction.
+func withModelFile(weights []byte, open func(string) (*model, error)) (*model, error) {
+	file, err := os.CreateTemp("", "sonoryx-*.gguf")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(weights)
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		return nil, errors.Join(err, closeErr)
+	}
+	return open(file.Name())
+}
+
+// WebRTC removes the echo before this model.
+var silence [hop]int16
 
 const (
 	hop   = 256

@@ -558,6 +558,8 @@ function clientLabel(id) {
   } }, clientName(id))
 }
 
+// Not a submit button: Enter in the field must save the name.
+$('renameCancel').addEventListener('click', () => $('renameClient').close('cancel'))
 $('renameClient').addEventListener('close', () => {
   if ($('renameClient').returnValue !== 'save') return
   const key = $('clientKey').textContent
@@ -907,6 +909,8 @@ async function changeMode(mode) {
   }
 }
 
+const isClientEvent = e => Boolean(e.client) || e.kind === 'client_gap'
+
 function receive(picture) {
   showControl(picture.control)
   if (!picture.time) return
@@ -915,7 +919,9 @@ function receive(picture) {
     samples = []
     wasConnected = true
   }
-  events = events.concat(picture.events || []).slice(-1000)
+  // Client sessions have their own limit, so they do not push out network changes.
+  const all = events.concat(picture.events || [])
+  events = [...all.filter(e => !isClientEvent(e)).slice(-1000), ...all.filter(isClientEvent).slice(-1000)]
   samples = samples.concat(picture.samples || []).slice(-720)
   const state = read(picture, states[states.length - 1])
   state.limited = picture.limited

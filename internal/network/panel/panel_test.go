@@ -129,11 +129,11 @@ func TestClientJournalAndMissingReports(t *testing.T) {
 		Events: []network.SessionEvent{{Key: key, Sequence: 1, Time: now.UnixMilli(), Online: true}},
 	}
 	p.update([]network.Report{local, remote}, false, now)
-	if p.events[0].Observed != now.UnixMilli() {
+	if p.clientEvents[0].Observed != now.UnixMilli() {
 		t.Fatal("client events must be visible at receipt time")
 	}
 	p.update([]network.Report{local}, false, now.Add(time.Minute))
-	if got := kinds(p.events); !slices.Equal(got, []string{"client_joined"}) {
+	if got := kinds(p.clientEvents); !slices.Equal(got, []string{"client_joined"}) {
 		t.Fatalf("unexpected events %v", got)
 	}
 	remote.Survey = 20
@@ -142,7 +142,7 @@ func TestClientJournalAndMissingReports(t *testing.T) {
 		{Key: key, Sequence: 2, Time: now.Add(time.Second).UnixMilli()},
 	}}
 	p.update([]network.Report{local, remote}, false, now.Add(2*time.Minute))
-	if got := kinds(p.events); !slices.Equal(got, []string{"client_joined", "client_left"}) {
+	if got := kinds(p.clientEvents); !slices.Equal(got, []string{"client_joined", "client_left"}) {
 		t.Fatalf("unexpected events %v", got)
 	}
 	if p.servers[remote.ID].Clients[key].Until == 0 {
@@ -153,6 +153,29 @@ func TestClientJournalAndMissingReports(t *testing.T) {
 	p.update([]network.Report{local, remote}, false, now.Add(3*time.Minute))
 	if _, resume := p.cursors(); resume[remote.ID] != 2 {
 		t.Fatal("a missing base must request a fresh directory")
+	}
+}
+
+func TestClientEventsDoNotReplaceNetworkEvents(t *testing.T) {
+	p := New(fake{}, Config{})
+	now := time.Now()
+	local := report(1, 1, 0, 2)
+	p.update([]network.Report{local}, false, now)
+	remote := report(2, 1, 0, 1)
+	changes := &network.ClientChanges{Full: true}
+	for i := range maxEvents + 1 {
+		changes.Events = append(changes.Events, network.SessionEvent{Key: network.ID{3}, Sequence: int64(i + 1), Time: now.UnixMilli(), Online: i%2 == 0})
+	}
+	remote.Clients = changes
+	p.update([]network.Report{local, remote}, false, now.Add(time.Minute))
+	if got := kinds(p.events); !slices.Equal(got, []string{"server_new"}) {
+		t.Fatalf("network events: %v", got)
+	}
+	if len(p.clientEvents) != maxEvents {
+		t.Fatalf("%d client events", len(p.clientEvents))
+	}
+	if got := p.samples[1].Values["network.changes"]; got != 1 {
+		t.Fatalf("%v network changes, want 1", got)
 	}
 }
 

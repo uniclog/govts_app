@@ -171,6 +171,7 @@ export const desktopAPI = {
     setDeafened: (value: boolean) => Service.SetDeafened(value),
     setRNNoiseEnabled: (value: boolean) => Service.SetRNNoiseEnabled(value),
     setNoiseSuppressor: (mode: string) => Service.SetNoiseSuppressor(mode),
+    dismissLocalVQEError: () => Service.DismissLocalVQEError(),
     setEchoCancellation: (enabled: boolean) => Service.SetEchoCancellation(enabled),
     setRNNoiseSensitivity: (value: number) => Service.SetRNNoiseSensitivity(value),
     setMicrophoneGain: (value: number) => Service.SetMicrophoneGain(value),

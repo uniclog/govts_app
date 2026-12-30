@@ -3,18 +3,24 @@
 package localvqe
 
 import (
+	"crypto/sha256"
 	"math"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func readyProcessor(t *testing.T) *Processor {
 	t.Helper()
-	p := NewProcessor()
-	if p == nil {
+	if !Supported() {
 		t.Skip("LocalVQE needs AVX2")
 	}
+	if !Available() {
+		loadTestDLL(t)
+	}
+	p := NewProcessor()
 	t.Cleanup(p.Close)
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		loading, err := p.Process(make([]int16, frame), true, 1, 1)
@@ -27,6 +33,22 @@ func readyProcessor(t *testing.T) *Processor {
 	}
 	t.Fatal("the model did not load")
 	return nil
+}
+
+func loadTestDLL(t *testing.T) {
+	t.Helper()
+	path, err := filepath.Abs("../../../bin/localvqe/LocalVQE.dll")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	if err := Load(path, digest[:]); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestNoiseIsRemoved(t *testing.T) {

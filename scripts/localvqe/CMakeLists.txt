@@ -19,7 +19,11 @@ set(GGML_F16C ON CACHE BOOL "" FORCE)
 
 set(source "${LOCALVQE_SOURCE}/ggml")
 add_subdirectory("${source}/vendor/ggml" ggml EXCLUDE_FROM_ALL)
-add_library(localvqe STATIC
+enable_language(RC)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/model.rc" "1 RCDATA \"${LOCALVQE_MODEL}\"\n")
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/model.rc" PROPERTIES
+    OBJECT_DEPENDS "${LOCALVQE_MODEL}")
+add_library(localvqe_objects OBJECT
     "${source}/common.cpp"
     "${source}/daf_frontend.cpp"
     "${source}/localvqe_api.cpp"
@@ -31,6 +35,13 @@ add_library(localvqe STATIC
 # The STFT is plain loops that need these flags to be vectorised.
 set_source_files_properties("${source}/gtcrn/gtcrn.cpp" PROPERTIES COMPILE_OPTIONS
     "-mavx2;-mfma;-fno-math-errno;-fno-trapping-math;-fno-signed-zeros;-fassociative-math")
-target_include_directories(localvqe PRIVATE "${source}" "${source}/gtcrn")
-target_compile_definitions(localvqe PRIVATE LOCALVQE_HAS_GTCRN LOCALVQE_BUILD)
+target_include_directories(localvqe_objects PRIVATE "${source}" "${source}/gtcrn")
+target_compile_definitions(localvqe_objects PRIVATE LOCALVQE_HAS_GTCRN LOCALVQE_BUILD)
+target_link_libraries(localvqe_objects PRIVATE ggml)
+add_library(localvqe_static STATIC $<TARGET_OBJECTS:localvqe_objects>)
+target_link_libraries(localvqe_static PRIVATE ggml)
+add_library(localvqe SHARED "${CMAKE_CURRENT_BINARY_DIR}/model.rc" $<TARGET_OBJECTS:localvqe_objects>)
 target_link_libraries(localvqe PRIVATE ggml)
+set_target_properties(localvqe PROPERTIES PREFIX "" OUTPUT_NAME "LocalVQE"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+target_link_options(localvqe PRIVATE -static -s)

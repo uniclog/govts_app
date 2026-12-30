@@ -68,6 +68,7 @@ func main() {
 		log.Printf("migrate legacy profile: %v", err)
 	}
 
+	module := clientupdate.NewLocalVQE(filepath.Join(configDir, "Sonoryx"), rawUpdatePublicKey)
 	desktopAudio := nativeaudio.NewController(log.Default())
 	// The SDK owns the client, settings.json and the file queue; the desktop
 	// hands its own audio devices the preview hooks they need.
@@ -133,6 +134,10 @@ func main() {
 		popup.Store(window)
 	})
 	clientupdate.RecordRecoveryStartup(appversion.ClientVersion)
+	if module != nil {
+		wailsui.ConfigureLocalVQE(service, module.Download, func() { app.Event.Emit("client-state-changed", true) })
+		wailsui.ResumeLocalVQE(service)
+	}
 	if err := clientupdate.Initialize(updates, app, appversion.ClientVersion, rawUpdatePublicKey); err != nil {
 		log.Printf("initialize updater: %v", err)
 	}
@@ -156,6 +161,7 @@ func main() {
 				popupWindow.Close()
 			}
 			clientupdate.Stop(updates)
+			wailsui.StopLocalVQE(service)
 			cancelBridge()
 			stopBridge()
 			stopServerStatus()

@@ -11,6 +11,8 @@ import (
 
 const Filename = "SRX64.exe"
 const AssetName = "SRX64.exe.signature"
+const LocalVQE = "LocalVQE.dll"
+const LocalVQESignature = LocalVQE + ".signature"
 const MaxSize int64 = 512 << 20
 
 // LegacyFilename and LegacyAssetName are the assets that clients released

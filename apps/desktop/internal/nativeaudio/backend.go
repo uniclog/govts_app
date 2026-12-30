@@ -75,7 +75,6 @@ func (s *deviceSession) OpenRecorder(config audio.CodecConfig) (audio.Recorder, 
 		return nil, err
 	}
 	s.recorder = recorder
-	recorder.denoiser = localvqe.NewProcessor()
 	if aec3.Available && s.player != nil {
 		ref := &aec3.Reference{}
 		s.player.ticks.mu.Lock()

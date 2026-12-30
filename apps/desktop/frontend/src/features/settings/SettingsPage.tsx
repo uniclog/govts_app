@@ -48,7 +48,13 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     useEffect(() => setSensitivity(view.audio.vadSensitivity), [view.audio.vadSensitivity]);
     const noiseOptions: SelectOption[] = [{value: "off", label: m.settings.denoiseOff}];
     if (view.audio.rnnoiseAvailable) noiseOptions.push({value: "rnnoise", label: "RNNoise"});
-    if (view.audio.localVQEAvailable) noiseOptions.push({value: "gtcrn", label: "LocalVQE"});
+    const downloading = view.audio.localVQEDownload === "downloading";
+    const downloadError = view.audio.localVQEDownload === "missing" ? m.settings.localVQEMissing
+        : view.audio.localVQEDownload === "failed" ? m.settings.localVQEFailed : "";
+    if (view.audio.localVQEAvailable || view.audio.localVQEDownloadable) {
+        noiseOptions.push({value: "gtcrn", label: "LocalVQE",
+            detail: view.audio.localVQEAvailable ? undefined : m.settings.localVQEDownload});
+    }
     const noiseSuppressor = noiseOptions.some((option) => option.value === view.audio.noiseSuppressor)
         ? view.audio.noiseSuppressor : "off";
     const [rnnoiseSensitivity, setRNNoiseSensitivity] = useState(view.audio.rnnoiseSensitivity);
@@ -157,10 +163,20 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                     </section>
                     <section className="settings-card">
                         <Select id="noise-suppressor" label={m.settings.denoise}
-                                value={noiseSuppressor} options={noiseOptions}
+                                value={downloading ? "gtcrn" : noiseSuppressor} options={noiseOptions}
                                 disabled={noiseOptions.length === 1}
                                 hint={noiseOptions.length === 1 ? m.settings.denoiseUnavailable : m.settings.denoiseHint}
                                 onChange={(value) => void invoke(() => desktopAPI.setNoiseSuppressor(value))}/>
+                        {downloading && <p className="device-hint" role="status">
+                            {m.settings.localVQEDownloading} {view.audio.localVQEProgress}%
+                        </p>}
+                        {downloadError && <div className="device-error dismissible-error">
+                            <span role="alert">{downloadError}</span>
+                            <button type="button" title={m.settings.close} aria-label={m.settings.close}
+                                    onClick={() => void invoke(desktopAPI.dismissLocalVQEError)}>
+                                <Icon name="close"/>
+                            </button>
+                        </div>}
                         {noiseSuppressor === "rnnoise" && <SensitivitySlider label={m.settings.denoiseAmount}
                             description={m.settings.denoiseAmountHint}
                             value={rnnoiseSensitivity} disabled={false}

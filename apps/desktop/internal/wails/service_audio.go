@@ -174,12 +174,9 @@ func (s *Service) applyDeafened(value bool) error {
 }
 
 func (s *Service) SetRNNoiseEnabled(value bool) error {
+	StopLocalVQE(s)
 	s.sdk.Voice().SetNoiseSuppression(value)
 	return nil
-}
-
-func (s *Service) SetNoiseSuppressor(mode string) error {
-	return s.sdk.Voice().SetNoiseSuppressor(mode)
 }
 
 func (s *Service) SetEchoCancellation(enabled bool) error {

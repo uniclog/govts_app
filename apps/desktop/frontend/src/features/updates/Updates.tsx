@@ -69,10 +69,12 @@ export function UpdatesPanel({updates}: {updates: UpdatesState}) {
         {detail && <p className="screen-error" role="alert">{errorText(detail, m)}</p>}
         <div className="update-actions">
             <button disabled={!view || busy || view.status === "ready"} onClick={() => void updates.action("Check")}>{m.updates.check}</button>
-            {view?.available && ["available", "error"].includes(view.status) && <button disabled={busy} onClick={() => void updates.action("Download")}>{m.updates.update}</button>}
+            {!view?.manual && view?.available && ["available", "error"].includes(view.status) && <button disabled={busy} onClick={() => void updates.action("Download")}>{m.updates.update}</button>}
             {view?.status === "downloading" && <button onClick={() => void updates.action("Cancel")}>{m.updates.cancel}</button>}
             {view?.status === "ready" && <button disabled={busy} onClick={() => void updates.action("Restart")}>{m.updates.restart}</button>}
-            {view?.releaseURL && <a href={view.releaseURL} target="_blank" rel="noreferrer">{m.updates.release}</a>}
+            {view?.releaseURL && <a href={view.releaseURL} target="_blank" rel="noreferrer">
+                {view.manual ? m.updates.standalone : m.updates.release}
+            </a>}
         </div>
     </section>;
 }

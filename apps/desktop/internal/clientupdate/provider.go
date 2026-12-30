@@ -159,17 +159,9 @@ func (p *provider) Check(ctx context.Context, req updater.CheckRequest) (*update
 	if manifestURL == "" || binaryURL == "" {
 		return nil, errors.New("релиз пока не содержит подписанного обновления")
 	}
-	manifestResponse, err := p.get(ctx, manifestURL)
+	data, err := p.readManifest(ctx, manifestURL)
 	if err != nil {
 		return nil, err
-	}
-	defer func() { _ = manifestResponse.Body.Close() }()
-	if manifestResponse.StatusCode != http.StatusOK {
-		return nil, errors.New("не удалось получить подпись обновления")
-	}
-	data, err := io.ReadAll(io.LimitReader(manifestResponse.Body, (64<<10)+1))
-	if err != nil || len(data) > 64<<10 {
-		return nil, errors.New("неверный размер манифеста")
 	}
 	m, err := updatemanifest.Verify(data, p.key)
 	if err != nil {
@@ -187,6 +179,29 @@ func (p *provider) Check(ctx context.Context, req updater.CheckRequest) (*update
 	}
 	p.cached, p.etag = r, response.Header.Get("ETag")
 	return r, nil
+}
+
+const maxManifestSize = 64 << 10
+
+var errAssetNotFound = errors.New("файл релиза не найден")
+
+func (p *provider) readManifest(ctx context.Context, address string) ([]byte, error) {
+	response, err := p.get(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound {
+		return nil, errAssetNotFound
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, errors.New("не удалось получить подпись обновления")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxManifestSize+1))
+	if err != nil || len(data) > maxManifestSize {
+		return nil, errors.New("неверный размер манифеста")
+	}
+	return data, nil
 }
 
 // packedAsset is the signed compressed executable selected by Check.
@@ -275,6 +290,9 @@ func (p *provider) open(ctx context.Context, address string, size int64) (io.Rea
 	}
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
+		if response.StatusCode == http.StatusNotFound {
+			return nil, errAssetNotFound
+		}
 		return nil, fmt.Errorf("загрузка: HTTP %d", response.StatusCode)
 	}
 	if response.ContentLength >= 0 && response.ContentLength != size {
@@ -284,7 +302,7 @@ func (p *provider) open(ctx context.Context, address string, size int64) (io.Rea
 	return response.Body, nil
 }
 
-// copyArtifact writes exactly size bytes of the executable to dst.
+// copyArtifact writes exactly the signed number of bytes to dst.
 func copyArtifact(dst io.Writer, src io.Reader, size int64, progress func(int64, int64)) error {
 	var written int64
 	buffer := make([]byte, 64<<10)

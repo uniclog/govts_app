@@ -26,7 +26,7 @@ var web embed.FS
 
 const (
 	maxServers = 2000
-	maxEvents  = 1000
+	maxEvents  = 1000 // of the network and as many of the clients
 	maxSamples = 720
 	// missedRounds without a report make a server lost.
 	missedRounds = 3
@@ -62,10 +62,13 @@ type Panel struct {
 	replies, bytes int
 	servers        map[network.ID]*server
 	events         []Event
-	samples        []Sample
-	limited        bool // only this server is seen
-	taken          time.Time
-	viewers        map[chan []byte]bool
+	// clientEvents are kept apart: clients come and go far more often than
+	// servers and would push the network changes out of the journal.
+	clientEvents []Event
+	samples      []Sample
+	limited      bool // only this server is seen
+	taken        time.Time
+	viewers      map[chan []byte]bool
 }
 
 type server struct {
@@ -175,7 +178,7 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 	if len(reports) > 0 {
 		p.self = reports[0].ID
 	}
-	var events []Event
+	var events, clientEvents []Event
 	event := func(kind string, id network.ID, other, before, root *network.ID) {
 		if !first { // the first picture is not a change
 			events = append(events, Event{Time: now.UnixMilli(), Kind: kind, Server: id, Other: other, Before: before, Root: root})
@@ -237,7 +240,7 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 			values[name] += float64(value)
 		}
 		s := &server{Report: r, Seen: now.UnixMilli()}
-		events = s.updateClients(old, events)
+		clientEvents = s.updateClients(old, clientEvents)
 		p.servers[r.ID] = s
 	}
 	online, grey, pings, pinged := 0, 0, int64(0), 0
@@ -285,12 +288,14 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 	}
 	sample := Sample{now.UnixMilli(), values}
 	events = last(events, maxEvents)
+	clientEvents = last(clientEvents, maxEvents)
 	p.events = last(append(p.events, events...), maxEvents)
+	p.clientEvents = last(append(p.clientEvents, clientEvents...), maxEvents)
 	p.samples = last(append(p.samples, sample), maxSamples)
 	if len(p.viewers) == 0 {
 		return
 	}
-	p.broadcast(p.picture(events, []Sample{sample}))
+	p.broadcast(p.picture(slices.Concat(events, clientEvents), []Sample{sample}))
 }
 
 func (p *Panel) broadcast(data []byte) {
@@ -408,7 +413,7 @@ func (p *Panel) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	p.viewers[viewer] = true
 	if !p.taken.IsZero() {
-		viewer <- p.picture(p.events, p.samples)
+		viewer <- p.picture(slices.Concat(p.events, p.clientEvents), p.samples)
 	} else {
 		viewer <- p.controlMessage()
 	}

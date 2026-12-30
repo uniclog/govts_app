@@ -6,9 +6,29 @@
     <meta name="theme-color" content="#081727" />
     <link rel="icon" type="image/svg+xml" href="/sonoryx-app-icon.svg" />
     <title>Sonoryx</title>
+    <style>
+      #startup {
+        position: fixed;
+        inset: 0;
+        z-index: 20000; /* above every layer of the interface beneath it */
+        display: grid;
+        place-items: center;
+        background: #1c2539;
+      }
+      #startup img { width: clamp(120px, 24vmin, 200px); height: auto; }
+      #root:not(:empty) + #startup {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      #root:has(.app-shell) + #startup {
+        transition: opacity 180ms ease-out 320ms, visibility 0s 500ms;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="startup"><img src="./src/components/sonoryx-symbol.svg" alt="Sonoryx" /></div>
     <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

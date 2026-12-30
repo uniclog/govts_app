@@ -35,7 +35,9 @@ powershell.exe -NoProfile -File .\scripts\web-local.ps1 -Mode Browser
 | Desktop | `npm run build:desktop` | GitHub Releases |
 | Сервер, веб-шлюз, веб-клиент и Desktop | `npm run build-all` | `npm run deploy-all` для сервера и веб-релиза |
 
-На Windows x64 полная сборка создаёт `bin/Sonoryx.exe` с LocalVQE и AEC3. Для Desktop нужны MinGW (GCC и G++), CMake и Ninja.
+На Windows x64 полная сборка создаёт `bin/Sonoryx.exe` с RNNoise и AEC3. Скрипт [pack-desktop.ps1](pack-desktop.ps1) скачивает UPX, проверяет контрольную сумму и упаковывает EXE до 15 МБ. При выборе LocalVQE клиент загружает подписанный `LocalVQE.dll` из релиза своей версии. Для сборки библиотеки отдельно запустите `powershell -NoProfile -File scripts/localvqe/prepare.ps1`. Для Desktop нужны MinGW (GCC и G++), CMake и Ninja.
+
+В GitHub Releases основной клиент публикуется как `SRX64.exe`. Для ручной загрузки доступен `Sonoryx-standalone.exe` со встроенными LocalVQE и моделью. В этой версии обновления устанавливаются вручную со страницы релиза.
 
 Перед первым веб-деплоем [настройте HTTPS и установите systemd-сервис](../apps/webgateway/README.md#сборка-и-запуск). Первый веб-релиз разворачивайте целиком. Деплой по отдельности использует второй компонент из текущего веб-релиза и перезапускает шлюз. `deploy-all` сначала обновляет Sonoryx, затем веб-релиз.
 
