@@ -22,7 +22,7 @@ const (
 	maxSessions = 1000
 	// maxHosted bounds mailboxes, and maxPerDiscovery those that one other
 	// server gave tickets for: anybody can start a server and sign tickets.
-	maxHosted       = 10_000
+	maxHosted       = network.MaxReportedClients - maxSessions
 	maxPerDiscovery = 1000
 
 	maxMail          = 500
@@ -95,6 +95,9 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 	}
 	old := n.sessions[key]
 	n.sessions[key] = s
+	if old == nil {
+		n.journal.record(key, true)
+	}
 	limits, ok := n.userLimits.get(key, time.Now())
 	if !ok {
 		perMinute := func(count float64) *rate.Limiter { return rate.NewLimiter(rate.Limit(count/60), int(count)) }
@@ -111,6 +114,7 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 		n.mu.Lock()
 		if n.sessions[key] == s {
 			delete(n.sessions, key)
+			n.journal.record(key, false)
 		}
 		n.mu.Unlock()
 	}()

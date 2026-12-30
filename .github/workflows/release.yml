@@ -53,6 +53,12 @@ jobs:
         run: |
           powershell -NoProfile -File scripts/localvqe/prepare.ps1
           if ($LASTEXITCODE -ne 0) { throw 'LocalVQE preparation failed' }
+          go test -tags production ./internal/audio/localvqe
+          if ($LASTEXITCODE -ne 0) { throw 'LocalVQE module tests failed' }
+          powershell -NoProfile -File scripts/localvqe/prepare.ps1 -Standalone
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone LocalVQE preparation failed' }
+          go test -tags production,standalone ./internal/audio/localvqe
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone LocalVQE tests failed' }
 
       - name: Prepare echo cancellation library
         env:
@@ -99,14 +105,22 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 generate syso -arch amd64 -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.generated.json -out apps/desktop/rsrc_windows_amd64.syso
           if ($LASTEXITCODE -ne 0) { throw 'windows resource generation failed' }
-          go build -tags production -trimpath -ldflags="-w -s -H windowsgui" -o dist/SRX64.exe ./apps/desktop
+          go build -tags production -trimpath -ldflags="-w -s -H windowsgui -extldflags=-specs=build/windows/desktop.specs" -o dist/SRX64.exe ./apps/desktop
           if ($LASTEXITCODE -ne 0) { throw 'desktop build failed' }
+          powershell -NoProfile -File scripts/pack-desktop.ps1 -Path dist/SRX64.exe
+          if ($LASTEXITCODE -ne 0) { throw 'desktop packing failed' }
+          Copy-Item bin/localvqe/LocalVQE.dll dist/LocalVQE.dll
+          go build -tags production,standalone -trimpath -ldflags="-w -s -H windowsgui -extldflags=-specs=build/windows/desktop.specs" -o dist/Sonoryx-standalone.exe ./apps/desktop
+          if ($LASTEXITCODE -ne 0) { throw 'standalone desktop build failed' }
 
       - name: Upload unsigned desktop
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-desktop
-          path: dist/SRX64.exe
+          path: |
+            dist/SRX64.exe
+            dist/Sonoryx-standalone.exe
+            dist/LocalVQE.dll
           if-no-files-found: error
           retention-days: 1
 
@@ -244,11 +258,9 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          go run ./cmd/update-sign -binary dist/SRX64.exe -public-key apps/desktop/update-public-key.txt -out dist/SRX64.exe.signature -packed dist/SRX64.exe.zst
+          go run ./cmd/update-sign -binary dist/SRX64.exe -public-key apps/desktop/update-public-key.txt -out dist/SRX64.exe.signature -localvqe dist/LocalVQE.dll
           if ($LASTEXITCODE -ne 0) { throw 'update signing failed' }
-          # SRX64.zip is for manual download; the updater uses SRX64.exe(.zst).
-          Compress-Archive -Path dist/SRX64.exe -DestinationPath dist/SRX64.zip -CompressionLevel Optimal
-          $sums = foreach ($name in 'SRX64.exe', 'SRX64.exe.zst', 'SRX64.zip') {
+          $sums = foreach ($name in 'SRX64.exe', 'Sonoryx-standalone.exe', 'LocalVQE.dll', 'LocalVQE.dll.signature') {
             $hash = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
             "$hash  $name"
           }
@@ -309,7 +321,7 @@ jobs:
             gh release create $tag --title $tag --draft --generate-notes --verify-tag
             if ($LASTEXITCODE -ne 0) { throw 'release creation failed' }
           }
-          gh release upload $tag dist/SRX64.exe dist/SRX64.exe.zst dist/SRX64.exe.signature dist/SRX64.zip dist/android-sdk.zip dist/Sonoryx-arm64-v8a.apk dist/Sonoryx-armeabi-v7a.apk dist/SHA256SUMS --clobber
+          gh release upload $tag dist/SRX64.exe dist/SRX64.exe.signature dist/Sonoryx-standalone.exe dist/LocalVQE.dll dist/LocalVQE.dll.signature dist/android-sdk.zip dist/Sonoryx-arm64-v8a.apk dist/Sonoryx-armeabi-v7a.apk dist/SHA256SUMS --clobber
           if ($LASTEXITCODE -ne 0) { throw 'release asset upload failed' }
           gh release edit $tag --title $tag --draft=false
           if ($LASTEXITCODE -ne 0) { throw 'release publication failed' }

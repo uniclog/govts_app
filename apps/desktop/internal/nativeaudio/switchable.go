@@ -262,16 +262,21 @@ func (r *SwitchableRecorder) openAfterReleasingExclusive(config audio.CodecConfi
 func (r *SwitchableRecorder) ProcessMicrophone(samples []int16, denoise, echo bool, epoch uint64) (bool, error) {
 	r.mu.Lock()
 	generation := r.generation
+	// A recorder may already be running when the optional module arrives.
+	if denoise && !r.closed && r.denoiser == nil {
+		r.denoiser = localvqe.NewProcessor()
+	}
+	denoiser := r.denoiser
 	r.mu.Unlock()
 	if r.canceller != nil {
 		if err := r.canceller.Process(samples, echo, epoch, generation); err != nil {
 			log.Printf("echo cancellation will retry: %v", err)
 		}
 	}
-	if r.denoiser == nil {
+	if denoiser == nil {
 		return false, nil
 	}
-	return r.denoiser.Process(samples, denoise, epoch, generation)
+	return denoiser.Process(samples, denoise, epoch, generation)
 }
 
 func (r *SwitchableRecorder) ObserveMutedMicrophone(samples []int16, echo bool) {

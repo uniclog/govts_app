@@ -187,7 +187,7 @@ func chat(ctx context.Context, directory string, all []*server, people int) {
 			return
 		}
 		person, err := client.Open(client.Config{
-			Account: account, Path: filepath.Join(directory, fmt.Sprintf("person-%d.db", i)), AllowLocal: true, Pause: 200 * time.Millisecond,
+			Account: account, Path: filepath.Join(directory, fmt.Sprintf("person-%d.db", i)), Pause: 200 * time.Millisecond,
 		})
 		if err != nil {
 			log.Printf("person %d: %v", i, err)

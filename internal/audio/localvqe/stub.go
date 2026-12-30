@@ -2,6 +2,11 @@
 
 package localvqe
 
+import "errors"
+
+func Supported() bool           { return false }
+func Load(string, []byte) error { return errors.New("LocalVQE is unavailable") }
+
 func Available() bool { return false }
 
 type Processor struct{}

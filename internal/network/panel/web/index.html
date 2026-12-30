@@ -10,51 +10,109 @@
 </head>
 <body>
 <header>
-  <h1>Сеть Sonoryx</h1>
-  <span id="state" role="status">Подключение…</span>
+  <h1><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Sonoryx <span>Сеть</span></h1>
+  <div class="bar controls">
+    <select id="mode" aria-label="Режим опроса этого сервера" disabled>
+      <option value="economy">Экономный · 1 мин</option>
+      <option value="observe">Наблюдение · 5 мин</option>
+      <option value="manual">Вручную</option>
+    </select>
+    <button id="refresh" type="button" disabled>Обновить сеть</button>
+  </div>
 </header>
+<div class="bar status">
+  <span id="state" role="status">Подключение…</span>
+  <span id="traffic"></span>
+  <span id="until"></span>
+</div>
 <p id="notice" hidden></p>
-<section id="tiles" aria-label="Главное"></section>
+<section id="tiles" aria-label="Обзор сети"></section>
 <main>
-  <section id="map" aria-label="Карта сети">
+  <nav aria-label="Разделы сети">
+    <button type="button" data-tab="servers">Серверы</button>
+    <button type="button" data-tab="clients">Клиенты</button>
+    <button type="button" data-tab="events">События</button>
+    <button type="button" data-tab="map">Карта</button>
+    <button type="button" data-tab="metrics">Метрики</button>
+  </nav>
+  <div class="replay">
+    <button id="live" type="button">Сейчас</button>
+    <input id="time" type="range" min="0" max="0" value="0" aria-label="Момент времени">
+    <output id="moment"></output>
+  </div>
+  <section id="servers" class="tab">
+    <div class="bar filters">
+      <input id="serverSearch" type="search" placeholder="Имя, ID или адрес сервера" aria-label="Поиск сервера">
+      <select id="serverFilter" aria-label="Состояние сервера">
+        <option value="">Все состояния</option>
+        <option value="online">На связи</option>
+        <option value="missing">Нет ответа</option>
+        <option value="mailbox">С mailbox</option>
+      </select>
+    </div>
+    <div id="serverList" class="scroll"></div>
+  </section>
+  <section id="clients" class="tab" hidden>
+    <div class="bar filters">
+      <input id="clientSearch" type="search" placeholder="Имя или ID клиента" aria-label="Поиск клиента">
+      <select id="clientServer" aria-label="Сервер клиента"></select>
+      <select id="clientFilter" aria-label="Состояние клиента">
+        <option value="">Все клиенты</option>
+        <option value="online">Онлайн</option>
+        <option value="mailbox">С mailbox</option>
+        <option value="offline">Офлайн</option>
+        <option value="unknown">Статус неизвестен</option>
+      </select>
+    </div>
+    <div id="clientList" class="scroll"></div>
+  </section>
+  <section id="events" class="tab" hidden>
+    <div class="bar filters">
+      <input id="eventSearch" type="search" placeholder="Имя или ID клиента" aria-label="Поиск события по клиенту">
+      <select id="eventServer" aria-label="Сервер события"></select>
+      <select id="eventType" aria-label="Тип события">
+        <option value="">Все события</option>
+        <option value="client_joined">Подключения</option>
+        <option value="client_left">Отключения</option>
+        <option value="network">Сеть</option>
+      </select>
+    </div>
+    <div id="eventList" class="scroll"></div>
+  </section>
+  <section id="map" class="tab" hidden>
     <div class="bar">
       <div id="views" class="switch" role="group" aria-label="Что показать на карте"></div>
       <button id="fit" type="button">Показать всё</button>
     </div>
-    <svg id="graph" role="img" aria-label="Карта серверов и связей"></svg>
-    <div id="legend"></div>
-    <div class="replay">
-      <button id="live" type="button">Сейчас</button>
-      <input id="time" type="range" min="0" max="0" value="0" aria-label="Момент времени">
-      <output id="moment"></output>
-    </div>
-  </section>
-  <aside>
-    <div class="switch" role="group" aria-label="Подробности">
-      <button type="button" data-tab="servers">Серверы</button>
-      <button type="button" data-tab="path">Путь</button>
-      <button type="button" data-tab="events">События</button>
-    </div>
-    <div id="servers" class="tab"></div>
-    <div id="path" class="tab" hidden>
-      <div class="pick">
-        <label>Откуда <select id="from"></select></label>
-        <label>Куда <select id="to"></select></label>
+    <div class="layout">
+      <svg id="graph" role="group" aria-label="Карта серверов и связей"></svg>
+      <div id="path" hidden>
+        <div class="pick">
+          <label>Откуда <select id="from"></select></label>
+          <label>Куда <select id="to"></select></label>
+        </div>
+        <div id="paths"></div>
       </div>
-      <div id="paths"></div>
     </div>
-    <div id="events" class="tab" hidden></div>
-  </aside>
+    <div id="legend"></div>
+  </section>
+  <section id="metrics" class="tab" hidden>
+    <div class="bar filters">
+      <input id="search" type="search" placeholder="Найти метрику" aria-label="Найти метрику">
+      <button id="more" type="button"></button>
+      <button id="table" type="button" aria-pressed="false">Таблица</button>
+    </div>
+    <div id="charts"></div>
+  </section>
 </main>
-<section id="metrics" aria-label="Метрики">
-  <div class="bar">
-    <h2>Метрики</h2>
-    <input id="search" type="search" placeholder="Найти метрику" aria-label="Найти метрику">
-    <button id="more" type="button"></button>
-    <button id="table" type="button" aria-pressed="false">Таблица</button>
-  </div>
-  <div id="charts"></div>
-</section>
+<dialog id="renameClient">
+  <form method="dialog">
+    <h3>Имя клиента в этом браузере</h3>
+    <p class="id" id="clientKey"></p>
+    <input id="clientName" maxlength="30" aria-label="Имя клиента" placeholder="Имя клиента">
+    <div class="bar"><button id="renameCancel" type="button">Отмена</button><button value="save">Сохранить</button></div>
+  </form>
+</dialog>
 <div id="tip" hidden></div>
 </body>
 </html>

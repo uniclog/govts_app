@@ -20,6 +20,7 @@ import (
 )
 
 type Snapshot struct {
+	Manual             bool   `json:"manual"`
 	Current            string `json:"current"`
 	Available          string `json:"available"`
 	MinServer          string `json:"minServer"`
@@ -44,13 +45,13 @@ type Service struct {
 }
 
 func New(profile string, busy func() bool) *Service {
-	return &Service{profile: profile, busy: busy, view: Snapshot{Status: "idle"}}
+	return &Service{profile: profile, busy: busy, view: Snapshot{Status: "idle", Manual: standalone}}
 }
 
-func Initialize(s *Service, app *application.App, version, publicKey string) error {
+func newProvider(publicKey string) (*provider, error) {
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(publicKey))
 	if err != nil || len(key) != ed25519.PublicKeySize {
-		return errors.New("неверный открытый ключ обновлений")
+		return nil, errors.New("неверный открытый ключ обновлений")
 	}
 	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || len(via) >= 10 {
@@ -58,6 +59,15 @@ func Initialize(s *Service, app *application.App, version, publicKey string) err
 		}
 		return nil
 	}}
+	return &provider{key: key, client: client}, nil
+}
+
+func Initialize(s *Service, app *application.App, version, publicKey string) error {
+	p, err := newProvider(publicKey)
+	if err != nil {
+		return err
+	}
+	p.busy, p.progress = s.busy, s.downloadProgress
 	s.u = app.Updater
 	s.root, s.stop = context.WithCancel(context.Background())
 	s.view.Current = version
@@ -65,7 +75,7 @@ func Initialize(s *Service, app *application.App, version, publicKey string) err
 	if result, err := os.ReadFile(filepath.Join(s.profile, "update-recovery-result.txt")); err == nil {
 		s.view.Error = string(result)
 	}
-	if err := s.u.Init(updater.Config{CurrentVersion: version, Providers: []updater.Provider{&provider{key: key, client: client, busy: s.busy, progress: s.downloadProgress}}, PublicKey: key, Window: updater.WindowNone}); err != nil {
+	if err := s.u.Init(updater.Config{CurrentVersion: version, Providers: []updater.Provider{p}, PublicKey: p.key, Window: updater.WindowNone}); err != nil {
 		return err
 	}
 	go s.loop()
@@ -193,6 +203,9 @@ func (s *Service) Check() error {
 }
 
 func (s *Service) Download() error {
+	if standalone {
+		return errors.New("скачайте Sonoryx-standalone.exe со страницы релиза")
+	}
 	s.mu.Lock()
 	allowed := s.view.Available != "" && (s.view.Status == "available" || s.view.Status == "error")
 	s.mu.Unlock()

@@ -68,6 +68,9 @@ type AudioStateDTO struct {
 	NoiseSuppressor           string  `json:"noiseSuppressor"`
 	EchoCancellation          bool    `json:"echoCancellation"`
 	LocalVQEAvailable         bool    `json:"localVQEAvailable"`
+	LocalVQEDownloadable      bool    `json:"localVQEDownloadable"`
+	LocalVQEDownload          string  `json:"localVQEDownload"`
+	LocalVQEProgress          int     `json:"localVQEProgress"`
 	EchoCancellationAvailable bool    `json:"echoCancellationAvailable"`
 	ProcessingLoading         bool    `json:"processingLoading"`
 	ProcessingFailed          bool    `json:"processingFailed"`

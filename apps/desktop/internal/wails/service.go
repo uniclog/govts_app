@@ -24,7 +24,8 @@ type validationError struct {
 func (e *validationError) Error() string { return e.Field + ": " + e.Message }
 
 type Service struct {
-	audio *nativeaudio.Controller
+	audio    *nativeaudio.Controller
+	localVQE localVQEState
 	preferences
 	connectionState
 	friends friendchat.Chat
@@ -131,7 +132,10 @@ func (s *Service) Drag(sessionID, channelID string) error {
 func (s *Service) Snapshot() ClientViewDTO {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
+	s.localVQE.mu.Lock()
 	dto := viewDTO(s.sdk.State(), s.sdk.LastError())
+	s.localVQE.snapshot(&dto.Audio)
+	s.localVQE.mu.Unlock()
 	dto.ServerIdentityChange = s.sdk.PendingServerKey()
 	dto.ChatContext = s.sdk.Chat().Context()
 	dto.Announcements = announcementsDTO(s.sdk.Sound().Announcements())

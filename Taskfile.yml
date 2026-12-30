@@ -20,7 +20,7 @@ tasks:
     internal: true
     platforms: [windows]
     cmds:
-      - '{{if or (eq .BUILD_TAGS "production") (has "localvqe" (splitList "," .BUILD_TAGS))}}powershell -NoProfile -File scripts/localvqe/prepare.ps1{{end}}'
+      - '{{if has "localvqe" (splitList "," .BUILD_TAGS)}}powershell -NoProfile -File scripts/localvqe/prepare.ps1{{end}}'
 
   aec3:prepare:
     internal: true
@@ -74,16 +74,19 @@ tasks:
       - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate syso -arch {{ARCH}} -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.generated.json -out apps/desktop/rsrc_windows_{{ARCH}}.syso
 
   build:dev:
-    desc: Build the desktop backend for Wails development mode (optional DESKTOP_TAGS=nornnoise)
+    desc: Build the desktop backend for Wails development mode (optional DESKTOP_TAGS=localvqe or nornnoise)
     vars:
       DESKTOP_DEV_FLAGS: '{{if .DESKTOP_TAGS}}-tags {{.DESKTOP_TAGS | shellQuote}}{{end}}'
-    deps: [bindings, version:prepare]
+    deps:
+      - task: bindings
+        vars: { BUILD_TAGS: '{{.DESKTOP_TAGS | default ""}}' }
+      - version:prepare
     cmds:
       - task: windows:resources
       # Keep the Vite-backed development executable separate from the
       # standalone application. It only contains the fallback page and must
       # not be mistaken for a distributable build.
-      - cmd: go build {{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l" -o bin/{{.BINARY_NAME}}-dev.exe ./apps/desktop
+      - cmd: go build {{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l" -ldflags="-extldflags=-specs=build/windows/desktop.specs" -o bin/{{.BINARY_NAME}}-dev.exe ./apps/desktop
         platforms: [windows]
       - cmd: go build {{.DESKTOP_DEV_FLAGS}} -buildvcs=false -gcflags=all="-l" -o bin/{{.BINARY_NAME}}-dev ./apps/desktop
         platforms: [linux, darwin]
@@ -99,7 +102,9 @@ tasks:
       - version:prepare
     cmds:
       - task: windows:resources
-      - cmd: '{{if ne .DEV "true"}}CGO_ENABLED=1 {{end}}go build {{.DESKTOP_FLAGS}} {{if ne .DEV "true"}}-trimpath -ldflags="-w -s -H windowsgui"{{else}}-buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}}.exe ./apps/desktop'
+      - cmd: '{{if ne .DEV "true"}}CGO_ENABLED=1 {{end}}go build {{.DESKTOP_FLAGS}} {{if ne .DEV "true"}}-trimpath -ldflags="-w -s -H windowsgui -extldflags=-specs=build/windows/desktop.specs"{{else}}-buildvcs=false -gcflags=all="-l" -ldflags="-extldflags=-specs=build/windows/desktop.specs"{{end}} -o bin/{{.BINARY_NAME}}.exe ./apps/desktop'
+        platforms: [windows]
+      - cmd: '{{if ne .DEV "true"}}powershell -NoProfile -File scripts/pack-desktop.ps1 -Path bin/{{.BINARY_NAME}}.exe{{end}}'
         platforms: [windows]
       - cmd: go build {{.DESKTOP_FLAGS}} {{if ne .DEV "true"}}-trimpath -ldflags="-w -s"{{else}}-buildvcs=false -gcflags=all="-l"{{end}} -o bin/{{.BINARY_NAME}} ./apps/desktop
         platforms: [linux, darwin]

@@ -1,6 +1,6 @@
 // Package panel shows the owner of a root server how the network is connected
 // and how it changes. It serves a page on this computer only and changes
-// nothing in the network.
+// the survey frequency for this panel.
 package panel
 
 import (
@@ -26,7 +26,7 @@ var web embed.FS
 
 const (
 	maxServers = 2000
-	maxEvents  = 1000
+	maxEvents  = 1000 // of the network and as many of the clients
 	maxSamples = 720
 	// missedRounds without a report make a server lost.
 	missedRounds = 3
@@ -37,17 +37,15 @@ const (
 
 // Source is the server the panel works in.
 type Source interface {
-	Report() network.Report
-	// Survey collects the reports of the other servers until ctx ends.
-	Survey(ctx context.Context, collect func(network.Report)) error
+	PanelSurvey(ctx context.Context, after int64, resume map[network.ID]int64, collect func(network.Report)) error
 }
 
 // Config sets the pauses between two pictures of the network. Zero values are
 // replaced with usual ones.
 type Config struct {
-	// Watched is the pause while somebody looks. In a large network it grows.
+	// Watched is the interval during observation. In a large network it grows.
 	Watched time.Duration
-	// Idle is the pause for the log of events while nobody does.
+	// Idle is the interval in economy mode.
 	Idle time.Duration
 }
 
@@ -57,32 +55,46 @@ type Panel struct {
 	config Config
 	woken  chan struct{}
 
-	mu      sync.Mutex
-	servers map[network.ID]*server
-	events  []Event
-	samples []Sample
-	limited bool // only this server is seen
-	taken   time.Time
-	viewers map[chan []byte]bool
+	mu             sync.Mutex
+	control        control
+	self           network.ID
+	after          int64
+	replies, bytes int
+	servers        map[network.ID]*server
+	events         []Event
+	// clientEvents are kept apart: clients come and go far more often than
+	// servers and would push the network changes out of the journal.
+	clientEvents []Event
+	samples      []Sample
+	limited      bool // only this server is seen
+	taken        time.Time
+	viewers      map[chan []byte]bool
 }
 
 type server struct {
 	Report network.Report `json:"report"`
 	// Seen is when the last report came.
-	Seen   int64 `json:"seen"`
-	Lost   bool  `json:"lost,omitempty"`
-	missed int
+	Seen       int64 `json:"seen"`
+	Lost       bool  `json:"lost,omitempty"`
+	missed     int
+	needsReset bool
+	Sequence   int64                               `json:"-"`
+	Clients    map[network.ID]network.ClientStatus `json:"clients,omitempty"`
 }
 
 // Event is a change in the network.
 type Event struct {
-	Time   int64      `json:"time"`
-	Kind   string     `json:"kind"`
-	Server network.ID `json:"server"`
+	Time int64 `json:"time"`
+	// Observed places remote events on the panel timeline independently of
+	// the clock on the reporting node.
+	Observed int64      `json:"observed,omitempty"`
+	Kind     string     `json:"kind"`
+	Server   network.ID `json:"server"`
 	// Other is the other end of a link or the new parent, Before the old one.
 	Other  *network.ID `json:"other,omitempty"`
 	Before *network.ID `json:"before,omitempty"`
 	Root   *network.ID `json:"root,omitempty"`
+	Client *network.ID `json:"client,omitempty"`
 }
 
 // Sample holds the metrics of the whole network at one moment. Rates are per
@@ -93,6 +105,9 @@ type Sample struct {
 }
 
 type picture struct {
+	Control control    `json:"control"`
+	Replies int        `json:"replies"`
+	Bytes   int        `json:"bytes"`
 	Self    network.ID `json:"self"`
 	Time    int64      `json:"time"`
 	Limited bool       `json:"limited"`
@@ -110,23 +125,36 @@ func New(source Source, config Config) *Panel {
 	if config.Idle <= 0 {
 		config.Idle = time.Minute
 	}
-	return &Panel{source: source, config: config, woken: make(chan struct{}, 1), servers: map[network.ID]*server{}, viewers: map[chan []byte]bool{}}
+	return &Panel{source: source, config: config, control: control{Mode: "economy"}, woken: make(chan struct{}, 1), servers: map[network.ID]*server{}, viewers: map[chan []byte]bool{}}
 }
 
 // Run takes pictures of the network until ctx ends.
 func (p *Panel) Run(ctx context.Context) {
+	var started time.Time
 	for ctx.Err() == nil {
 		p.mu.Lock()
-		pause := p.config.Idle
-		if len(p.viewers) > 0 {
-			// A hundred servers answer with half a megabyte.
-			pause = p.config.Watched + time.Duration(len(p.servers))*50*time.Millisecond
+		wait := p.wait(started, time.Now())
+		if wait <= 0 {
+			p.control.Busy = true
+			p.control.Pending = false
+			p.notify()
 		}
 		p.mu.Unlock()
-		collecting, cancel := context.WithTimeout(ctx, min(pause, 5*time.Second))
-		started := time.Now()
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+			case <-p.woken:
+			case <-ctx.Done():
+			}
+			timer.Stop()
+			continue
+		}
+		started = time.Now()
+		collecting, cancel := context.WithTimeout(ctx, min(p.config.Idle, p.config.Watched, 5*time.Second))
 		var reports []network.Report
-		err := p.source.Survey(collecting, func(r network.Report) {
+		after, resume := p.cursors()
+		err := p.source.PanelSurvey(collecting, after, resume, func(r network.Report) {
 			if len(reports) < maxServers {
 				reports = append(reports, r)
 			}
@@ -135,14 +163,7 @@ func (p *Panel) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		p.update(append(reports, p.source.Report()), err != nil, time.Now())
-		timer := time.NewTimer(pause - time.Since(started))
-		select {
-		case <-timer.C:
-		case <-p.woken:
-		case <-ctx.Done():
-		}
-		timer.Stop()
+		p.update(reports, err != nil, time.Now())
 	}
 }
 
@@ -151,19 +172,25 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	first := p.taken.IsZero()
-	minutes := now.Sub(p.taken).Minutes()
 	p.taken, p.limited = now, limited
-	var events []Event
+	p.control.Busy = false
+	p.replies, p.bytes = 0, 0
+	if len(reports) > 0 {
+		p.self = reports[0].ID
+	}
+	var events, clientEvents []Event
 	event := func(kind string, id network.ID, other, before, root *network.ID) {
 		if !first { // the first picture is not a change
-			events = append(events, Event{now.UnixMilli(), kind, id, other, before, root})
+			events = append(events, Event{Time: now.UnixMilli(), Kind: kind, Server: id, Other: other, Before: before, Root: root})
 		}
 	}
 	values := map[string]float64{}
 	came, before, after := map[network.ID]bool{}, map[pair]bool{}, map[pair]bool{}
+	partialBefore := make(map[network.ID]bool)
 	for id, s := range p.servers {
 		if !s.Lost {
 			addLinks(before, id, s.Report)
+			partialBefore[id] = linksIncomplete(s.Report)
 		}
 	}
 	for _, r := range reports {
@@ -171,6 +198,11 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 			continue
 		}
 		came[r.ID] = true
+		p.replies++
+		p.bytes += r.ReceivedBytes
+		if r.ID != p.self {
+			p.after = r.Survey
+		}
 		old := p.servers[r.ID]
 		switch {
 		case old == nil:
@@ -193,6 +225,7 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 					event("parent_changed", r.ID, b, a, &t.Root)
 				}
 			}
+			minutes := float64(now.UnixMilli()-old.Seen) / float64(time.Minute.Milliseconds())
 			for name, total := range r.Total {
 				grown := total
 				if old.Report.Started == r.Started {
@@ -206,7 +239,9 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 		for name, value := range r.Now {
 			values[name] += float64(value)
 		}
-		p.servers[r.ID] = &server{Report: r, Seen: now.UnixMilli()}
+		s := &server{Report: r, Seen: now.UnixMilli()}
+		clientEvents = s.updateClients(old, clientEvents)
+		p.servers[r.ID] = s
 	}
 	online, grey, pings, pinged := 0, 0, int64(0), 0
 	for id, s := range p.servers {
@@ -217,6 +252,7 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 			}
 			if now.Sub(time.UnixMilli(s.Seen)) > forgetAfter {
 				delete(p.servers, id)
+				continue
 			}
 		}
 		if s.Lost {
@@ -234,12 +270,12 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 		}
 	}
 	for link := range after {
-		if !before[link] {
+		if !before[link] && !partialBefore[link[0]] && !partialBefore[link[1]] {
 			event("link_new", link[0], &link[1], nil, nil)
 		}
 	}
 	for link := range before {
-		if !after[link] {
+		if !after[link] && !p.linksIncomplete(link[0]) && !p.linksIncomplete(link[1]) {
 			event("link_lost", link[0], &link[1], nil, nil)
 		}
 	}
@@ -251,12 +287,18 @@ func (p *Panel) update(reports []network.Report, limited bool, now time.Time) {
 		values["network.changes"] = float64(len(events))
 	}
 	sample := Sample{now.UnixMilli(), values}
+	events = last(events, maxEvents)
+	clientEvents = last(clientEvents, maxEvents)
 	p.events = last(append(p.events, events...), maxEvents)
+	p.clientEvents = last(append(p.clientEvents, clientEvents...), maxEvents)
 	p.samples = last(append(p.samples, sample), maxSamples)
 	if len(p.viewers) == 0 {
 		return
 	}
-	data := p.picture(events, []Sample{sample})
+	p.broadcast(p.picture(slices.Concat(events, clientEvents), []Sample{sample}))
+}
+
+func (p *Panel) broadcast(data []byte) {
 	for viewer := range p.viewers {
 		select {
 		case viewer <- data:
@@ -277,6 +319,18 @@ func last[T any](items []T, count int) []T {
 
 // pair is a link without a direction.
 type pair [2]network.ID
+
+// Cut also covers truncated routes. A complete link count still allows
+// changes to be detected when only the routing table was shortened.
+func linksIncomplete(r network.Report) bool {
+	count, known := r.Now["links.all"]
+	return r.Cut && (!known || count > int64(len(r.Links)))
+}
+
+func (p *Panel) linksIncomplete(id network.ID) bool {
+	s := p.servers[id]
+	return s != nil && !s.Lost && linksIncomplete(s.Report)
+}
 
 func addLinks(links map[pair]bool, id network.ID, r network.Report) {
 	for _, l := range r.Links {
@@ -301,7 +355,7 @@ func parentIn(r network.Report, root network.ID) *network.ID {
 }
 
 func (p *Panel) picture(events []Event, samples []Sample) []byte {
-	result := picture{Self: p.source.Report().ID, Time: p.taken.UnixMilli(), Limited: p.limited, Servers: []*server{}, Events: events, Samples: samples}
+	result := picture{Control: p.control, Replies: p.replies, Bytes: p.bytes, Self: p.self, Time: p.taken.UnixMilli(), Limited: p.limited, Servers: []*server{}, Events: events, Samples: samples}
 	for _, s := range p.servers {
 		result.Servers = append(result.Servers, s)
 	}
@@ -324,6 +378,7 @@ func (p *Panel) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /events", p.stream)
+	mux.HandleFunc("POST /control", p.changeControl)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localHost(r.Host) {
 			http.Error(w, "open the panel by a local address", http.StatusForbidden)
@@ -358,7 +413,9 @@ func (p *Panel) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	p.viewers[viewer] = true
 	if !p.taken.IsZero() {
-		viewer <- p.picture(p.events, p.samples)
+		viewer <- p.picture(slices.Concat(p.events, p.clientEvents), p.samples)
+	} else {
+		viewer <- p.controlMessage()
 	}
 	p.mu.Unlock()
 	defer func() {
@@ -366,10 +423,6 @@ func (p *Panel) stream(w http.ResponseWriter, r *http.Request) {
 		defer p.mu.Unlock()
 		delete(p.viewers, viewer)
 	}()
-	select { // do not wait for the end of an idle pause
-	case p.woken <- struct{}{}:
-	default:
-	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	control := http.NewResponseController(w)
 	for {

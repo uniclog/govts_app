@@ -1,79 +1,141 @@
-//go:build (production || localvqe) && windows && amd64 && cgo
+//go:build (production || localvqe) && !standalone && windows && amd64 && cgo
 
 package localvqe
 
-/*
-#cgo CFLAGS: -I${SRCDIR}/runtime -DLOCALVQE_BUILD
-#cgo LDFLAGS: ${SRCDIR}/runtime/liblocalvqe.a ${SRCDIR}/runtime/ggml.a ${SRCDIR}/runtime/ggml-cpu.a ${SRCDIR}/runtime/ggml-base.a
-#cgo LDFLAGS: -l:libstdc++.a -l:libwinpthread.a -l:libgcc_eh.a -lm
-#include <stdlib.h>
-#include "localvqe_api.h"
-*/
-import "C"
-
 import (
-	_ "embed"
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
+	"sync/atomic"
 	"unsafe"
 
-	"golang.org/x/sys/cpu"
+	"golang.org/x/sys/windows"
 )
 
-//go:embed runtime/localvqe-pi-v1-49k-f32.gguf
-var weights []byte
-
-func Available() bool {
-	return cpu.X86.HasAVX2 && cpu.X86.HasFMA && cpu.X86.HasF16C && cpu.X86.HasBMI2
+type library struct {
+	weights                                             []byte
+	optionsNew, optionsFree, setPath, setThreads        *windows.Proc
+	create, sampleRate, hopLength, process, reset, free *windows.Proc
 }
 
-type model struct {
-	handle C.localvqe_ctx_t
-}
+// Keep the module mapped for the lifetime of all recorders and preview workers.
+var installed atomic.Pointer[library]
 
-func loadModel() (*model, error) {
-	// LocalVQE takes a GGUF pathname. It reads the weights during construction.
-	file, err := os.CreateTemp("", "sonoryx-*.gguf")
+func Available() bool { return installed.Load() != nil }
+
+// Load receives an absolute path to the verified release artifact.
+func Load(path string, digest []byte) error {
+	if !Supported() || !filepath.IsAbs(path) {
+		return errors.New("unsupported LocalVQE platform or path")
+	}
+	if Available() {
+		return nil
+	}
+	// Deny writes and replacement between verifying the bytes and mapping the DLL.
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(weights)
-	if closeErr := file.Close(); err != nil || closeErr != nil {
-		return nil, errors.Join(err, closeErr)
+	fd, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return err
 	}
-	path := C.CString(file.Name())
-	defer C.free(unsafe.Pointer(path))
-	options := C.localvqe_options_new()
-	if options == 0 {
-		return nil, errors.New("create LocalVQE options")
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, io.LimitReader(file, 32<<20+1)); err != nil {
+		return err
 	}
-	defer C.localvqe_options_free(options)
-	if C.localvqe_options_set_model_path(options, path) != 0 || C.localvqe_options_set_threads(options, 1) != 0 {
-		return nil, errors.New("configure LocalVQE")
+	if !bytes.Equal(hash.Sum(nil), digest) {
+		return errors.New("invalid LocalVQE digest")
 	}
-	handle := C.localvqe_new_with_options(options)
-	if handle == 0 {
-		return nil, errors.New("load the GTCRN model")
+	handle, err := windows.LoadLibraryEx(path, 0, windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
+	if err != nil {
+		return err
 	}
-	if C.localvqe_sample_rate(handle) != 16000 || C.localvqe_hop_length(handle) != hop {
-		C.localvqe_free(handle)
-		return nil, errors.New("unexpected LocalVQE audio format")
+	dll := &windows.DLL{Name: path, Handle: handle}
+	lib := &library{}
+	for name, proc := range map[string]**windows.Proc{
+		"options_new": &lib.optionsNew, "options_free": &lib.optionsFree,
+		"options_set_model_path": &lib.setPath, "options_set_threads": &lib.setThreads,
+		"new_with_options": &lib.create, "sample_rate": &lib.sampleRate, "hop_length": &lib.hopLength,
+		"process_frame_s16": &lib.process, "reset": &lib.reset, "free": &lib.free,
+	} {
+		*proc, err = dll.FindProc("localvqe_" + name)
+		if err != nil {
+			dll.Release()
+			return err
+		}
 	}
-	return &model{handle: handle}, nil
-}
-
-// silence stands in for the playback: WebRTC removes the echo before this model.
-var silence [hop]int16
-
-func (m *model) process(mic, out *[hop]int16) error {
-	code := C.localvqe_process_frame_s16(m.handle, (*C.int16_t)(&mic[0]), (*C.int16_t)(&silence[0]), hop, (*C.int16_t)(&out[0]))
-	if code != 0 {
-		return fmt.Errorf("LocalVQE frame %d: %s", code, C.GoString(C.localvqe_last_error(m.handle)))
+	resource, err := windows.FindResource(handle, windows.ResourceID(1), windows.RT_RCDATA)
+	if err == nil {
+		lib.weights, err = windows.LoadResourceData(handle, resource)
+	}
+	if err != nil || len(lib.weights) == 0 {
+		dll.Release()
+		return errors.New("missing LocalVQE model")
+	}
+	if !installed.CompareAndSwap(nil, lib) {
+		dll.Release()
 	}
 	return nil
 }
 
-func (m *model) reset() { C.localvqe_reset(m.handle) }
-func (m *model) close() { C.localvqe_free(m.handle) }
+type model struct {
+	lib    *library
+	handle uintptr
+}
+
+func loadModel() (*model, error) {
+	lib := installed.Load()
+	if lib == nil {
+		return nil, errors.New("LocalVQE is unavailable")
+	}
+	return withModelFile(lib.weights, func(name string) (*model, error) {
+		return lib.openModel(name)
+	})
+}
+
+func (lib *library) openModel(name string) (*model, error) {
+	path, err := windows.BytePtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	options, _, _ := lib.optionsNew.Call()
+	if options == 0 {
+		return nil, errors.New("create LocalVQE options")
+	}
+	defer lib.optionsFree.Call(options)
+	pathResult, _, _ := lib.setPath.Call(options, uintptr(unsafe.Pointer(path)))
+	threadsResult, _, _ := lib.setThreads.Call(options, 1)
+	if pathResult != 0 || threadsResult != 0 {
+		return nil, errors.New("configure LocalVQE")
+	}
+	handle, _, _ := lib.create.Call(options)
+	if handle == 0 {
+		return nil, errors.New("load the GTCRN model")
+	}
+	rate, _, _ := lib.sampleRate.Call(handle)
+	length, _, _ := lib.hopLength.Call(handle)
+	if rate != 16000 || length != hop {
+		lib.free.Call(handle)
+		return nil, errors.New("unexpected LocalVQE audio format")
+	}
+	return &model{lib: lib, handle: handle}, nil
+}
+
+func (m *model) process(mic, out *[hop]int16) error {
+	code, _, _ := m.lib.process.Call(m.handle, uintptr(unsafe.Pointer(mic)),
+		uintptr(unsafe.Pointer(&silence)), hop, uintptr(unsafe.Pointer(out)))
+	if code != 0 {
+		return fmt.Errorf("LocalVQE frame %d", int32(code))
+	}
+	return nil
+}
+
+func (m *model) reset() { m.lib.reset.Call(m.handle) }
+func (m *model) close() { m.lib.free.Call(m.handle) }

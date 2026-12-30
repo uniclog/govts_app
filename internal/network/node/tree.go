@@ -69,6 +69,7 @@ type tree struct {
 	waitUntil time.Time
 
 	surveyed int64 // when the root issued its last survey
+	clients  clientCursor
 
 	changed bool // the neighbours have not been told yet
 	sent    time.Time

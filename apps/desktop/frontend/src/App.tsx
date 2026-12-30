@@ -60,6 +60,9 @@ const emptyView: ClientViewDTO = {
         noiseSuppressor: "rnnoise",
         echoCancellation: false,
         localVQEAvailable: false,
+        localVQEDownloadable: false,
+        localVQEDownload: "",
+        localVQEProgress: 0,
         echoCancellationAvailable: false,
         processingLoading: false,
         processingFailed: false,
@@ -130,7 +133,8 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     updateAppearance: (patch: AppearanceOptions) => void;
 }) {
     const {m} = useLocale();
-    const [view, setView] = useState<ClientViewDTO>(emptyView);
+    const [snapshot, setSnapshot] = useState<ClientViewDTO | null>(null);
+    const view = snapshot ?? emptyView;
     const [page, setPage] = useState<Page>("channels");
     const [contentTab, setContentTab] = useState<ContentTab>("chat");
     // The conversation open in "Messages", before joining a server and on it; null shows the list.
@@ -257,8 +261,9 @@ function MainApp({appearance, setTheme, updateAppearance}: {
             next.channels ??= [];
             next.participants ??= [];
             next.screenStreams = screenEnabled ? next.screenStreams ?? [] : [];
-            setView(next);
+            setSnapshot(next);
         } catch (error) {
+            setSnapshot((current) => current ?? emptyView);
             setActionError(rawError(error));
         }
     }, []);
@@ -389,6 +394,9 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     useEffect(() => {
         if (page === "admin" && !adminAvailable) setPage("channels");
     }, [page, adminAvailable]);
+
+    // Keep the HTML splash visible until the initial client state is ready.
+    if (!snapshot) return null;
 
     return <FriendsContext.Provider value={friends}><div className={`app-shell${lobby ? " lobby-shell" : " server-shell"}`}>
         <WindowControls overlayOpen={page !== "channels"} onError={setActionError}/>
