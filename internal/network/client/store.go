@@ -24,7 +24,7 @@ import (
 // so every write is synced.
 type store struct{ db *sql.DB }
 
-const storeVersion = 3
+const storeVersion = 4
 
 const (
 	maxRequests        = 50
@@ -116,11 +116,17 @@ func (s *store) initialize(owner network.ID) error {
 				`CREATE TABLE reactions (peer BLOB NOT NULL, mine INTEGER NOT NULL, id BLOB NOT NULL, by_me INTEGER NOT NULL, emoji TEXT NOT NULL, active INTEGER NOT NULL, time INTEGER NOT NULL,
 					PRIMARY KEY(peer, mine, id, by_me, emoji)) WITHOUT ROWID`)
 		}
+		if version < 3 {
+			statements = append(statements,
+				`ALTER TABLE messages ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`,
+				`CREATE UNIQUE INDEX messages_client ON messages(peer, client_id) WHERE client_id<>''`,
+				`CREATE INDEX messages_read ON messages(peer, mine, read, deleted)`,
+				`CREATE INDEX messages_number ON messages(peer, number) WHERE deleted=0 AND type<>'reaction'`)
+		}
+		// Retire legacy automatic mailboxes and former servers after the last unlink.
 		statements = append(statements,
-			`ALTER TABLE messages ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`,
-			`CREATE UNIQUE INDEX messages_client ON messages(peer, client_id) WHERE client_id<>''`,
-			`CREATE INDEX messages_read ON messages(peer, mine, read, deleted)`,
-			`CREATE INDEX messages_number ON messages(peer, number) WHERE deleted=0 AND type<>'reaction'`,
+			`ALTER TABLE servers ADD COLUMN retiring INTEGER NOT NULL DEFAULT 0`,
+			`UPDATE servers SET mailbox=0, retiring=1 WHERE home=0 AND (mailbox=1 OR NOT EXISTS (SELECT 1 FROM servers WHERE home>0))`,
 			fmt.Sprintf("PRAGMA user_version = %d", storeVersion))
 		for _, statement := range statements {
 			if _, err := tx.Exec(statement); err != nil {
@@ -1000,8 +1006,8 @@ type server struct {
 	network.Relay
 	home        int   // the place among Discovery servers, from 1; 0 is none
 	mailbox     bool  // the user's record names this mailbox
+	retiring    bool  // withdraw the address without accepting any more mail
 	until       int64 // how long to look after the server when it is former
-	seen        int64 // when it last worked
 	ticket      network.Signed
 	ticketUntil int64
 }
@@ -1010,22 +1016,22 @@ func (s server) attached() bool { return s.home > 0 && len(s.ticket.Body) > 0 }
 
 // wanted reports whether there is any reason to be connected to the server.
 func (s server) wanted(now time.Time) bool {
-	return s.home > 0 || s.mailbox || s.until > now.UnixMilli()
+	return s.home > 0 || s.until > now.UnixMilli()
 }
 
 func (s *store) servers() ([]server, error) {
-	rows, err := s.db.Query(`SELECT id, addr, home, mailbox, until, seen, ticket_until, body, sig FROM servers ORDER BY home`)
+	rows, err := s.db.Query(`SELECT id, addr, home, mailbox, until, ticket_until, body, sig, retiring FROM servers ORDER BY home`)
 	return scanAll(rows, err, func(rows *sql.Rows) (v server, err error) {
 		var id []byte
-		err = rows.Scan(&id, &v.Addr, &v.home, &v.mailbox, &v.until, &v.seen, &v.ticketUntil, &v.ticket.Body, &v.ticket.Sig)
+		err = rows.Scan(&id, &v.Addr, &v.home, &v.mailbox, &v.until, &v.ticketUntil, &v.ticket.Body, &v.ticket.Sig, &v.retiring)
 		v.ID = toID(id)
 		return v, err
 	})
 }
 
 func saveServer(q querier, v server) error {
-	_, err := q.Exec(`INSERT OR REPLACE INTO servers(id, addr, home, mailbox, until, seen, ticket_until, body, sig) VALUES(?,?,?,?,?,?,?,?,?)`,
-		v.ID[:], v.Addr, v.home, v.mailbox, v.until, v.seen, v.ticketUntil, v.ticket.Body, v.ticket.Sig)
+	_, err := q.Exec(`INSERT OR REPLACE INTO servers(id, addr, home, mailbox, until, ticket_until, body, sig, retiring) VALUES(?,?,?,?,?,?,?,?,?)`,
+		v.ID[:], v.Addr, v.home, v.mailbox, v.until, v.ticketUntil, v.ticket.Body, v.ticket.Sig, v.retiring)
 	return err
 }
 

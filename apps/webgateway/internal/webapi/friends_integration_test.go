@@ -327,4 +327,16 @@ func TestFriendsInBrowsers(t *testing.T) {
 	if view := next.view(); view.Contact != annContact {
 		t.Errorf("restored %q, not %q", view.Contact, annContact)
 	}
+	// The gateway's only registration can be removed and added again.
+	registered := bob.view()
+	if len(registered.Servers) != 1 {
+		t.Fatalf("registrations: %+v", registered.Servers)
+	}
+	relay := registered.Servers[0].Server.Server
+	bob.call(http.MethodPost, "/api/friends", map[string]string{"action": "remove-server", "contact": relay}, nil)
+	if view := bob.view(); view.Online || len(view.Servers) != 0 || view.Contact != bobContact {
+		t.Fatalf("after unlinking: %+v", view)
+	}
+	bob.call(http.MethodPost, "/api/friends", map[string]string{"action": "register"}, nil)
+	bob.wait("registered again", func() bool { return bob.view().Online })
 }

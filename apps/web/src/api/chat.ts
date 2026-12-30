@@ -8,11 +8,11 @@ import { addUpload, controlUpload, forgetUploads, onHandedOver, uploadsOf, uploa
 // HTTP; the gateway keeps both the key and the history of the latter.
 
 export type FriendsServer = { server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string };
+export type FriendsServerChoice = { server: string; address: string; alias: string };
 export type FriendsView = { available: boolean; error?: string; contact: string; online: boolean; replaced: boolean; servers: FriendsServer[]; backupMs: number };
 export type FileTask = { id: string; direction: string; target: { kind: "channel" | "direct"; id: string }; name: string; size: number; offset: number; attachmentId: string; state: string; error?: string };
 export type FileAttachment = { id: string; name: string; size: number; sha256: string; deleted: boolean };
 export type FileCapabilities = { maxFileBytes: number; chunkBytes: number; maxAttachments: number; uploadsEnabled: boolean; downloadsEnabled: boolean };
-export type RecentServer = { address: string; alias?: string };
 export type ParticipantDTO = { sessionId: string; userId?: string; displayName: string };
 export type ChatRequestDTO = { context: string; operation: string; kind: string; targetId: string; cursor: string; forward: boolean; clientId: string; text: string; attachmentIds?: string[] };
 export type ChatMessageDTO = {
@@ -192,6 +192,8 @@ export const desktopAPI = {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   },
+  friendsServers: async (): Promise<FriendsServerChoice[]> => [{ server: "", address: window.location.host, alias: serverName }],
+  friendsMultipleServers: false,
   friendsAddServer: (_address: string) => act("register"),
   friendsRemoveServer: (server: string) => act("remove-server", server),
   friendsTakeOver: () => act("take-over"),
@@ -215,11 +217,6 @@ export const desktopAPI = {
     // The session has ended with the old key; the page asks to log in again.
     window.location.reload();
     return true;
-  },
-  // The gateway serves one voice server, and it is the only one to register on.
-  async recentServers(): Promise<RecentServer[]> {
-    const own = (await request<FriendsView>("/api/friends")).servers.find(({ name }) => name);
-    return [{ address: own?.address || window.location.host, alias: serverName }];
   },
 
   async openLink(href: string) { window.open(href, "_blank", "noopener,noreferrer"); },

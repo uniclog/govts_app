@@ -193,7 +193,7 @@ func openPerson(t *testing.T, n byte, path string, change func(*client.Config)) 
 	t.Helper()
 	p := &person{t: t, id: personID(t, n), statuses: map[network.NoteID]client.Status{}}
 	config := client.Config{
-		Account: key(n), Path: path, AllowLocal: true, Pause: 20 * time.Millisecond,
+		Account: key(n), Path: path, Pause: 20 * time.Millisecond,
 		Event: func(event client.Event) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -407,6 +407,7 @@ func TestOneMailboxIsDown(t *testing.T) {
 	waitFor(t, usual, "the servers know each other", func() bool { return len(r2.node.Load().Peers()) >= 2 && len(r3.node.Load().Peers()) >= 2 })
 	a := newPerson(t, 11, r1)
 	b := newPerson(t, 12, r2)
+	must(t, b.AddServer(r3.relay))
 	waitFor(t, usual, "b has two mailboxes", func() bool { return len(b.Mailboxes()) == 2 })
 	talk(t, a, b)
 

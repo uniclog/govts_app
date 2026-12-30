@@ -666,6 +666,9 @@ button.friend-server:hover:not(:disabled) { border-color: var(--accent-blue); }
 .friends-dialog section { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: .75rem; }
 .friends-dialog section h3 { margin: 0; font-size: .8125rem; }
 .friends-dialog section > .friend-button { justify-self: start; }
+.friends-dialog .friend-server { flex-wrap: wrap; }
+.friends-dialog .friend-server > span { flex-basis: 110px; }
+.friends-dialog .friend-notice { overflow-wrap: anywhere; }
 .screen-share-dialog.friends-dialog input[type="text"] { padding: 0 11px; }
 .friends-dialog input[type="password"] { min-width: 0; min-height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--window); }
 .friend-form { display: grid; gap: 8px; }

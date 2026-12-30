@@ -19,6 +19,7 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"uniclog.io/sonoryx/internal/fileclient"
@@ -73,7 +74,7 @@ type Config struct {
 	// Logger receives diagnostic lines without texts and names. Nil discards
 	// them.
 	Logger *log.Logger
-	// AllowLocal lets mailboxes have private addresses, for tests on one
+	// AllowLocal lets file servers have private addresses, for tests on one
 	// computer.
 	AllowLocal bool
 }
@@ -141,7 +142,7 @@ type Server struct {
 	// Server is the whole form, "sono-relay:host:port#key".
 	Server  string `json:"server"`
 	Address string `json:"address"`
-	// Chosen servers were added by the user. The others only keep the mail.
+	// Chosen is true for every server in State. Only user-selected servers are listed.
 	Chosen  bool `json:"chosen"`
 	Mailbox bool `json:"mailbox"`
 	Online  bool `json:"online"`
@@ -156,8 +157,7 @@ type State struct {
 	// Replaced means that the key works on another device and this one has
 	// stopped. TakeOver returns it here.
 	Replaced bool `json:"replaced"`
-	// Mailboxes is how many servers keep the mail. With one there is no spare:
-	// warn the user.
+	// Mailboxes counts selected servers that keep mail, up to two.
 	Mailboxes int      `json:"mailboxes"`
 	Servers   []Server `json:"servers"`
 }
@@ -183,6 +183,7 @@ type Event struct {
 
 // Client is the user in the network. All methods are safe for concurrent use.
 type Client struct {
+	serversMu sync.Mutex
 	core      *client.Client
 	transfers *fileclient.Client
 	queue     *filequeue.FileQueue
@@ -206,7 +207,7 @@ func Open(config Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	setup := client.Config{Account: account, Path: databasePath(config.DataDir), AllowLocal: config.AllowLocal}
+	setup := client.Config{Account: account, Path: databasePath(config.DataDir)}
 	if config.Event != nil {
 		setup.Event = func(event client.Event) { config.Event(eventFrom(event)) }
 	}
@@ -262,6 +263,8 @@ func (c *Client) State() State {
 // AddServer attaches the user to a server. The outcome comes with EventState.
 // Adding a server again tries to connect at once.
 func (c *Client) AddServer(server string) error {
+	c.serversMu.Lock()
+	defer c.serversMu.Unlock()
 	relay, err := network.ParseRelay(server)
 	if err != nil {
 		return err
@@ -270,51 +273,29 @@ func (c *Client) AddServer(server string) error {
 }
 
 // ErrRegister means that Register has left things as they were.
-var ErrRegister = errors.New("registration failed")
+var ErrRegister = client.ErrRegister
+
+// ErrNoMailbox means the selected server cannot store incoming messages.
+var ErrNoMailbox = client.ErrNoMailbox
 
 // Register is AddServer that waits for the outcome. If the server does not
 // answer until the end of ctx or refuses, it is not added. The error is then
 // ErrRegister, with ProblemNoAccount or ProblemBanned after a colon if that is
 // the reason.
 func (c *Client) Register(ctx context.Context, server string) error {
+	c.serversMu.Lock()
+	defer c.serversMu.Unlock()
 	relay, err := network.ParseRelay(server)
 	if err != nil {
 		return err
 	}
-	for _, s := range c.core.State().Servers {
-		if s.Relay.ID == relay.ID && s.Home {
-			return c.core.AddServer(relay)
-		}
-	}
-	if err := c.core.AddServer(relay); err != nil {
-		return err
-	}
-	fail := func(err error) error { return errors.Join(err, c.core.RemoveServer(relay.ID)) }
-	check := time.NewTicker(50 * time.Millisecond)
-	defer check.Stop()
-	for {
-		for _, s := range c.core.State().Servers {
-			switch {
-			case s.Relay.ID != relay.ID:
-			case s.Online:
-				return nil
-			case s.Problem == ProblemNoAccount || s.Problem == ProblemBanned:
-				return fail(fmt.Errorf("%w: %s", ErrRegister, s.Problem))
-			case s.Problem != "":
-				return fail(ErrRegister)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return fail(ErrRegister)
-		case <-check.C:
-		}
-	}
+	return c.core.Register(ctx, relay)
 }
 
-// RemoveServer leaves a server. To move, add the new server first. The old
-// mailbox is checked for 30 more days.
+// RemoveServer leaves a server. Removing the last one stops sending and receiving.
 func (c *Client) RemoveServer(server string) error {
+	c.serversMu.Lock()
+	defer c.serversMu.Unlock()
 	relay, err := network.ParseRelay(server)
 	if err != nil {
 		return err

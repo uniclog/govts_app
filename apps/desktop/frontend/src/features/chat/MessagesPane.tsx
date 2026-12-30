@@ -17,7 +17,7 @@ export function MessagesPane({friends, participants, active, connected, localNam
     connected: boolean; localName: string; person: Person | null; onPerson: (person: Person | null) => void;
 }) {
     const {m} = useLocale();
-    const [managing, setManaging] = useState(false);
+    const [managing, setManaging] = useState<"friends" | "servers">();
     const [error, setError] = useState("");
     // Somebody of the server may have become a friend while the chat is open.
     const person = chosen && !chosen.contact ? personOf(friends, chosen.userId, chosen.name) : chosen;
@@ -42,7 +42,7 @@ export function MessagesPane({friends, participants, active, connected, localNam
                 title={dialog?.displayName ?? participants.find((p) => p.userId === userId)?.displayName ?? person.name}
                 online={userId ? online : undefined} active={active} connected={person.contact ? true : connected} onBack={() => onPerson(null)}
                 actions={dialog?.state === "friend" ? <FriendMenu key={person.contact} contact={person.contact} name={dialog.displayName} run={run} onRemoved={() => friends.store?.forgetContact(person.contact)} onRenamed={() => void friends.store?.latest(target)}/>
-                    : invitable ? <button className="chat-back" type="button" title={m.friends.addShort} aria-label={m.friends.addShort} disabled={!connected} onClick={() => ready ? void run(() => friends.invite(userId)) : setManaging(true)}><Icon name="userPlus"/></button> : undefined}
+                    : invitable ? <button className="chat-back" type="button" title={m.friends.addShort} aria-label={m.friends.addShort} disabled={!connected} onClick={() => ready ? void run(() => friends.invite(userId)) : setManaging("servers")}><Icon name="userPlus"/></button> : undefined}
                 footer={dialog?.state === "request" ? <div className="friend-request">
                     <strong>{m.friends.requestFrom(dialog.displayName)}</strong><small>{m.friends.requestHint}</small>
                     <div><button className="friend-button is-primary" type="button" onClick={() => void run(() => desktopAPI.friendsContact("add", person.contact))}>{m.friends.accept}</button>
@@ -50,12 +50,15 @@ export function MessagesPane({friends, participants, active, connected, localNam
                         <button className="friend-button is-danger" type="button" onClick={() => void run(() => desktopAPI.friendsContact("block", person.contact))}>{m.friends.block}</button></div>
                 </div> : undefined}/>
             : <DialogList friends={friends} server={connected ? friends.server : null} participants={participants} active={active} connected={connected} onOpen={onPerson}
-                actions={view?.available && <button className="friend-tool" type="button" title={m.friends.manage} aria-label={m.friends.manage} onClick={() => setManaging(true)}><Icon name="userPlus"/></button>}>
+                actions={view?.available && <>
+                    <button className="friend-tool" type="button" title={m.friends.choose} aria-label={m.friends.choose} onClick={() => setManaging("servers")}><Icon name="server"/></button>
+                    <button className="friend-tool" type="button" title={m.friends.manage} aria-label={m.friends.manage} onClick={() => setManaging("friends")}><Icon name="userPlus"/></button>
+                </>}>
                 {view?.replaced ? <div className="friend-notice" role="status"><span>{m.friends.replaced}</span><button className="friend-button is-primary" type="button" onClick={() => void run(desktopAPI.friendsTakeOver)}>{m.friends.takeOver}</button></div>
                     : view && !view.available ? <div className="friend-notice" role="alert">{errorText(view.error, m)}</div>
                     : view && !ready && !(connected && friends.server?.dialogs.length) ? <ServerChoice view={view} onChanged={friends.reload}/> : null}
             </DialogList>}
-        {managing && view && <FriendsDialog friends={friends} view={view} onClose={() => setManaging(false)}/>}
+        {managing && view && <FriendsDialog friends={friends} view={view} serversOnly={managing === "servers"} onClose={() => setManaging(undefined)}/>}
     </>;
 }
 
