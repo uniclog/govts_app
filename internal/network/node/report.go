@@ -65,6 +65,10 @@ func (c *counters) copy() map[string]int64 {
 
 // Report describes this server and its connections now.
 func (n *Node) Report() network.Report {
+	return n.report(nil)
+}
+
+func (n *Node) report(request *network.Survey) network.Report {
 	report := network.Report{
 		ID: n.id, Survey: time.Now().UnixMilli(), Started: n.started.UnixMilli(), Version: n.software,
 		Links: []network.Link{}, Trees: []network.TreePlace{}, Routes: []network.Route{}, Total: n.counters.copy(),
@@ -132,17 +136,31 @@ func (n *Node) Report() network.Report {
 		values[name] = int64(value)
 	}
 	report.Now = values
+	if request != nil {
+		report.Clients = n.clientChanges(*request, now, report)
+	}
 	return report
 }
 
 // Survey asks all servers for reports and passes them on until ctx ends. Only
 // a root gets answers. A server with an older version does not answer either.
 func (n *Node) Survey(ctx context.Context, collect func(network.Report)) error {
+	return n.survey(ctx, network.Survey{}, collect)
+}
+
+// PanelSurvey requests the directory and session journal in the same round
+// as the topology. A local report needs no wire-size limit.
+func (n *Node) PanelSurvey(ctx context.Context, after int64, resume map[network.ID]int64, collect func(network.Report)) error {
+	collect(n.report(&network.Survey{Root: n.id, Clients: true}))
+	return n.survey(ctx, network.Survey{Clients: true, After: after, Resume: resume}, collect)
+}
+
+func (n *Node) survey(ctx context.Context, request network.Survey, collect func(network.Report)) error {
 	if n.tree(n.id) == nil {
 		return ErrNotRoot
 	}
 	now := time.Now()
-	request := network.Survey{Root: n.id, Enc: n.surveyKey.Public(), Issued: now.UnixMilli()}
+	request.Root, request.Enc, request.Issued = n.id, n.surveyKey.Public(), now.UnixMilli()
 	signed, err := network.SignSurvey(n.key, request, now)
 	if err != nil {
 		return err
@@ -212,7 +230,11 @@ func (n *Node) handleSurvey(p *peer, frame wire.Frame) {
 	}
 	n.mu.Unlock()
 	n.work(func() {
-		if sealed, err := network.SealReport(n.key, request, n.Report()); err == nil {
+		var details *network.Survey
+		if request.Clients {
+			details = &request
+		}
+		if sealed, err := network.SealReport(n.key, request, n.report(details)); err == nil {
 			p.post("report", id, reportBody{sealed})
 		}
 	})

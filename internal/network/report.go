@@ -23,10 +23,14 @@ const (
 	maxReportBody   = 24 << 10
 	maxSealedReport = 40 << 10
 
-	MaxReportLinks  = 100
-	MaxReportRoutes = 100
-	maxReportTrees  = 3
-	maxReportValues = 100
+	MaxReportLinks     = 100
+	MaxReportRoutes    = 100
+	MaxClientChanges   = 100
+	MaxReportedClients = 11000
+	MaxSessionEvents   = 60
+	MaxClientResets    = 55 // IDs and 64-bit sequences must fit in MaxRecordBody.
+	maxReportTrees     = 3
+	maxReportValues    = 100
 )
 
 // bodyLimit bounds a signed body before it is decoded.
@@ -48,9 +52,23 @@ type Survey struct {
 	// them on, and those who repeat an old survey, cannot read them.
 	Enc    EncKey `json:"enc"`
 	Issued int64  `json:"issued"`
+	// Only a panel explicitly requesting client details receives them.
+	Clients bool  `json:"clients,omitempty"`
+	After   int64 `json:"after,omitempty"`
+	// Resume requests a fresh directory and events after the last sequence
+	// received from each listed server, even after several missed replies.
+	Resume map[ID]int64 `json:"resume,omitempty"`
 }
 
 func (s Survey) check(now time.Time) error {
+	if s.After < 0 || s.After >= s.Issued || len(s.Resume) > MaxClientResets {
+		return invalid("wrong client cursor")
+	}
+	for id, seq := range s.Resume {
+		if id.IsZero() || seq < 0 {
+			return invalid("wrong client resume point")
+		}
+	}
 	if s.Enc == (EncKey{}) {
 		return invalid("no key for the reports")
 	}
@@ -68,8 +86,7 @@ func OpenSurvey(signed Signed, now time.Time) (Survey, error) {
 	return openRecord(labelSurvey, signed, func(r *Survey) ID { return r.Root }, now)
 }
 
-// Report is what a server tells about itself and its connections. It says
-// nothing about users but their number.
+// Report is what a server tells about itself and its connections.
 type Report struct {
 	ID ID `json:"id"`
 	// Survey is the Issued of the survey it answers.
@@ -86,7 +103,34 @@ type Report struct {
 	Now   map[string]int64 `json:"now"`
 	Total map[string]int64 `json:"total"`
 	// Cut means that some links or routes did not fit.
-	Cut bool `json:"cut,omitempty"`
+	Cut           bool           `json:"cut,omitempty"`
+	Clients       *ClientChanges `json:"clients,omitempty"`
+	ReceivedBytes int            `json:"-"`
+}
+
+// ClientChanges replaces the directory on Full, otherwise it patches the
+// previous report. More indicates that another round is needed.
+type ClientChanges struct {
+	Full    bool           `json:"full,omitempty"`
+	Base    int64          `json:"base,omitempty"`
+	More    bool           `json:"more,omitempty"`
+	Changes []ClientStatus `json:"changes,omitempty"`
+	Events  []SessionEvent `json:"events,omitempty"`
+	Gap     bool           `json:"gap,omitempty"`
+}
+
+type ClientStatus struct {
+	Key     ID    `json:"key"`
+	Online  bool  `json:"online,omitempty"`
+	Until   int64 `json:"until,omitempty"`
+	Removed bool  `json:"removed,omitempty"`
+}
+
+type SessionEvent struct {
+	Sequence int64 `json:"seq"`
+	Time     int64 `json:"time"`
+	Key      ID    `json:"key"`
+	Online   bool  `json:"online,omitempty"`
 }
 
 // Link is a connection with another server.
@@ -124,6 +168,26 @@ type Route struct {
 var metricName = regexp.MustCompile(`^[a-z0-9._]{1,40}$`)
 
 func (r Report) check(time.Time) error {
+	if c := r.Clients; c != nil {
+		if c.Base < 0 || c.Base >= r.Survey || c.Full && c.Base != 0 {
+			return invalid("wrong client report base")
+		}
+		if len(c.Changes) > MaxClientChanges || len(c.Events) > MaxSessionEvents {
+			return invalid("too many client changes")
+		}
+		for _, change := range c.Changes {
+			if change.Key.IsZero() || change.Until < 0 {
+				return invalid("wrong client status")
+			}
+		}
+		var sequence int64
+		for _, event := range c.Events {
+			if event.Key.IsZero() || event.Sequence <= sequence || event.Time <= 0 {
+				return invalid("wrong session event")
+			}
+			sequence = event.Sequence
+		}
+	}
 	if len(r.Version) > maxTypeName || len(r.Roles) > MaxServerRoles || len(r.Addrs) > MaxServerAddrs ||
 		len(r.Links) > MaxReportLinks || len(r.Routes) > MaxReportRoutes || len(r.Trees) > maxReportTrees {
 		return invalid("the report is too long")
@@ -141,6 +205,31 @@ func (r Report) check(time.Time) error {
 	return nil
 }
 
+// FitClients reserves space for the metrics and trees before a node commits
+// its cursor. Routes and links may be shortened separately by SealReport.
+func (r Report) FitClients() {
+	c := r.Clients
+	if c == nil || len(c.Changes)+len(c.Events) == 0 {
+		return
+	}
+	r.Routes, r.Links, r.Cut = nil, nil, true
+	for {
+		body, err := encodeJSON(r)
+		if err != nil || len(body) <= maxReportBody {
+			return
+		}
+		c.More = true
+		switch {
+		case len(c.Changes) > 0:
+			c.Changes = c.Changes[:len(c.Changes)/2]
+		case len(c.Events) > 0:
+			c.Events = c.Events[:len(c.Events)/2]
+		default:
+			return
+		}
+	}
+}
+
 // SealReport signs a report and encrypts it for the root. Whatever does not
 // fit is left out: routes first, then links.
 func SealReport(key ed25519.PrivateKey, survey Survey, report Report) ([]byte, error) {
@@ -153,6 +242,13 @@ func SealReport(key ed25519.PrivateKey, survey Survey, report Report) ([]byte, e
 		} else {
 			report.Links = report.Links[:len(report.Links)/2]
 		}
+		signed, err = signRecord(labelReport, key, report, func(r *Report, id ID) { r.ID = id }, time.Now())
+	}
+	if err != nil && report.Clients != nil && len(key) == ed25519.PrivateKeySize && report.check(time.Now()) == nil {
+		// Reports constructed outside the node may not have reserved space.
+		clients := *report.Clients
+		report.ID, report.Clients = PublicID(key), &clients
+		report.FitClients()
 		signed, err = signRecord(labelReport, key, report, func(r *Report, id ID) { r.ID = id }, time.Now())
 	}
 	if err != nil {
@@ -218,5 +314,9 @@ func (k *SurveyKey) Open(survey Survey, sealed []byte) (Report, error) {
 	if report.Survey != survey.Issued {
 		return Report{}, invalid("the report answers another survey")
 	}
+	if !survey.Clients && report.Clients != nil {
+		return Report{}, invalid("unexpected client report")
+	}
+	report.ReceivedBytes = len(sealed)
 	return report, nil
 }

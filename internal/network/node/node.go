@@ -203,6 +203,7 @@ type Node struct {
 	usersMu            sync.Mutex // held while hosted changes
 	hosted             map[network.ID]hosted
 	sessions           map[network.ID]*session
+	journal            sessionJournal
 	users              int // connections, finished or not
 	userLimits         *lru[network.ID, *userLimits]
 
