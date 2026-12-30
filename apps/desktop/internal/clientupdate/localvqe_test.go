@@ -34,7 +34,7 @@ func TestLocalVQEPackage(t *testing.T) {
 	const base = "https://github.com/uniclog/govts_app/releases/download/v" + version + "/"
 	data := bytes.Repeat([]byte{1, 2, 3}, 50000)
 	sign := func(version string) []byte {
-		result, err := updatemanifest.Sign(version, updatemanifest.LocalVQE, data, nil, private)
+		result, err := updatemanifest.Sign(version, updatemanifest.LocalVQE, data, private)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestLocalVQECancel(t *testing.T) {
 	}
 	const base = "https://github.com/uniclog/govts_app/releases/download/v0.22.1/"
 	data := make([]byte, 150000)
-	manifest, err := updatemanifest.Sign("0.22.1", updatemanifest.LocalVQE, data, nil, private)
+	manifest, err := updatemanifest.Sign("0.22.1", updatemanifest.LocalVQE, data, private)
 	if err != nil {
 		t.Fatal(err)
 	}

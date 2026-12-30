@@ -6,7 +6,6 @@ require (
 	github.com/MarcosTypeAP/go-rnnoise v1.1.0
 	github.com/coder/websocket v1.8.15
 	github.com/gen2brain/malgo v0.11.26
-	github.com/klauspost/compress v1.20.3
 	github.com/ncruces/go-sqlite3 v0.35.6
 	github.com/pion/interceptor v0.1.51
 	github.com/pion/logging v0.2.4

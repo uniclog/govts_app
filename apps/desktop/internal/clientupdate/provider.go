@@ -1,10 +1,8 @@
 package clientupdate
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/updatemanifest"
@@ -140,8 +137,8 @@ func (p *provider) Check(ctx context.Context, req updater.CheckRequest) (*update
 		p.etag = response.Header.Get("ETag")
 		return nil, nil
 	}
-	var manifestURL, binaryURL, packedURL string
-	var size, packedSize int64
+	var manifestURL, binaryURL string
+	var size int64
 	prefix := "https://github.com/" + repository + "/releases/download/" + release.Tag + "/"
 	for _, asset := range release.Assets {
 		if !strings.HasPrefix(asset.URL, prefix) {
@@ -150,8 +147,6 @@ func (p *provider) Check(ctx context.Context, req updater.CheckRequest) (*update
 		switch asset.Name {
 		case updatemanifest.Filename:
 			binaryURL, size = asset.URL, asset.Size
-		case updatemanifest.PackedFilename:
-			packedURL, packedSize = asset.URL, asset.Size
 		case updatemanifest.AssetName:
 			manifestURL = asset.URL
 		}
@@ -174,9 +169,6 @@ func (p *provider) Check(ctx context.Context, req updater.CheckRequest) (*update
 		Artifact:     updater.Artifact{Filename: m.Filename, Filetype: "exe", Size: m.Size, Platform: "windows", Arch: "amd64"},
 		Verification: &updater.Verification{DigestAlgo: "sha256", Digest: m.Digest, SignatureAlgo: "ed25519", Signature: m.Signature},
 		Metadata:     map[string]any{"url": binaryURL, "minServerVersion": m.MinServerVersion}}
-	if m.Packed != nil && packedURL != "" && packedSize == m.Packed.Size {
-		r.Metadata["packed"] = packedAsset{url: packedURL, size: m.Packed.Size, digest: m.Packed.Digest}
-	}
 	p.cached, p.etag = r, response.Header.Get("ETag")
 	return r, nil
 }
@@ -204,17 +196,7 @@ func (p *provider) readManifest(ctx context.Context, address string) ([]byte, er
 	return data, nil
 }
 
-// packedAsset is the signed compressed executable selected by Check.
-type packedAsset struct {
-	url    string
-	size   int64
-	digest []byte
-}
-
 func (p *provider) Download(ctx context.Context, r *updater.Release, dst io.Writer, progress func(int64, int64)) error {
-	if packed, ok := r.Metadata["packed"].(packedAsset); ok {
-		return p.downloadPacked(ctx, r, packed, dst, progress)
-	}
 	address, _ := r.Metadata["url"].(string)
 	p.reportProgress(0, r.Artifact.Size)
 	body, err := p.open(ctx, address, r.Artifact.Size)
@@ -226,47 +208,13 @@ func (p *provider) Download(ctx context.Context, r *updater.Release, dst io.Writ
 	return copyArtifact(dst, reader, r.Artifact.Size, progress)
 }
 
-// downloadPacked streams the compressed executable through the zstd decoder.
-// The updater hashes what reaches dst, so the executable signature is still
-// checked; the archive digest additionally rejects a substituted archive.
-func (p *provider) downloadPacked(ctx context.Context, r *updater.Release, packed packedAsset, dst io.Writer, progress func(int64, int64)) error {
-	p.reportProgress(0, packed.size)
-	body, err := p.open(ctx, packed.url, packed.size)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = body.Close() }()
-	hash := sha256.New()
-	reader := &downloadReader{r: &throttledReader{ctx: ctx, r: body, busy: p.busy}, total: packed.size, progress: p.reportProgress}
-	limited := &io.LimitedReader{R: io.TeeReader(reader, hash), N: packed.size + 1}
-	decoder, err := zstd.NewReader(limited, zstd.WithDecoderMaxWindow(updatemanifest.PackedWindow), zstd.WithDecoderConcurrency(1))
-	if err != nil {
-		return err
-	}
-	err = copyArtifact(dst, decoder, r.Artifact.Size, progress)
-	// Close stops the decoder's reader before the rest of the archive is
-	// drained into the digest.
-	decoder.Close()
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(io.Discard, limited); err != nil {
-		return err
-	}
-	if packed.size+1-limited.N != packed.size || !bytes.Equal(hash.Sum(nil), packed.digest) {
-		return errors.New("сжатое обновление не совпадает с подписью")
-	}
-	return nil
-}
-
 func (p *provider) reportProgress(written, total int64) {
 	if p.progress != nil {
 		p.progress(written, total)
 	}
 }
 
-// downloadReader counts HTTP response bytes before decompression. Wails' own
-// progress counts executable writes, which cannot represent compressed traffic.
+// downloadReader counts HTTP response bytes for the progress view.
 type downloadReader struct {
 	r              io.Reader
 	written, total int64

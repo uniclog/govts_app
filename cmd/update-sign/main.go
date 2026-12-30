@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/klauspost/compress/zstd"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/updatemanifest"
 )
@@ -22,17 +20,15 @@ func main() {
 	binary := flag.String("binary", "", "desktop executable to sign")
 	version := flag.String("version", appversion.ClientVersion, "desktop version (defaults to version/version.json)")
 	out := flag.String("out", "", "signed manifest destination")
-	packed := flag.String("packed", "", "optional zstd-compressed executable destination, signed in the manifest")
-	legacyOut := flag.String("legacy-out", "", "optional manifest for clients released before the Sonoryx rename")
 	module := flag.String("localvqe", "", "optional LocalVQE DLL to sign for this desktop version")
 	flag.Parse()
-	if err := run(*generate, *public, *binary, *version, *out, *packed, *legacyOut, *module); err != nil {
+	if err := run(*generate, *public, *binary, *version, *out, *module); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(generate, public, binary, version, out, packedOut, legacyOut, module string) error {
+func run(generate, public, binary, version, out, module string) error {
 	if generate != "" {
 		if public == "" {
 			return fmt.Errorf("public-key is required")
@@ -77,36 +73,12 @@ func run(generate, public, binary, version, out, packedOut, legacyOut, module st
 	if len(data) == 0 || int64(len(data)) > updatemanifest.MaxSize {
 		return fmt.Errorf("invalid executable size")
 	}
-	var packed []byte
-	if packedOut != "" {
-		if packed, err = compress(data); err != nil {
-			return err
-		}
-	}
-	manifest, err := updatemanifest.Sign(version, updatemanifest.Filename, data, packed, key)
+	manifest, err := updatemanifest.Sign(version, updatemanifest.Filename, data, key)
 	if err != nil {
 		return err
 	}
 	if _, err = updatemanifest.Verify(manifest, key.Public().(ed25519.PublicKey)); err != nil {
 		return fmt.Errorf("generated manifest failed verification: %w", err)
-	}
-	if legacyOut != "" {
-		// Older clients know neither the new asset names nor compression.
-		legacy, err := updatemanifest.Sign(version, updatemanifest.LegacyFilename, data, nil, key)
-		if err != nil {
-			return err
-		}
-		if _, err = updatemanifest.VerifyAs(legacy, key.Public().(ed25519.PublicKey), updatemanifest.LegacyFilename); err != nil {
-			return fmt.Errorf("generated legacy manifest failed verification: %w", err)
-		}
-		if err := os.WriteFile(legacyOut, legacy, 0644); err != nil {
-			return err
-		}
-	}
-	if packed != nil {
-		if err := os.WriteFile(packedOut, packed, 0644); err != nil {
-			return err
-		}
 	}
 	if module != "" {
 		if filepath.Base(module) != updatemanifest.LocalVQE {
@@ -116,7 +88,7 @@ func run(generate, public, binary, version, out, packedOut, legacyOut, module st
 		if err != nil {
 			return err
 		}
-		signed, err := updatemanifest.Sign(version, updatemanifest.LocalVQE, data, nil, key)
+		signed, err := updatemanifest.Sign(version, updatemanifest.LocalVQE, data, key)
 		if err != nil {
 			return err
 		}
@@ -128,31 +100,4 @@ func run(generate, public, binary, version, out, packedOut, legacyOut, module st
 		}
 	}
 	return os.WriteFile(out, manifest, 0644)
-}
-
-// compress packs the executable with zstd and checks the round trip, so a
-// broken archive is never published next to a valid signature.
-func compress(data []byte) ([]byte, error) {
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression),
-		zstd.WithWindowSize(updatemanifest.PackedWindow))
-	if err != nil {
-		return nil, err
-	}
-	packed := encoder.EncodeAll(data, nil)
-	decoder, err := zstd.NewReader(nil, zstd.WithDecoderMaxWindow(updatemanifest.PackedWindow))
-	if err != nil {
-		return nil, err
-	}
-	defer decoder.Close()
-	unpacked, err := decoder.DecodeAll(packed, nil)
-	if err != nil {
-		return nil, fmt.Errorf("verify compressed executable: %w", err)
-	}
-	if !bytes.Equal(unpacked, data) {
-		return nil, fmt.Errorf("compressed executable does not match the original")
-	}
-	if int64(len(packed)) > updatemanifest.MaxSize {
-		return nil, fmt.Errorf("invalid compressed executable size")
-	}
-	return packed, nil
 }
