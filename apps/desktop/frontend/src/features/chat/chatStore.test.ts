@@ -107,6 +107,50 @@ describe("chat drafts and confirmations", () => {
     });
 });
 
+describe("pinned messages", () => {
+    it("keeps the pagination boundary when unpinning from outside the loaded history", async () => {
+        const c = store.conversation(channel);
+        c.loaded = true;
+        c.hasOlder = true;
+        c.cursor = "102";
+        c.messages = [message(100), message(101), message(102)];
+        c.pinned = ["4"];
+        chat.mockResolvedValueOnce(page({messages: [{...message(4), revision: "7"}]}));
+        chat.mockResolvedValueOnce(page({pinnedIds: []}));
+        await store.pin(channel, "4");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.pinned).toEqual([]);
+        expect(c.messages.map(m => m.id)).toEqual(["100", "101", "102"]);
+        chat.mockResolvedValueOnce(page({messages: [message(99)], cursor: "99"}));
+        const older = store.sync(channel, true);
+        await vi.advanceTimersByTimeAsync(1000);
+        await older;
+        expect(chat.mock.calls[chat.mock.calls.length - 1][0]).toMatchObject({operation: "history", cursor: "100"});
+        expect(c.messages.map(m => m.id)).toEqual(["99", "100", "101", "102"]);
+    });
+
+    it("applies the new revision to a loaded message when unpinning", async () => {
+        const c = store.conversation(channel);
+        c.loaded = true;
+        c.messages = [message(4)];
+        c.pinned = ["4"];
+        chat.mockResolvedValueOnce(page({messages: [{...message(4), revision: "7"}]}));
+        await store.pin(channel, "4");
+        expect(c.messages[0].revision).toBe("7");
+    });
+
+    it("stops fetching the same pin page if another user removed the requested pin", async () => {
+        const c = store.conversation(channel);
+        c.loaded = true;
+        c.pinned = ["4", "3"];
+        chat.mockResolvedValue(page({messages: [message(3)]}));
+        const load = store.loadPinTexts(channel);
+        await vi.advanceTimersByTimeAsync(50000);
+        await load;
+        expect(chat).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("history windows", () => {
     it("keeps a continuous old window and reloads latest instead of inserting across a gap", async () => {
         const c = store.conversation(direct);
@@ -139,7 +183,7 @@ describe("history windows", () => {
 
 describe("session lifecycle", () => {
     it("cancels a queued send before reconnect and preserves its original text and clientId", async () => {
-        const initial = store.sync(channel); await vi.advanceTimersByTimeAsync(1000); await initial;
+        const initial = store.sync(channel); await vi.advanceTimersByTimeAsync(0); await initial;
         const send = store.send(direct, "keep me");
         await vi.advanceTimersByTimeAsync(0);
         store.setConnected(false); store.setConnected(true);
@@ -159,6 +203,43 @@ describe("session lifecycle", () => {
 });
 
 describe("request scheduler", () => {
+    it("opens a new conversation without a fixed delay between watermark and history", async () => {
+        chat.mockResolvedValueOnce(page({cursor: "11"}));
+        chat.mockResolvedValueOnce(page({messages: [message(25)], cursor: "25"}));
+        const sync = store.sync(direct);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.conversation(direct)).toMatchObject({loaded: true, changeCursor: "11", cursor: "25"});
+        await sync;
+        expect(chat.mock.calls.map(([r]) => r.operation)).toEqual(["changes", "history"]);
+    });
+
+    it("keeps each opening pair together and spaces consecutive openings", async () => {
+        const first = store.sync(channel);
+        const second = store.sync(direct);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.conversation(channel).loaded).toBe(true);
+        expect(store.conversation(direct).loaded).toBe(false);
+        expect(chat.mock.calls.map(([r]) => r.operation)).toEqual(["changes", "history"]);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(chat).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1);
+        await Promise.all([first, second]);
+        expect(chat.mock.calls.map(([r]) => r.operation)).toEqual(["changes", "history", "changes", "history"]);
+    });
+
+    it("opens history while an unrelated background read is waiting for its reply", async () => {
+        let release!: (response: ChatPageDTO) => void;
+        chat.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+        const dialogs = store.refreshDialogs();
+        await vi.advanceTimersByTimeAsync(0);
+        const history = store.sync(channel);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.conversation(channel).loaded).toBe(true);
+        expect(chat.mock.calls.map(([r]) => r.operation)).toEqual(["dialogs", "changes", "history"]);
+        release(page());
+        await Promise.all([dialogs, history]);
+    });
+
     it("keeps loaded messages and attachments without errors when background polling fails", async () => {
         const c = store.conversation(channel);
         c.loaded = true; c.cursor = "1";
@@ -231,7 +312,7 @@ describe("request scheduler", () => {
         await vi.advanceTimersByTimeAsync(59999); await store.sync(channel);
         expect(chat).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1);
-        const resumed = store.sync(channel); await vi.advanceTimersByTimeAsync(1000); await resumed;
+        const resumed = store.sync(channel); await vi.advanceTimersByTimeAsync(0); await resumed;
         expect(chat).toHaveBeenCalledTimes(3);
         const dialogs = store.refreshDialogs(); await vi.advanceTimersByTimeAsync(999);
         expect(chat).toHaveBeenCalledTimes(3);
@@ -312,6 +393,83 @@ describe("direct messages found by the dialog list", () => {
         chat.mockResolvedValueOnce(page({dialogs: [dialog("7")]}));
         await refresh();
         expect(chat.mock.calls.map(([r]) => r.operation)).toEqual(["dialogs", "dialogs"]);
+    });
+});
+
+describe("rapid chat switching", () => {
+    const open = (target: ChatTarget) => {
+        const close = store.watch(target);
+        const sync = store.sync(target, false, true);
+        return {close, sync};
+    };
+    const requests = () => chat.mock.calls.map(([r]) => [r.targetId, r.operation]);
+
+    it("restarts history on return even if the poll already skipped the busy channel", async () => {
+        let release!: (value: ChatPageDTO) => void;
+        chat.mockResolvedValueOnce(page({cursor: "5"}));
+        chat.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+        const first = open(channel);
+        await vi.advanceTimersByTimeAsync(0);
+        first.close();
+        const other = open({kind: "channel", id: "2"});
+        other.close();
+        const current = open(channel);
+        await vi.advanceTimersByTimeAsync(1000);
+        tick();
+        await vi.advanceTimersByTimeAsync(0);
+        chat.mockResolvedValueOnce(page({cursor: "8"}));
+        chat.mockResolvedValueOnce(page({messages: [message(9)], cursor: "9"}));
+        release(page({messages: [message(6)], cursor: "6"}));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.conversation(channel)).toMatchObject({loaded: true, loading: false, error: "", changeCursor: "8", messages: [message(9)]});
+        await Promise.all([first.sync, other.sync, current.sync]);
+    });
+
+    it.each(["channel", "direct"] as const)("skips a closed %s during the opening delay", async kind => {
+        const first = open({kind, id: "2"});
+        await vi.advanceTimersByTimeAsync(0);
+        first.close();
+        const middle = open({kind, id: "3"});
+        await vi.advanceTimersByTimeAsync(0);
+        middle.close();
+        const target = {kind, id: "4"};
+        const last = open(target);
+        await vi.advanceTimersByTimeAsync(999);
+        expect(store.conversation(target).loaded).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(store.conversation(target).loaded).toBe(true);
+        expect(requests()).toEqual([["2", "changes"], ["2", "history"], ["4", "changes"], ["4", "history"]]);
+        expect(store.conversation({kind, id: "3"})).toMatchObject({loaded: false, loading: false, error: ""});
+        await Promise.all([first.sync, middle.sync, last.sync]);
+    });
+
+    it("reuses a direct history request on return without loading the abandoned dialog", async () => {
+        let release!: (value: ChatPageDTO) => void;
+        chat.mockResolvedValueOnce(page({cursor: "5"}));
+        chat.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+        const first = open(direct);
+        await vi.advanceTimersByTimeAsync(0);
+        first.close();
+        const other = open({kind: "direct", id: "3"});
+        other.close();
+        const current = open(direct);
+        release(page({messages: [message(6)], cursor: "6"}));
+        await vi.advanceTimersByTimeAsync(1000);
+        await Promise.all([first.sync, other.sync, current.sync]);
+        expect(requests()).toEqual([["2", "changes"], ["2", "history"]]);
+        expect(store.conversation(direct)).toMatchObject({loaded: true, loading: false, error: "", messages: [message(6)]});
+    });
+
+    it("keeps a direct opening when a second panel still watches it", async () => {
+        const first = open(channel);
+        await vi.advanceTimersByTimeAsync(0);
+        const next = open(direct);
+        const closeSecond = store.watch(direct);
+        next.close();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(store.conversation(direct).loaded).toBe(true);
+        closeSecond();
+        await Promise.all([first.sync, next.sync]);
     });
 });
 

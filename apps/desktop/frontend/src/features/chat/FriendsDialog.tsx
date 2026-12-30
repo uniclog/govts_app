@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
-import {desktopAPI, type FriendsView, type RecentServer} from "@client/api";
+import {desktopAPI, type FriendsView, type FriendsServerChoice} from "@client/api";
 import {Icon} from "../../components/Icon";
 import {errorText} from "../../locales";
 import {useLocale} from "@client/locale";
@@ -13,36 +13,54 @@ function problemText(problem: string | undefined, online: boolean, m: ReturnType
     return online ? "" : problem === "no_account" ? m.friends.noAccount : problem === "banned" ? m.friends.banned : m.friends.connecting;
 }
 
-const hostOf = (address: string) => address.replace(/:\d+$/, "");
+type PickerProps = {
+    view: FriendsView;
+    onChanged: () => Promise<void>;
+    onError: (error: string) => void;
+    onBusy?: (busy: boolean) => void;
+};
 
-function useRecentServers() {
-    const [servers, setServers] = useState<RecentServer[]>();
+function ServerButtons({view, onChanged, onError, onBusy}: PickerProps) {
+    const {m} = useLocale();
+    const [servers, setServers] = useState<FriendsServerChoice[]>();
+    const [busy, setBusy] = useState("");
     useEffect(() => {
         let active = true;
-        void desktopAPI.recentServers().then((list) => { if (active) setServers(list ?? []); }).catch(() => undefined);
+        void desktopAPI.friendsServers().then((list) => {
+            if (active) setServers(list);
+        }).catch((e) => {
+            if (active) onError(errorText(e, m));
+        });
         return () => { active = false; };
-    }, []);
-    return servers;
-}
-// The network has its own port of a server, so the history finds it by the host,
-// unless there are several servers on it.
-function recentOf(servers: RecentServer[] | undefined, address: string) {
-    const same = servers?.filter((server) => hostOf(server.address) === hostOf(address)) ?? [];
-    return same.length === 1 ? same[0] : undefined;
-}
+    }, [m, onError]);
 
-// Servers of the history that can keep the user's messages.
-function ServerButtons({view, onChanged, onError}: {view: FriendsView; onChanged: () => Promise<void>; onError: (error: string) => void}) {
-    const {m} = useLocale();
-    const servers = useRecentServers();
-    const [busy, setBusy] = useState("");
-    const used = new Set(view.servers.filter((server) => server.chosen).map((server) => recentOf(servers, server.address)));
-    const free = servers?.filter((server) => !used.has(server));
-    if (free && !free.length) return <p>{m.friends.noServers}</p>;
-    return <div className="friend-servers">{free?.map((server) => <button key={server.address} type="button" className="friend-server" disabled={!!busy} onClick={async () => {
-        setBusy(server.address); onError("");
-        try { await desktopAPI.friendsAddServer(server.address); await onChanged(); } catch (e) { onError(errorText(e, m)); } finally { setBusy(""); }
-    }}><Icon name="server"/><span><strong>{server.alias || server.address}</strong>{busy === server.address ? <small role="status">{m.friends.registering}</small> : server.alias && <small>{server.address}</small>}</span></button>)}</div>;
+    const used = new Set(view.servers.filter((server) => server.chosen).map((server) => server.server.split("#")[1]));
+    const free = servers?.filter((server) => !used.has(server.server.split("#")[1]));
+    if (!free) return null;
+    if (!free.length) return <p>{m.friends.noServers}</p>;
+
+    const choose = async (address: string) => {
+        setBusy(address);
+        onBusy?.(true);
+        onError("");
+        try {
+            await desktopAPI.friendsAddServer(address);
+            await onChanged();
+        } catch (e) {
+            onError(errorText(e, m));
+        } finally {
+            setBusy("");
+            onBusy?.(false);
+        }
+    };
+    return <div className="friend-servers">
+        {free.map((server) => <button key={server.address} type="button" className="friend-server" disabled={!!busy}
+            onClick={() => void choose(server.address)}>
+            <Icon name="server"/><span><strong>{server.alias || server.address}</strong>
+                {busy === server.address ? <small role="status">{m.friends.registering}</small> : server.alias && <small>{server.address}</small>}
+            </span>
+        </button>)}
+    </div>;
 }
 
 export function ServerChoice({view, onChanged}: {view: FriendsView; onChanged: () => Promise<void>}) {
@@ -53,14 +71,77 @@ export function ServerChoice({view, onChanged}: {view: FriendsView; onChanged: (
         <ServerButtons view={view} onChanged={onChanged} onError={setError}/></div>;
 }
 
-export function FriendsDialog({friends, view, onClose}: {friends: Friends; view: FriendsView; onClose: () => void}) {
+function RegistrationServers({view, onChanged}: {view: FriendsView; onChanged: () => Promise<void>}) {
+    const {m} = useLocale();
+    const [adding, setAdding] = useState(false);
+    const [removing, setRemoving] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const chosen = view.servers.filter((server) => server.chosen);
+    const showPicker = !chosen.length || adding;
+    const target = chosen.find((server) => server.server === removing);
+
+    const reset = () => {
+        setAdding(false);
+        setRemoving("");
+        setError("");
+    };
+    const unlink = async () => {
+        setBusy(true);
+        setError("");
+        try {
+            await desktopAPI.friendsRemoveServer(removing);
+            await onChanged();
+            reset();
+        } catch (e) {
+            setError(errorText(e, m));
+        } finally {
+            setBusy(false);
+        }
+    };
+    return <section>
+        {chosen.map((server, index) => {
+            const title = server.name || server.address;
+            const role = index === 0 ? m.friends.main : m.friends.spare;
+            return <div key={server.server} className="friend-server">
+                <Icon name="server"/><span><strong title={server.address}>{title}</strong>
+                    <small>{role}{server.online
+                        ? server.mailbox ? "" : ` · ${m.friends.noMailbox}`
+                        : ` · ${problemText(server.problem, server.online, m)}`}</small>
+                </span>
+                <button type="button" className="friend-button" disabled={busy}
+                    aria-label={`${m.friends.removeServer}: ${title}`} onClick={() => {
+                        reset();
+                        setRemoving(server.server);
+                    }}>{m.friends.removeServer}</button>
+            </div>;
+        })}
+        {error && <p className="friend-error" role="alert">{error}</p>}
+        {removing && target && <div className="friend-notice">
+            <strong>{target.name || target.address}</strong>
+            <p>{chosen.length === 1 ? m.friends.unlinkLast : m.friends.unlinkHint}</p>
+            <div className="friend-line">
+                <button type="button" className="friend-button is-danger" disabled={busy} onClick={() => void unlink()}>{m.friends.removeServer}</button>
+                <button type="button" className="friend-button" disabled={busy} onClick={reset}>{m.friends.cancel}</button>
+            </div>
+        </div>}
+        {showPicker ? <>
+            <p>{m.friends.chooseHint}</p>
+            <ServerButtons view={view} onBusy={setBusy} onError={setError}
+                onChanged={async () => {await onChanged(); reset();}}/>
+            {chosen.length > 0 && <button type="button" className="friend-button" disabled={busy} onClick={reset}>{m.friends.cancel}</button>}
+        </> : desktopAPI.friendsMultipleServers && !removing && chosen.length < maxServers && <button className="friend-button" type="button"
+            onClick={() => {reset(); setAdding(true);}}>{m.friends.addServer}</button>}
+    </section>;
+}
+
+export function FriendsDialog({friends, view, serversOnly, onClose}: {friends: Friends; view: FriendsView; serversOnly: boolean; onClose: () => void}) {
     const {m, htmlLang} = useLocale();
     const dialog = useRef<HTMLDialogElement>(null);
     const [error, setError] = useState("");
     const [copied, setCopied] = useState(false);
     const [contact, setContact] = useState("");
     const [name, setName] = useState("");
-    const [adding, setAdding] = useState(!view.servers.some((server) => server.chosen));
     const [password, setPassword] = useState("");
     const [replace, setReplace] = useState(false);
     const [saved, setSaved] = useState(0);
@@ -75,16 +156,12 @@ export function FriendsDialog({friends, view, onClose}: {friends: Friends; view:
         setError("");
         try { await operation(); await friends.reload(); friends.store?.changed(); return true; } catch (e) { setError(errorText(e, m)); return false; }
     };
-    const recent = useRecentServers();
-    const chosen = view.servers.filter((server) => server.chosen).map((server) => {
-        const known = recentOf(recent, server.address);
-        return {...server, title: server.name || known?.alias || known?.address || server.address};
-    });
     const blocked = friends.store?.dialogs.filter((d) => d.state === "blocked") ?? [];
     const backupAt = Math.max(saved, view.backupMs);
     return createPortal(<dialog ref={dialog} className="screen-share-dialog friends-dialog" aria-labelledby="friends-dialog-title" onClose={onClose}
         onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-        <header><h2 id="friends-dialog-title">{m.friends.manage}</h2><button type="button" className="friend-tool" aria-label={m.friends.close} title={m.friends.close} onClick={() => dialog.current?.close()}><Icon name="close"/></button></header>
+        <header><h2 id="friends-dialog-title">{serversOnly ? m.friends.choose : m.friends.manage}</h2><button type="button" className="friend-tool" aria-label={m.friends.close} title={m.friends.close} onClick={() => dialog.current?.close()}><Icon name="close"/></button></header>
+        {serversOnly ? <RegistrationServers view={view} onChanged={friends.reload}/> : <>
         {error && <p className="friend-error" role="alert">{error}</p>}
         <section><h3>{m.friends.add}</h3>
             <form className="friend-form" onSubmit={(event) => {
@@ -100,14 +177,6 @@ export function FriendsDialog({friends, view, onClose}: {friends: Friends; view:
         <section><h3>{m.friends.myContact}</h3><p>{m.friends.myContactHint}</p>
             <div className="friend-line"><code>{view.contact}</code><button className="friend-button" type="button" onClick={() => void navigator.clipboard.writeText(view.contact).then(() => setCopied(true)).catch(() => setError(m.chat.copyFailed))}><Icon name={copied ? "check" : "copy"}/>{copied ? m.friends.copied : m.friends.copy}</button></div>
         </section>
-        <section><h3>{m.friends.servers}</h3>
-            {chosen.map((server, index) => <div key={server.server} className="friend-server"><Icon name="server"/><span><strong>{server.title}</strong>
-                <small>{index === 0 ? m.friends.main : m.friends.spare}{server.online ? "" : ` · ${problemText(server.problem, server.online, m)}`}</small></span>
-                {chosen.length > 1 && <button type="button" className="friend-tool" title={m.friends.removeServer} aria-label={`${m.friends.removeServer}: ${server.title}`} onClick={() => void run(() => desktopAPI.friendsRemoveServer(server.server))}><Icon name="close"/></button>}</div>)}
-            {adding ? <ServerButtons view={view} onError={setError} onChanged={async () => { setAdding(false); await friends.reload(); }}/>
-                // Only the web gateway names a server: its own, the only one to register on.
-                : chosen.length < maxServers && !chosen.some((server) => server.name) && <button className="friend-button" type="button" onClick={() => setAdding(true)}>{m.friends.addServer}</button>}
-        </section>
         <section><h3>{m.friends.backup}</h3><p>{restored ? m.friends.restored : backupAt ? m.friends.backupAt(new Date(backupAt).toLocaleString(htmlLang)) : m.friends.backupNone}</p>
             <div className="friend-line"><input type="password" autoComplete="new-password" value={password} placeholder={`${m.friends.backupPassword}. ${m.friends.passwordHint}`} aria-label={m.friends.backupPassword} onChange={(event) => setPassword(event.target.value)}/>
                 <button className="friend-button" type="button" disabled={restored || [...password].length < minPassword} onClick={() => void run(async () => { if (await desktopAPI.friendsBackup(password)) { setSaved(Date.now()); setPassword(""); } })}>{m.friends.backupMake}</button></div>
@@ -115,5 +184,6 @@ export function FriendsDialog({friends, view, onClose}: {friends: Friends; view:
                 <button className="friend-button" type="button" disabled={restored || !password} onClick={() => void run(async () => { if (await desktopAPI.friendsRestore(password, replace)) { setRestored(true); setPassword(""); } })}>{m.friends.restore}</button></div>
         </section>
         {blocked.length > 0 && <section><h3>{m.friends.blockedPeople}</h3>{blocked.map((d) => <div key={d.userId} className="friend-line"><strong>{d.displayName}</strong><button className="friend-button" type="button" onClick={() => void run(() => desktopAPI.friendsContact("unblock", d.userId))}>{m.friends.unblock}</button></div>)}</section>}
+        </>}
     </dialog>, document.body);
 }

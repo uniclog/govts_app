@@ -36,13 +36,10 @@ type Config struct {
 	// Event is told about every change after it is saved, from one goroutine.
 	Event func(Event)
 	Log   func(string)
-	// AllowLocal lets a mailbox have a private address, for tests.
-	AllowLocal bool
 
 	// Zero times mean the usual ones; tests make them shorter.
 	Pause  time.Duration // the shortest one between attempts to connect
 	Repeat time.Duration // when to send again a message without a receipt
-	Lost   time.Duration // when to replace a mailbox that does not answer
 }
 
 // EventKind tells what has changed.
@@ -75,7 +72,6 @@ type Client struct {
 	all    sync.WaitGroup
 
 	sending chan struct{} // wakes the queue
-	spare   chan struct{} // wakes the search for a mailbox
 	told    chan struct{} // wakes the events
 
 	mailMu   sync.Mutex // messages from several servers are handled in turn
@@ -87,14 +83,12 @@ type Client struct {
 	links    map[network.ID]*link
 	record   network.User
 	signed   network.Signed
-	former   []network.ID // mailboxes of the record that this device found on a server
 	replaced bool
 	events   []Event
-	accepted map[int64]*Conn          // the server connection that took a message
-	resting  map[network.ID]rest      // people whose messages wait after an error
-	busy     map[network.ID]bool      // people whose messages are being sent
-	limited  map[bool]time.Time       // until when the server takes no receipts or texts
-	avoided  map[network.ID]time.Time // servers that refused a mailbox
+	accepted map[int64]*Conn     // the server connection that took a message
+	resting  map[network.ID]rest // people whose messages wait after an error
+	busy     map[network.ID]bool // people whose messages are being sent
+	limited  map[bool]time.Time  // until when the server takes no receipts or texts
 }
 
 // Open opens the user's data and starts to connect.
@@ -108,7 +102,6 @@ func Open(config Config) (*Client, error) {
 	}
 	config.Pause = usual(config.Pause, time.Second)
 	config.Repeat = usual(config.Repeat, 24*time.Hour)
-	config.Lost = usual(config.Lost, 24*time.Hour)
 	if config.Log == nil {
 		config.Log = func(string) {}
 	}
@@ -118,9 +111,9 @@ func Open(config Config) (*Client, error) {
 	}
 	c := &Client{
 		config: config, keys: keys, store: store,
-		sending: make(chan struct{}, 1), spare: make(chan struct{}, 1), told: make(chan struct{}, 1),
+		sending: make(chan struct{}, 1), told: make(chan struct{}, 1),
 		servers: map[network.ID]server{}, visits: map[network.ID]chan struct{}{}, links: map[network.ID]*link{}, accepted: map[int64]*Conn{},
-		resting: map[network.ID]rest{}, busy: map[network.ID]bool{}, limited: map[bool]time.Time{}, avoided: map[network.ID]time.Time{},
+		resting: map[network.ID]rest{}, busy: map[network.ID]bool{}, limited: map[bool]time.Time{},
 	}
 	if err := c.load(); err != nil {
 		_ = store.close()
@@ -129,7 +122,6 @@ func Open(config Config) (*Client, error) {
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.all.Go(c.runEvents)
 	c.all.Go(c.runSender)
-	c.all.Go(c.runSpare)
 	c.reconcile()
 	return c, nil
 }
@@ -408,7 +400,7 @@ type State struct {
 	// Replaced means that the key works on another device and this one has
 	// stopped. TakeOver returns it here.
 	Replaced bool
-	// Mailboxes is how many servers keep the mail; one means no spare.
+	// Mailboxes counts the chosen servers that keep mail.
 	Mailboxes int
 	Servers   []ServerState
 }
@@ -418,10 +410,10 @@ func (c *Client) State() State {
 	defer c.mu.Unlock()
 	state := State{Online: c.homeConn() != nil, Replaced: c.replaced}
 	for _, s := range sortedServers(c.servers) {
-		if s.home == 0 && !s.mailbox {
+		if s.home == 0 {
 			continue
 		}
-		view := ServerState{Relay: s.Relay, Home: s.home > 0, Mailbox: s.mailbox}
+		view := ServerState{Relay: s.Relay, Home: true, Mailbox: s.mailbox}
 		if l := c.links[s.ID]; l != nil {
 			view.Online, view.Problem = l.conn != nil, l.problem
 		}
@@ -443,8 +435,10 @@ func (c *Client) AddServer(relay network.Relay) error {
 	return c.changeServers(func(servers map[network.ID]server) error {
 		s := servers[relay.ID]
 		moved := s.Addr != relay.Addr
+		newHome := s.home == 0
 		s.Relay = relay
-		if s.home == 0 {
+		if newHome {
+			s.retiring = false
 			homes := 0
 			for _, other := range servers {
 				if other.home > 0 {
@@ -459,8 +453,9 @@ func (c *Client) AddServer(relay network.Relay) error {
 		}
 		servers[relay.ID] = s
 		if l := c.links[relay.ID]; l != nil {
-			if moved && l.conn != nil {
-				l.conn.cancel(errors.New("the server has another address"))
+			if l.conn != nil && (moved || newHome) {
+				l.conn.cancel(errRegistrationChanged)
+				l.conn = nil
 			}
 			l.problem = "" // it is about the previous attempt
 			wake(l.woken)
@@ -469,19 +464,73 @@ func (c *Client) AddServer(relay network.Relay) error {
 	})
 }
 
-// RemoveServer leaves a server. Its mailbox is still checked for a while:
-// there may be messages from those who have not learnt the new address.
+// ErrRegister means the registration attempt failed.
+var ErrRegister = errors.New("registration failed")
+
+// Register waits for a new server to accept the account and, when there is
+// room for another mailbox, to confirm that it can store messages.
+func (c *Client) Register(ctx context.Context, relay network.Relay) error {
+	for _, s := range c.State().Servers {
+		if s.Relay.ID == relay.ID {
+			return c.AddServer(relay)
+		}
+	}
+	if err := c.AddServer(relay); err != nil {
+		return err
+	}
+	fail := func(err error) error { return errors.Join(err, c.RemoveServer(relay.ID)) }
+	check := time.NewTicker(50 * time.Millisecond)
+	defer check.Stop()
+	for {
+		state := c.State()
+		for _, s := range state.Servers {
+			switch {
+			case s.Relay.ID != relay.ID:
+			case s.Online && !s.Mailbox && state.Mailboxes < network.MaxUserMailbox:
+				return fail(ErrNoMailbox)
+			case s.Online:
+				return nil
+			case s.Problem == wire.CodeNoAccount || s.Problem == wire.CodeBanned:
+				return fail(fmt.Errorf("%w: %s", ErrRegister, s.Problem))
+			case s.Problem != "":
+				return fail(ErrRegister)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fail(ErrRegister)
+		case <-check.C:
+		}
+	}
+}
+
+// ErrNoMailbox means a selected server cannot store incoming messages.
+var ErrNoMailbox = errors.New("server cannot keep messages")
+
+// RemoveServer removes only the requested registration. When other servers
+// remain, the old mailbox can still deliver messages queued before removal.
 func (c *Client) RemoveServer(id network.ID) error {
 	err := c.changeServers(func(servers map[network.ID]server) error {
 		s, ok := servers[id]
 		if !ok || s.home == 0 {
 			return errors.New("the user is not attached to this server")
 		}
-		if s.attached() || s.mailbox {
-			s.until = max(s.until, time.Now().Add(network.TicketTTL).UnixMilli())
-		}
+		// An attachment can complete after the registration request times out.
+		// Keep the withdrawal pending even if its ticket has not arrived yet.
+		s.retiring = !s.mailbox
+		s.until = max(s.until, time.Now().Add(network.TicketTTL).UnixMilli())
 		s.home, s.mailbox = 0, false
 		servers[id] = s
+		for _, other := range servers {
+			if other.home > 0 {
+				return nil
+			}
+		}
+		// The last unlink also stops draining all previously selected servers.
+		for id, other := range servers {
+			other.retiring = true
+			servers[id] = other
+		}
 		return nil
 	})
 	if err != nil {
@@ -538,6 +587,13 @@ func (c *Client) stopReplaced() {
 func (c *Client) handleMail(conn *Conn, mail wire.Mail) {
 	c.mailMu.Lock()
 	defer c.mailMu.Unlock()
+	c.mu.Lock()
+	s, ok := c.servers[conn.Server.ID]
+	accept := ok && !s.retiring && !c.replaced && (s.home > 0 || s.until > time.Now().UnixMilli())
+	c.mu.Unlock()
+	if !accept {
+		return
+	}
 	message, err := network.Open(c.keys, mail.Ciphertext)
 	if err != nil {
 		c.config.Log(fmt.Sprintf("a message that cannot be read was deleted: %v", err))

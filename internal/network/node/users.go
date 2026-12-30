@@ -318,6 +318,13 @@ func (n *Node) command(s *session, frame wire.Frame) (answer any, kind string, e
 		return wire.Attached{Ticket: ticket}, "attached", err
 	case "detach":
 		return struct{}{}, "detached", n.changeUser(s.key, func(h *hosted) error { h.account = network.ID{}; return nil })
+	case "retire":
+		// Stop accepting new mail without deleting the pending messages.
+		// They can still be read if the user chooses this server again.
+		return struct{}{}, "retired", n.changeUser(s.key, func(h *hosted) error {
+			h.account, h.discovery, h.mailboxUntil = network.ID{}, network.ID{}, 0
+			return nil
+		})
 	case "servers":
 		n.mu.Lock()
 		servers := n.known.mailboxes(maxServersList, time.Now())

@@ -6,7 +6,7 @@ vars:
   # display name containing the application version.
   BINARY_NAME: Sonoryx
   FRONTEND_DIR: apps/desktop/frontend
-  WAILS_VERSION: v3.1.0
+  WAILS_VERSION: v3.2.0
   BUILD_TAGS: '{{.DESKTOP_TAGS | default ""}}'
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 

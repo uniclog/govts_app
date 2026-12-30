@@ -41,12 +41,28 @@ func OpenFriends(s *Service, config friends.Config, emit func(name string, data 
 
 func CloseFriends(s *Service) { s.friends.Close() }
 
+type FriendsServerChoice struct {
+	Address string `json:"address"`
+	Alias   string `json:"alias"`
+	Server  string `json:"server"`
+}
+
+// FriendsServers lists the voice servers with a known network address and
+// key. Different servers can share a host and use different ports.
+func (s *Service) FriendsServers() []FriendsServerChoice {
+	choices := []FriendsServerChoice{}
+	for _, entry := range s.sdk.Servers().List() {
+		if address, err := s.sdk.Servers().NetworkAddress(entry.Address); err == nil {
+			choices = append(choices, FriendsServerChoice{Address: entry.Address, Alias: entry.Alias, Server: address})
+		}
+	}
+	return choices
+}
+
 func (s *Service) Friends() FriendsDTO {
 	names := map[string]string{}
-	for _, entry := range s.sdk.Servers().List() {
-		if address, err := s.sdk.Servers().NetworkAddress(entry.Address); err == nil && entry.Alias != "" {
-			names[address] = entry.Alias
-		}
+	for _, entry := range s.FriendsServers() {
+		names[entry.Server] = entry.Alias
 	}
 	view := s.friends.View(names)
 	if s.settings != nil && view.Available {

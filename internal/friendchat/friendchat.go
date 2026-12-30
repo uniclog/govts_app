@@ -49,6 +49,7 @@ type Chat struct {
 	Event func(kind string)
 
 	mu          sync.Mutex
+	registerMu  sync.Mutex
 	client      *friends.Client
 	config      friends.Config
 	problem     error
@@ -174,6 +175,8 @@ func (s *Chat) View(names map[string]string) View {
 // Register makes a server keep the messages. A server that does not accept the
 // user is not added.
 func (s *Chat) Register(server string) error {
+	s.registerMu.Lock()
+	defer s.registerMu.Unlock()
 	client, err := s.Client()
 	if err != nil {
 		return err

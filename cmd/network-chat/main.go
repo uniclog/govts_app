@@ -49,7 +49,7 @@ func main() {
 	restore := flag.String("restore", "", "file made by /backup, to move here from another device")
 	backupPassword := flag.String("restore-password", "", "password of that file")
 	replace := flag.Bool("restore-replace", false, "let -restore replace another key in -data; the old files stay beside")
-	allowLocal := flag.Bool("allow-local", false, "for tests on one computer: let mailboxes have private addresses")
+	allowLocal := flag.Bool("allow-local", false, "for tests on one computer: let file servers have private addresses")
 	flag.Parse()
 	config := friends.Config{DataDir: *data, AllowLocal: *allowLocal, Logger: log.New(os.Stderr, "", log.Ltime)}
 	err := func() error {

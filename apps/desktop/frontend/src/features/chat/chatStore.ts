@@ -82,6 +82,9 @@ export class ChatStore {
     private lifecycle = new AbortController();
     private requestTail: Promise<unknown> = Promise.resolve();
     private lastRequestAt = 0;
+    // One initial watermark/history pair per second, independent of queued polling.
+    private openingTail: Promise<unknown> = Promise.resolve();
+    private lastOpeningAt = 0;
     private pausedUntil = 0;
     private nextSyncAt = 0;
     private scheduled = false;
@@ -176,8 +179,11 @@ export class ChatStore {
     // always watched. A read started during a visit that has since ended (paced in the queue or
     // in flight when the user moved on) is answered "only for members of the current channel":
     // it says nothing about that chat.
-    private left(target: ChatTarget, visit: number | undefined) {
-        return target.kind === "channel" && visit !== undefined && this.watched.get(keyOf(target))?.visit !== visit;
+    // A direct dialog can reuse an in-flight reply, but a closed dialog no longer needs a queued opening.
+    private left(target: ChatTarget, visit: number | undefined, queuedOpening = false) {
+        if (visit === undefined) return false;
+        const current = this.visitOf(target);
+        return target.kind === "channel" ? current !== visit : queuedOpening && current === undefined;
     }
     private visitOf(target: ChatTarget) { return this.watched.get(keyOf(target))?.visit; }
     // Dialogs stay on the five-second cycle; an announced change refreshes conversations only.
@@ -243,31 +249,32 @@ export class ChatStore {
     }
 
     // Reactions have their own lane, so a queue of background reads cannot delay them.
-    private async request(operation: string, target?: ChatTarget, extra: Partial<ChatRequestDTO> = {}): Promise<ChatPageDTO> {
+    private async request(operation: string, target?: ChatTarget, extra: Partial<ChatRequestDTO> = {}, opening?: Conversation): Promise<ChatPageDTO> {
         // A pin is a user action like a reaction and shares its lane.
         const reaction = operation === "react" || operation === "pin", userAction = reaction || operation === "send";
         const epoch = this.epoch, signal = this.lifecycle.signal;
         // A channel read waiting its turn is dropped once the user leaves the channel.
         const read = operation === "history" || operation === "changes" || operation === "pins";
         const visit = target ? this.visitOf(target) : undefined;
+        let queuedOpening = !!opening;
         const check = () => {
-            if (this.disposed || !this.connected || epoch !== this.epoch || signal.aborted || (read && target && this.left(target, visit))) throw new Error(errorCode("chat-session-ended"));
+            if (this.disposed || !this.connected || epoch !== this.epoch || signal.aborted || (read && target && this.left(target, visit, queuedOpening))) throw new Error(errorCode("chat-session-ended"));
         };
-        const run = async () => {
+        const checkBeforeSend = () => {
             check();
             // The pause answers the read limit; messages and reactions have their own budgets.
             if (!userAction && Date.now() < this.pausedUntil) throw new Error(errorCode("chat-rate-limit"));
-            const delay = this.local ? 0 : Math.max(0, (reaction ? this.lastReactionAt : this.lastRequestAt) + 1000 - Date.now());
-            if (delay) await new Promise<void>((resolve, reject) => {
-                const aborted = () => { window.clearTimeout(timer); reject(new Error(errorCode("chat-session-ended"))); };
-                const timer = window.setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, delay);
-                signal.addEventListener("abort", aborted, {once: true});
-            });
-            check();
+        };
+        const send = async (op: string, params: Partial<ChatRequestDTO>) => {
+            checkBeforeSend();
+            if (queuedOpening) {
+                this.lastOpeningAt = Date.now();
+                queuedOpening = false;
+            }
             if (reaction) this.lastReactionAt = Date.now(); else this.lastRequestAt = Date.now();
             let page: ChatPageDTO;
             try {
-                page = await desktopAPI.chat({context: this.context, operation, kind: target?.kind ?? "", targetId: target?.id ?? "0", cursor: "0", forward: false, clientId: "", text: "", ...extra});
+                page = await desktopAPI.chat({context: this.context, operation: op, kind: target?.kind ?? "", targetId: target?.id ?? "0", cursor: "0", forward: false, clientId: "", text: "", ...params});
                 check();
             } catch (e) {
                 if (/лимит запросов чата/i.test(chatError(e))) this.pausedUntil = Date.now() + 60000;
@@ -276,8 +283,27 @@ export class ChatStore {
             if (page.userId !== this.userId) throw new Error(errorCode("chat-account-changed"));
             return page;
         };
-        const result = (reaction ? this.reactionTail : this.requestTail).then(run, run);
-        if (reaction) this.reactionTail = result.catch(() => undefined);
+        const run = async () => {
+            checkBeforeSend();
+            const last = opening ? this.lastOpeningAt : reaction ? this.lastReactionAt : this.lastRequestAt;
+            const delay = this.local ? 0 : Math.max(0, last + 1000 - Date.now());
+            if (delay) await new Promise<void>((resolve, reject) => {
+                const aborted = () => { window.clearTimeout(timer); reject(new Error(errorCode("chat-session-ended"))); };
+                const timer = window.setTimeout(() => { signal.removeEventListener("abort", aborted); resolve(); }, delay);
+                signal.addEventListener("abort", aborted, {once: true});
+            });
+            if (opening) {
+                // Keep the pair together. The watermark must precede history
+                // so a concurrent edit is seen without replaying the old log.
+                const watermark = await send("changes", {forward: true});
+                opening.changeCursor = watermark.cursor;
+            }
+            return send(operation, extra);
+        };
+        const tail = opening ? this.openingTail : reaction ? this.reactionTail : this.requestTail;
+        const result = tail.then(run, run);
+        if (opening) this.openingTail = result.catch(() => undefined);
+        else if (reaction) this.reactionTail = result.catch(() => undefined);
         else this.requestTail = result.catch(() => undefined);
         return result;
     }
@@ -335,16 +361,10 @@ export class ChatStore {
         if (!quiet) {c.loading = true; this.notify();}
         try {
             if (!c.loaded || older) {
-                if (!c.loaded) {
-                    // Capture changes before the history snapshot, so first open neither
-                    // replays the entire deletion log nor misses a concurrent deletion.
-                    const watermark = await this.request("changes", target, {forward: true});
-                    c.changeCursor = watermark.cursor;
-                }
                 let cursor = older ? c.messages[0]?.id ?? "0" : "0";
                 for (let i = 0; i < (older ? 2 : 1); i++) {
                     if (epoch !== this.epoch) break;
-                    const page = await this.request("history", target, {cursor});
+                    const page = await this.request("history", target, {cursor}, c.loaded ? undefined : c);
                     this.merge(c, page, true, older);
                     c.hasOlder = page.hasMore;
                     if (!c.loaded) c.cursor = (page.messages ?? []).reduce((id, m) => maxID(id, m.id), c.cursor);
@@ -360,8 +380,7 @@ export class ChatStore {
             }
             c.error = "";
         } catch (e) {
-            // An unloaded channel left mid-load reloads on the next visit; an error now would greet it.
-            if (!this.disposed && epoch === this.epoch && !this.left(target, visit)) {
+            if (!this.disposed && epoch === this.epoch && !this.left(target, visit, !c.loaded)) {
                 if (!background || !c.loaded) c.error = chatError(e);
                 else this.invalidate();
             }
@@ -369,6 +388,10 @@ export class ChatStore {
         finally {
             c.loading = false; this.busy.delete(key);
             if (!quiet || before !== visibleState(c)) this.notify();
+        }
+        // A return during the old visit's request hit the busy guard. Retry now, even if a poll already ran.
+        if (!c.loaded && this.left(target, visit) && this.watched.has(key)) {
+            await this.sync(target, false, true);
         }
     }
 
@@ -594,11 +617,17 @@ export class ChatStore {
         for (let page = 0; page < 50 && this.pinsSupported && epoch === this.epoch; page++) {
             const offset = c.pinned.slice(0, count).findIndex((id) => !this.pinnedMessage(target, id));
             if (offset < 0) break;
+            const expected = c.pinned[offset];
             try {
                 const result = await this.request("pins", target, {cursor: String(offset)});
                 this.rememberPinned(result.messages);
                 found = found || !!result.messages?.length;
-                if (!result.messages?.length) break;
+                if (!result.messages?.some((m) => m.id === expected && !m.deleted)) {
+                    // Someone changed the list while the page was in flight.
+                    this.pinsStale.add(keyOf(target));
+                    this.invalidate();
+                    break;
+                }
             } catch (e) {this.pinsFailed(e); break;}
         }
         if (found) this.notifyContent();
@@ -614,7 +643,11 @@ export class ChatStore {
         c.pinned = add ? [id, ...before] : before.filter((entry) => entry !== id);
         this.notify();
         try {
-            this.merge(c, await this.request("pin", target, {cursor: id, forward: add}));
+            const page = await this.request("pin", target, {cursor: id, forward: add});
+            // A pin reply is a revision, not a history page. An old pin must
+            // never move the first loaded ID used to fetch the previous page.
+            this.rememberPinned(page.messages);
+            this.merge(c, page, false, false, true);
             c.error = "";
         } catch (e) {
             if (!this.disposed) {c.pinned = before; if (!this.pinsFailed(e)) c.error = chatError(e);}

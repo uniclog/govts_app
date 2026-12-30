@@ -68,7 +68,7 @@ func (h *handler) friendRoutes(mux *http.ServeMux) {
 var friendErrors = []error{
 	friendchat.ErrUnavailable, friendchat.ErrOtherIdentity, session.ErrFriendUpload,
 	friends.ErrOwnContact, friends.ErrNoContact, friends.ErrBlocked, friends.ErrNoMessage, friends.ErrOffline, friends.ErrClientIDConflict,
-	friends.ErrNotReady, friends.ErrNoFile, friends.ErrWrongPassword, friends.ErrDamagedBackup, friends.ErrShortPassword, friends.ErrRegister,
+	friends.ErrNotReady, friends.ErrNoFile, friends.ErrWrongPassword, friends.ErrDamagedBackup, friends.ErrShortPassword, friends.ErrRegister, friends.ErrNoMailbox,
 }
 
 func friendsFail(w http.ResponseWriter, err error) {

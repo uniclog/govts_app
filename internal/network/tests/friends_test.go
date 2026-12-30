@@ -248,6 +248,126 @@ func TestMoveToAnotherServer(t *testing.T) {
 	waitFor(t, usual, "a message without the old server", func() bool { return a.status(id) == client.Delivered })
 }
 
+func TestManualRegistration(t *testing.T) {
+	home := newServer(t, 1, nil)
+	next := newServer(t, 2, nil)
+	refused := newServer(t, 3, func(c *node.Config) {
+		c.Account = func(context.Context, network.ID) (bool, bool, error) { return false, false, nil }
+	})
+	p := openPerson(t, 11, filepath.Join(t.TempDir(), "friends.db"), nil)
+	must(t, p.Register(t.Context(), home.relay))
+	contact := p.ID()
+	friend := personID(t, 12)
+	must(t, p.AddContact(friend, "Bob"))
+	p.Send(friend, "hello")
+
+	must(t, p.RemoveServer(home.relay.ID))
+	if state := p.State(); state.Online || len(state.Servers) != 0 {
+		t.Fatalf("still registered: %+v", state)
+	}
+	if err := p.Register(t.Context(), refused.relay); !errors.Is(err, client.ErrRegister) {
+		t.Fatalf("rejected registration: %v", err)
+	}
+	if state := p.State(); state.Online || len(state.Servers) != 0 {
+		t.Fatalf("a server was selected without consent: %+v", state)
+	}
+	must(t, p.Register(t.Context(), next.relay))
+	if state := p.State(); !state.Online || len(state.Servers) != 1 || state.Servers[0].Relay != next.relay {
+		t.Fatalf("unexpected registrations: %+v", state)
+	}
+	history, err := p.History(friend, 0, 10)
+	must(t, err)
+	if p.ID() != contact || len(history) != 1 || history[0].Text != "hello" {
+		t.Fatal("the contact or history changed")
+	}
+}
+
+func TestChooseSpareMailbox(t *testing.T) {
+	home := newServer(t, 1, white())
+	unselected := newServer(t, 2, white(home))
+	spare := newServer(t, 3, white(home))
+	waitFor(t, usual, "servers are available", func() bool {
+		return len(home.node.Load().Peers()) >= 2
+	})
+	path := filepath.Join(t.TempDir(), "friends.db")
+	p := openPerson(t, 11, path, nil)
+	must(t, p.AddServer(home.relay))
+	waitFor(t, usual, "home registration", p.Online)
+	must(t, p.AddServer(spare.relay))
+	waitFor(t, usual, "chosen spare", func() bool {
+		return slices.Equal(p.Mailboxes(), []network.ID{home.relay.ID, spare.relay.ID})
+	})
+	spare.stop()
+	must(t, p.RemoveServer(spare.relay.ID))
+	p.Close()
+	p = openPerson(t, 11, path, nil)
+	waitFor(t, usual, "home after restart", p.Online)
+	if state := p.State(); len(state.Servers) != 1 || state.Servers[0].ID != home.relay.ID || state.Mailboxes != 1 {
+		t.Fatalf("unexpected registrations: %+v", state)
+	}
+	if users, err := unselected.node.Load().Users(); err != nil || len(users) != 0 {
+		t.Fatalf("unexpected registrations: %+v, %v", users, err)
+	}
+}
+
+func TestRegisterRequiresMailbox(t *testing.T) {
+	next := newServer(t, 1, func(c *node.Config) { c.Mailbox = false })
+	p := openPerson(t, 11, filepath.Join(t.TempDir(), "friends.db"), nil)
+	if err := p.Register(t.Context(), next.relay); !errors.Is(err, client.ErrNoMailbox) {
+		t.Fatalf("registration without a mailbox: %v", err)
+	}
+	if state := p.State(); state.Online || len(state.Servers) != 0 {
+		t.Fatalf("unexpected registrations: %+v", state)
+	}
+}
+
+func TestRegisterTimeoutRollsBackAttachment(t *testing.T) {
+	home := newServer(t, 1, nil)
+	var checked atomic.Bool
+	next := newServer(t, 2, func(c *node.Config) {
+		c.Account = func(context.Context, network.ID) (bool, bool, error) {
+			time.Sleep(500 * time.Millisecond)
+			checked.Store(true)
+			return true, false, nil
+		}
+	})
+	p := openPerson(t, 11, filepath.Join(t.TempDir(), "friends.db"), nil)
+	must(t, p.Register(t.Context(), home.relay))
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	if err := p.Register(ctx, next.relay); !errors.Is(err, client.ErrRegister) {
+		t.Fatalf("registration timeout: %v", err)
+	}
+	if state := p.State(); !state.Online || len(state.Servers) != 1 || state.Servers[0].Relay != home.relay {
+		t.Fatalf("unexpected registrations: %+v", state)
+	}
+	waitFor(t, usual, "late attachment withdrawn", func() bool {
+		users, err := next.node.Load().Users()
+		return checked.Load() && err == nil && len(users) == 0
+	})
+}
+
+func TestUnlinkLastServerStopsMail(t *testing.T) {
+	home := newServer(t, 1, nil)
+	a, b := newPerson(t, 11, home), newPerson(t, 12, home)
+	waitFor(t, usual, "registered", func() bool { return a.Online() && b.Online() })
+	first := a.Send(b.id, "before")
+	waitFor(t, usual, "delivery", func() bool { return a.status(first) == client.Delivered })
+	must(t, b.RemoveServer(home.relay.ID))
+	waitFor(t, usual, "withdrawn", func() bool {
+		users, err := home.node.Load().Users()
+		return err == nil && len(users) == 1 && users[0].Key == a.id
+	})
+	if state := b.State(); state.Online || state.Mailboxes != 0 || len(state.Servers) != 0 {
+		t.Fatalf("registration still active: %+v", state)
+	}
+	a.Send(b.id, "after")
+	time.Sleep(300 * time.Millisecond)
+	if !slices.Equal(b.got(), []string{"before"}) {
+		t.Fatalf("messages after unlink: %v", b.got())
+	}
+}
+
 func TestTwoDiscoveryServers(t *testing.T) {
 	r1 := newServer(t, 1, white())
 	r2, r3 := newServer(t, 2, white(r1)), newServer(t, 3, white(r1))
@@ -268,25 +388,6 @@ func TestTwoDiscoveryServers(t *testing.T) {
 	id = a.Send(b.id, "later")
 	r2.start()
 	waitFor(t, usual, "the first server is back", func() bool { return a.status(id) == client.Delivered })
-}
-
-// TestLostMailboxIsReplaced stops the spare mailbox for good.
-func TestLostMailboxIsReplaced(t *testing.T) {
-	r1 := newServer(t, 1, white())
-	servers := map[network.ID]*server{r1.relay.ID: r1}
-	for i := range 3 {
-		s := newServer(t, byte(i+2), white(r1))
-		servers[s.relay.ID] = s
-	}
-	b := openPerson(t, 12, filepath.Join(t.TempDir(), "friends.db"), func(c *client.Config) { c.Lost = 300 * time.Millisecond })
-	must(t, b.AddServer(r1.relay))
-	waitFor(t, usual, "two mailboxes", func() bool { return len(b.Mailboxes()) == 2 })
-	lost := b.Mailboxes()[1]
-	servers[lost].stop()
-	waitFor(t, 25*time.Second, "another mailbox", func() bool {
-		now := b.Mailboxes()
-		return len(now) == 2 && !slices.Contains(now, lost)
-	})
 }
 
 // TestRestoredCopy moves the key to a new device. The old one stops and must

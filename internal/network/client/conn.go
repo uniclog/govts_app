@@ -264,6 +264,21 @@ func (c *Conn) Detach(ctx context.Context) error {
 	return err
 }
 
+func (c *Conn) retire(ctx context.Context) error {
+	_, err := request[struct{}](ctx, c, "retire", struct{}{}, "retired")
+	if IsCode(err, "unsupported") {
+		// Older nodes only support detach. mailbox_close would delete queued mail.
+		if !c.Server.Has(network.RoleDiscovery) {
+			return nil
+		}
+		err = c.Detach(ctx)
+		if IsCode(err, wire.CodeNotAttached) {
+			return nil
+		}
+	}
+	return err
+}
+
 // Servers returns other servers that can keep the user's mail.
 func (c *Conn) Servers(ctx context.Context) ([]network.Server, error) {
 	list, err := request[wire.ServersList](ctx, c, "servers", struct{}{}, "servers_list")

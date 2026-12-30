@@ -237,7 +237,9 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     }, [active]);
     useEffect(() => {
         if (!active || !connected || !visible) return;
-        return store.watch(target);
+        const unwatch = store.watch(target);
+        if (!store.conversation(target).loaded) void store.sync(target, false, true);
+        return unwatch;
     }, [store, target.kind, target.id, active, connected, visible]);
     useLayoutEffect(() => {
         if (!active || !history.current) return;
@@ -268,10 +270,12 @@ export function ChatPanel({store, target, title, active, connected, online, loca
     const revealMessage = useCallback(async (id: string) => {
         setMessageError("");
         revealing.current = id;
+        const wasAtBottom = atBottom.current;
         atBottom.current = false;
         const shown = await store.reveal(target, id);
         if (!shown) {
             revealing.current = null;
+            atBottom.current = wasAtBottom;
             const c = store.conversation(target);
             if (!c.loading && !c.error) setMessageError(pinUnavailable);
         }

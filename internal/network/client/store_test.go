@@ -321,6 +321,41 @@ func TestBackup(t *testing.T) {
 	}
 }
 
+func TestUpgradeRetiresOnlyAutomaticMailboxes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "friends.db")
+	owner := testKeys(t, 1).ID()
+	db, err := openStore(path, owner)
+	must(t, err)
+	home, auto, former := testKeys(t, 2).ID(), testKeys(t, 3).ID(), testKeys(t, 4).ID()
+	until := time.Now().Add(time.Hour).UnixMilli()
+	for _, entry := range []server{
+		{Relay: network.Relay{ID: home}, home: 1, mailbox: true, until: until},
+		{Relay: network.Relay{ID: auto}, mailbox: true, until: until},
+		{Relay: network.Relay{ID: former}, until: until},
+	} {
+		must(t, saveServer(db.db, entry))
+	}
+	_, err = db.db.Exec("ALTER TABLE servers DROP COLUMN retiring")
+	must(t, err)
+	_, err = db.db.Exec("PRAGMA user_version=3")
+	must(t, err)
+	must(t, db.close())
+
+	db, err = openStore(path, owner)
+	must(t, err)
+	defer db.close()
+	entries, err := db.servers()
+	must(t, err)
+	list := map[network.ID]server{}
+	for _, entry := range entries {
+		list[entry.ID] = entry
+	}
+	if !list[home].mailbox || list[home].retiring || list[auto].mailbox || !list[auto].retiring ||
+		list[former].retiring || list[former].until != until {
+		t.Fatalf("unexpected migration: %+v", entries)
+	}
+}
+
 func TestUpgradePreservesMessagesAndPendingSends(t *testing.T) {
 	for _, version := range []int{1, 2} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
@@ -333,7 +368,7 @@ func TestUpgradePreservesMessagesAndPendingSends(t *testing.T) {
 			original, err := db.addText(bob, "preserve", nil, now)
 			must(t, err)
 			// Recreate the previous schema around a real queued message.
-			ddl := []string{"DROP INDEX messages_client", "DROP INDEX messages_read", "DROP INDEX messages_number", "ALTER TABLE messages DROP COLUMN client_id"}
+			ddl := []string{"ALTER TABLE servers DROP COLUMN retiring", "DROP INDEX messages_client", "DROP INDEX messages_read", "DROP INDEX messages_number", "ALTER TABLE messages DROP COLUMN client_id"}
 			if version == 1 {
 				ddl = append(ddl, "DROP TABLE reactions", "DROP INDEX messages_time", "CREATE INDEX messages_time ON messages(peer,time,number) WHERE deleted=0", "ALTER TABLE messages DROP COLUMN files")
 			}
