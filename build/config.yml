@@ -25,11 +25,11 @@ dev_mode:
       - "*.go"
     git_ignore: true
   executes:
-    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 task frontend:dev
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task frontend:dev
       type: background
-    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 task build:dev
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task build:dev
       type: blocking
-    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 task run:dev
+    - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 task run:dev
       type: primary
 
 fileAssociations: []

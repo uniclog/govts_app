@@ -4,7 +4,7 @@ npm run build-all
 
 npm run deploy-all
 
-go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 build
+go run github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0 build
 
 
 ssh -L 9100:127.0.0.1:19100 user@server
