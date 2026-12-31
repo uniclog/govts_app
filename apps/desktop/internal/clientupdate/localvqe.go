@@ -74,7 +74,30 @@ func (m *LocalVQE) restore() error {
 	if err != nil {
 		return err
 	}
-	return localvqe.Load(filepath.Join(m.directory, updatemanifest.LocalVQE), manifest.Digest)
+	if err := localvqe.Load(filepath.Join(m.directory, updatemanifest.LocalVQE), manifest.Digest); err != nil {
+		return err
+	}
+	m.removeOther()
+	return nil
+}
+
+// removeOther deletes the modules of other client versions. A module still
+// loaded by another client stays until a later start.
+func (m *LocalVQE) removeOther() {
+	modules := filepath.Dir(m.directory)
+	entries, err := os.ReadDir(modules)
+	if err != nil {
+		log.Printf("LocalVQE cleanup: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		if _, err := appversion.Parse(entry.Name()); err != nil || !entry.IsDir() || entry.Name() == m.version {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(modules, entry.Name())); err != nil {
+			log.Printf("LocalVQE cleanup: %v", err)
+		}
+	}
 }
 
 func (m *LocalVQE) Download(ctx context.Context, progress func(int64, int64)) error {
