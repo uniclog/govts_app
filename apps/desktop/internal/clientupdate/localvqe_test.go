@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"uniclog.io/sonoryx/internal/updatemanifest"
@@ -84,6 +85,25 @@ func TestLocalVQEPackage(t *testing.T) {
 				t.Fatal("accepted a cached signature for a different version")
 			}
 		})
+	}
+}
+
+func TestLocalVQERemovesOtherVersions(t *testing.T) {
+	modules := t.TempDir()
+	for _, name := range []string{"0.22.0", "0.22.1", "0.23.0", "other"} {
+		if err := os.Mkdir(filepath.Join(modules, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(modules, name, updatemanifest.LocalVQE), []byte("dll"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &LocalVQE{directory: filepath.Join(modules, "0.22.1"), version: "0.22.1"}
+	m.removeOther()
+	left, err := filepath.Glob(filepath.Join(modules, "*", updatemanifest.LocalVQE))
+	want := []string{filepath.Join(modules, "0.22.1", updatemanifest.LocalVQE), filepath.Join(modules, "other", updatemanifest.LocalVQE)}
+	if err != nil || !slices.Equal(left, want) {
+		t.Fatalf("left %v, %v; want %v", left, err, want)
 	}
 }
 
