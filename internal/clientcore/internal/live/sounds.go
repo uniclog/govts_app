@@ -94,6 +94,14 @@ func (p soundPack) gap(base int) int {
 
 func (p soundPack) notes(kind NotificationSoundKind) []cueNote {
 	switch kind {
+	case NotificationCallIncoming:
+		return []cueNote{{1.25, p.ms(95), 1, p.gap(42)}, {1.5, p.ms(105), 1, p.gap(85)}, {1.25, p.ms(95), 0.9, p.gap(42)}, {1.5, p.ms(105), 0.9, 0}}
+	case NotificationCallRinging:
+		return []cueNote{{1, p.ms(165), 0.8, p.gap(90)}, {1, p.ms(165), 0.8, 0}}
+	case NotificationCallConnected:
+		return []cueNote{{1, p.ms(55), 0.8, 0}, {1.5, p.ms(85), 0.85, 0}}
+	case NotificationCallEnded:
+		return []cueNote{{1.3, p.ms(60), 0.8, 0}, {0.8, p.ms(100), 0.8, 0}}
 	case NotificationJoined:
 		// Major triad, even notes, no gaps. 120 ms on the default pack.
 		return []cueNote{{1, p.ms(40), 1, 0}, {1.26, p.ms(40), 1, 0}, {1.5, p.ms(40), 1, 0}}
@@ -145,6 +153,14 @@ func (p soundPack) notes(kind NotificationSoundKind) []cueNote {
 
 func (kind NotificationSoundKind) String() string {
 	switch kind {
+	case NotificationCallIncoming:
+		return "call_incoming"
+	case NotificationCallRinging:
+		return "call_ringing"
+	case NotificationCallConnected:
+		return "call_connected"
+	case NotificationCallEnded:
+		return "call_ended"
 	case NotificationJoined:
 		return "joined"
 	case NotificationLeft:
@@ -180,6 +196,8 @@ func (kind NotificationSoundKind) String() string {
 
 func CueID(kind NotificationSoundKind) (string, bool) {
 	switch kind {
+	case NotificationCallIncoming, NotificationCallRinging, NotificationCallConnected, NotificationCallEnded:
+		return soundprefs.CueCall, true
 	case NotificationMicMuted:
 		return soundprefs.CueMicOff, true
 	case NotificationMicUnmuted:
@@ -226,6 +244,10 @@ func NotificationCueDuration(pack string, kind NotificationSoundKind) time.Durat
 
 func PreviewSoundKinds() []NotificationSoundKind {
 	return []NotificationSoundKind{
+		NotificationCallIncoming,
+		NotificationCallRinging,
+		NotificationCallConnected,
+		NotificationCallEnded,
 		NotificationJoined,
 		NotificationLeft,
 		NotificationChannelChanged,

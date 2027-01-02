@@ -20,7 +20,8 @@ type identityKey = ed25519.PrivateKey
 
 // Restore puts a copy made by Client.Backup on this device. Close the
 // friends.Client and the sdk.Client of the DataDir first: the key belongs to
-// both. The device where the key worked before stops when it next connects.
+// both. The device ID is local to the database and is not in the copy.
+// On nodes supporting multiple devices, the original stays connected.
 //
 // If the device already has another key, Restore returns ErrOtherIdentity.
 // With replace it goes on; the old client.seed and friends.db stay in DataDir

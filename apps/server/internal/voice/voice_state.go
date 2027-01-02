@@ -24,6 +24,7 @@ type VoiceControlResult struct {
 func (h *Hub) voiceControlResultLocked(id uint64) VoiceControlResult {
 	result := VoiceControlResult{DomainRevision: h.revision}
 	if session := h.sessions[id]; session != nil {
+		result.DomainRevision = h.sessionRevisionLocked(session)
 		result.Session = *cloneSession(session)
 		if session.voiceControl != nil {
 			result.VoiceRevision = session.voiceControl.revision
@@ -130,6 +131,10 @@ func (h *Hub) advanceVoiceIdentityLocked(session *Session, source, receiver bool
 }
 
 func (h *Hub) retireVoiceSessionLocked(session *Session) {
+	if session.call != nil {
+		h.endCallLocked(session.call)
+		return
+	}
 	delete(h.sessions, session.ID)
 	h.stopScreenShareByOwnerLocked(session.ID)
 	h.revision++
@@ -202,7 +207,7 @@ func (h *Hub) RequestVoiceState(id uint64, now time.Time) error {
 	}
 	ensureVoiceIdentity(session)
 	if session.voiceControl == nil {
-		session.voiceControl = &voiceControlSession{revision: 1, dirty: true, profileRevision: uint64(h.revision)}
+		session.voiceControl = &voiceControlSession{revision: 1, dirty: true, profileRevision: uint64(h.sessionRevisionLocked(session))}
 	}
 	h.voiceEndpointLocked(session, now)
 	control := session.voiceControl

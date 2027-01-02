@@ -136,7 +136,7 @@ func TestPanelClientChanges(t *testing.T) {
 	}
 	query.After, query.Issued = query.Issued, query.Issued+1000
 	n.journal.record(former, true)
-	n.sessions[former] = &session{}
+	n.sessions[former] = map[network.NoteID]*session{{}: {}}
 	defer delete(n.sessions, former)
 	lost := n.clientChanges(query, now, network.Report{})
 	if len(lost.Events) != 1 || len(lost.Changes) != 1 || !lost.Changes[0].Online {
@@ -163,7 +163,7 @@ func TestPanelCursorCommitsOnlyFittedEntries(t *testing.T) {
 	for i := range network.MaxClientChanges {
 		name := fmt.Sprintf("counter.%032d", i)
 		report.Now[name], report.Total[name] = math.MaxInt64, math.MaxInt64
-		n.sessions[network.ID{1, byte(i)}] = &session{}
+		n.sessions[network.ID{1, byte(i)}] = map[network.NoteID]*session{{}: {}}
 		n.journal.record(network.ID{1, byte(i)}, true)
 	}
 	defer clear(n.sessions)

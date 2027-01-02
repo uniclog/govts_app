@@ -108,7 +108,7 @@ func (s *State) resumeVoiceCommandsLocked() error {
 		return nil
 	}
 	if s.Audio.commandPlaybackPaused && s.Audio.player != nil {
-		if err := s.Audio.player.SetDeafened(s.Audio.deafened); err != nil {
+		if err := s.Audio.player.SetDeafened(s.Audio.deafened || s.Audio.callPaused); err != nil {
 			return err
 		}
 	}

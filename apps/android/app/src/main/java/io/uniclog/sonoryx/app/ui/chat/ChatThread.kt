@@ -55,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,9 +64,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import android.content.ClipData
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -83,6 +87,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.SonoryxApp
 import io.uniclog.sonoryx.app.chat.ChatMessage
@@ -127,11 +132,11 @@ fun ChatThread(
 
     // Files for the next message: upload task IDs, pickers still copying, last error.
     var attached by rememberSaveable(target.key) { mutableStateOf(listOf<String>()) }
-    var uploading by remember(target.key) { mutableStateOf(0) }
+    var uploading by remember(target.key) { mutableIntStateOf(0) }
     var uploadError by remember(target.key) { mutableStateOf("") }
     val tasks by app.files.tasks.collectAsStateWithLifecycle()
     val attachedTasks = remember(attached, tasks) { attached.mapNotNull { id -> tasks.firstOrNull { it.id == id } } }
-    val limitText = stringResource(R.string.chat_attach_limit, MAX_ATTACHMENTS)
+    val limitText = pluralStringResource(R.plurals.chat_attach_limit, MAX_ATTACHMENTS, MAX_ATTACHMENTS)
     val addFiles: (List<android.net.Uri>) -> Unit = { uris ->
         val room = MAX_ATTACHMENTS - attached.size - uploading
         if (uris.size > room) uploadError = limitText else if (uris.isNotEmpty()) uploadError = ""
@@ -191,7 +196,7 @@ fun ChatThread(
             if (!thread.loaded) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = colors.accentBlue, strokeWidth = 2.dp)
             } else if (thread.messages.isEmpty() && thread.pending.isEmpty()) {
-                EmptyState(SxIcons.Chat, stringResource(R.string.chat_empty), title, Modifier.align(Alignment.Center))
+                EmptyState(SxIcons.Chat, stringResource(R.string.chat_empty), Modifier.align(Alignment.Center), hint = title)
             }
             LazyColumn(
                 Modifier.fillMaxSize(),
@@ -214,7 +219,7 @@ fun ChatThread(
                             pinned = row.message.id in thread.pinnedIds,
                             connected = connected,
                             onLong = { actionsFor = row.message },
-                            onReact = { emoji, mine -> scope.launch { runCatching { app.chat.react(target, row.message.id, emoji, !mine) } } },
+                            onReact = { emoji, mine -> scope.launch { bestEffort("Toggle reaction") { app.chat.react(target, row.message.id, emoji, !mine) } } },
                             onLink = { confirmLink = it },
                             attachment = { id -> AttachmentView(app, id.toString()) { viewing = it } },
                         )
@@ -238,7 +243,7 @@ fun ChatThread(
 
         ComposerAttachments(attachedTasks, uploading, uploadError) { task ->
             attached = attached - task.id
-            scope.launch { runCatching { app.files.control(task.id, "cancel"); app.files.control(task.id, "remove") } }
+            scope.launch { bestEffort("Remove transfer") { app.files.control(task.id, "cancel"); app.files.control(task.id, "remove") } }
         }
         val filesReady = uploading == 0 && attachedTasks.size == attached.size && attachedTasks.all { it.state == "ready" }
         Composer(
@@ -272,10 +277,10 @@ fun ChatThread(
             onDismiss = { actionsFor = null },
             onReact = { emoji ->
                 val mine = message.reactions.any { it.emoji == emoji && it.mine }
-                scope.launch { runCatching { app.chat.react(target, message.id, emoji, !mine) } }
+                scope.launch { bestEffort("Toggle reaction") { app.chat.react(target, message.id, emoji, !mine) } }
             },
-            onPin = { scope.launch { runCatching { app.chat.pin(target, message.id, message.id !in thread.pinnedIds) } } },
-            onDelete = { scope.launch { runCatching { app.chat.delete(target, message.id) } } },
+            onPin = { scope.launch { bestEffort("Toggle pin") { app.chat.pin(target, message.id, message.id !in thread.pinnedIds) } } },
+            onDelete = { scope.launch { bestEffort("Delete message") { app.chat.delete(target, message.id) } } },
         )
     }
 
@@ -286,7 +291,7 @@ fun ChatThread(
             containerColor = colors.card,
             title = { Text(stringResource(R.string.chat_open_link)) },
             text = { Text(url, color = colors.accentBlue) },
-            confirmButton = { TextButton(onClick = { confirmLink = null; runCatching { uri.openUri(url) } }) { Text(stringResource(R.string.chat_open_link_go)) } },
+            confirmButton = { TextButton(onClick = { confirmLink = null; bestEffort("Open link") { uri.openUri(url) } }) { Text(stringResource(R.string.chat_open_link_go)) } },
             dismissButton = { TextButton(onClick = { confirmLink = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
@@ -562,7 +567,8 @@ private fun MessageActions(
     onDelete: () -> Unit,
 ) {
     val colors = Sonoryx.colors
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.card) {
         Row(
@@ -582,7 +588,10 @@ private fun MessageActions(
         HorizontalDivider(color = colors.line)
         if (message.text.isNotBlank()) {
             io.uniclog.sonoryx.app.ui.components.ActionRow(SxIcons.Copy, stringResource(R.string.chat_copy), onClick = {
-                clipboard.setText(AnnotatedString(message.text)); onDismiss()
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, message.text)))
+                    onDismiss()
+                }
             })
         }
         io.uniclog.sonoryx.app.ui.components.ActionRow(SxIcons.Pin, stringResource(if (pinned) R.string.chat_unpin else R.string.chat_pin), onClick = { onPin(); onDismiss() })

@@ -22,7 +22,7 @@ func (s *State) reserveVoiceFrame(controlEpoch uint64) (audio.VoiceIdentity, uin
 	defer s.mu.Unlock()
 	s.Audio.mu.Lock()
 	defer s.Audio.mu.Unlock()
-	if s.voice == nil || s.sessionID == 0 || s.voice.header.OwnControlRevision < s.ownControlRevision || s.Audio.muted || s.Audio.voicePaused || s.Audio.commandCapturePaused || controlEpoch != s.Audio.epoch || s.voice.header.Flags&protocol.VoiceStateOwnMuted != 0 || uint64(s.channelID) != s.voice.header.OwnChannelID {
+	if s.voice == nil || s.sessionID == 0 || s.voice.header.OwnControlRevision < s.ownControlRevision || s.Audio.muted || s.Audio.voicePaused || s.Audio.commandCapturePaused || s.Audio.callPaused || controlEpoch != s.Audio.epoch || s.voice.header.Flags&protocol.VoiceStateOwnMuted != 0 || uint64(s.channelID) != s.voice.header.OwnChannelID {
 		return audio.VoiceIdentity{}, 0, false
 	}
 	if s.voiceFrameEpoch != s.voice.header.OwnSourceEpoch {

@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
 import io.uniclog.sonoryx.Client
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.chat.ChatTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -151,7 +152,7 @@ class FileRepository(
             _tasks.update { list -> list.filterNot { it.id == task.id } + task }
             task
         } catch (e: Exception) {
-            runCatching { client.cancelUpload(stage) }
+            bestEffort("Cancel upload") { client.cancelUpload(stage) }
             throw e
         }
     }

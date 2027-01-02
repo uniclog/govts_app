@@ -234,7 +234,18 @@ func (s *Service) SetPlaybackDevice(id string) error {
 	return s.saveSettings()
 }
 
-func ConfigureAudio(s *Service, audio *nativeaudio.Controller) { s.audio = audio }
+func ConfigureAudio(s *Service, audio *nativeaudio.Controller) {
+	s.audio = audio
+	// Migrate old profiles once. Retain the selected voice and language for
+	// SDK consumers, but desktop membership events use only short cues.
+	value := s.sdk.Sound().Announcements()
+	if value.Join || value.Leave || value.Away || value.Returned {
+		value.Join, value.Leave, value.Away, value.Returned = false, false, false, false
+		if err := s.sdk.Sound().SetAnnouncements(value); err != nil {
+			log.Printf("disable spoken announcements: %v", err)
+		}
+	}
+}
 
 // switches reads the microphone and speaker as they stand now.
 func (s *Service) switches() (muted, deafened bool) {

@@ -24,9 +24,9 @@ func ValidatePassword(password string) error {
 // Passwords are sent only after the signed server challenge and identity pin
 // have been verified. A separate handshake key keeps this extension independent
 // of the session traffic and acknowledgement keys.
-func passwordCipher(ackKey, digest [32]byte) (cipher.AEAD, error) {
+func extensionCipher(ackKey, digest [32]byte, label string) (cipher.AEAD, error) {
 	var key [chacha20poly1305.KeySize]byte
-	reader := hkdf.New(sha256.New, ackKey[:], digest[:], []byte("govts-auth-password-v1"))
+	reader := hkdf.New(sha256.New, ackKey[:], digest[:], []byte(label))
 	if _, err := io.ReadFull(reader, key[:]); err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func SealPassword(ackKey, digest [32]byte, password string) ([]byte, error) {
 	if err := ValidatePassword(password); err != nil {
 		return nil, err
 	}
-	aead, err := passwordCipher(ackKey, digest)
+	aead, err := extensionCipher(ackKey, digest, "govts-auth-password-v1")
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func SealPassword(ackKey, digest [32]byte, password string) ([]byte, error) {
 }
 
 func OpenPassword(ackKey, digest [32]byte, payload []byte) (string, error) {
-	aead, err := passwordCipher(ackKey, digest)
+	aead, err := extensionCipher(ackKey, digest, "govts-auth-password-v1")
 	if err != nil {
 		return "", err
 	}

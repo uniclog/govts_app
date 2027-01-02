@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
-	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -20,6 +19,7 @@ import (
 
 const (
 	maxSessions = 1000
+	maxDevices  = 4
 	// maxHosted bounds mailboxes, and maxPerDiscovery those that one other
 	// server gave tickets for: anybody can start a server and sign tickets.
 	maxHosted       = network.MaxReportedClients - maxSessions
@@ -43,13 +43,16 @@ const (
 // session is a connected user.
 type session struct {
 	key    network.ID
+	device network.NoteID
 	conn   link
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	queue  chan outgoingFrame
 	limits *userLimits
 
-	mailMu  sync.Mutex
+	// Protected by Node.mailMu. A device can drain a bounded live backlog
+	// even after a faster device has acknowledged the shared mailbox entry.
+	pending []mail
 	mail    bool  // the client asked for its mail
 	last    int64 // the last message it was sent
 	unacked map[network.MsgID]bool
@@ -78,13 +81,18 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 	defer conn.Drop()
 	ctx, cancel := context.WithTimeout(n.ctx, n.timing.handshake)
 	defer cancel()
-	key, id, err := n.welcomeUser(ctx, conn)
+	auth, id, err := n.welcomeUser(ctx, conn)
 	finish()
 	if err != nil {
 		conn.Close("handshake failed")
 		return
 	}
+	key := auth.Key
+	ready := n.ready(key)
 	s := &session{key: key, conn: conn, queue: make(chan outgoingFrame, userQueueSize), unacked: map[network.MsgID]bool{}}
+	if auth.Device != nil {
+		s.device = *auth.Device
+	}
 	s.ctx, s.cancel = context.WithCancelCause(n.ctx)
 	defer s.cancel(nil)
 	n.mu.Lock()
@@ -93,10 +101,28 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 		conn.Close(wire.CodeBanned)
 		return
 	}
-	old := n.sessions[key]
-	n.sessions[key] = s
-	if old == nil {
+	devices := n.sessions[key]
+	old := devices[s.device]
+	if old == nil && len(devices) >= maxDevices {
+		n.mu.Unlock()
+		_ = conn.Send(ctx, "error", id, errorBody{Code: wire.CodeFull, Text: "too many connected devices"})
+		return
+	}
+	if len(devices) == 0 {
+		devices = make(map[network.NoteID]*session)
+		n.sessions[key] = devices
 		n.journal.record(key, true)
+	}
+	devices[s.device] = s
+	ready.Shared = len(devices) > 1
+	// No notification to this session may precede the handshake reply.
+	s.post("ready", id, ready)
+	if old == nil && len(devices) == 2 {
+		for _, other := range devices {
+			if other != s && other.device != (network.NoteID{}) {
+				other.post("shared", wire.NewRequestID(), true)
+			}
+		}
 	}
 	limits, ok := n.userLimits.get(key, time.Now())
 	if !ok {
@@ -107,18 +133,25 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 	s.limits = limits
 	n.mu.Unlock()
 	if old != nil {
-		// One key works on one device. The old connection learns why it ends.
-		n.dismiss(old, wire.CodeReplaced, "the key is used on another device")
+		n.dismiss(old, wire.CodeReplaced, "this device opened another connection")
 	}
 	defer func() {
 		n.mu.Lock()
-		if n.sessions[key] == s {
-			delete(n.sessions, key)
-			n.journal.record(key, false)
+		if devices := n.sessions[key]; devices[s.device] == s {
+			delete(devices, s.device)
+			if len(devices) == 0 {
+				delete(n.sessions, key)
+				n.journal.record(key, false)
+			} else if len(devices) == 1 {
+				for _, other := range devices {
+					if other.device != (network.NoteID{}) {
+						other.post("shared", wire.NewRequestID(), false)
+					}
+				}
+			}
 		}
 		n.mu.Unlock()
 	}()
-	s.post("ready", id, n.ready(key))
 	n.workers.Go(func() {
 		s.cancel(n.pump(s.ctx, s.conn, s.queue, func(kind string) { n.counters.add("users.sent."+kind, 1) }))
 	})
@@ -140,40 +173,54 @@ func (n *Node) acceptUser(w http.ResponseWriter, r *http.Request, ip netip.Addr,
 
 // welcomeUser proves the server's key first: the client does not show its own
 // to a stranger.
-func (n *Node) welcomeUser(ctx context.Context, conn *wire.Conn) (network.ID, wire.RequestID, error) {
+func (n *Node) welcomeUser(ctx context.Context, conn *wire.Conn) (wire.ClientAuth, wire.RequestID, error) {
 	frame, err := conn.Receive(ctx)
 	if err != nil {
-		return network.ID{}, wire.RequestID{}, err
+		return wire.ClientAuth{}, wire.RequestID{}, err
 	}
 	var hello wire.ClientHello
 	if frame.Type != "hello" || json.Unmarshal(frame.Body, &hello) != nil {
-		return network.ID{}, wire.RequestID{}, refuse(ctx, conn, frame, codeRefused, "expected hello")
+		return wire.ClientAuth{}, wire.RequestID{}, refuse(ctx, conn, frame, codeRefused, "expected hello")
 	}
 	version := n.commonVersion(hello.Versions)
 	if version == 0 {
-		return network.ID{}, wire.RequestID{}, refuse(ctx, conn, frame, codeVersion, "no common protocol version")
+		return wire.ClientAuth{}, wire.RequestID{}, refuse(ctx, conn, frame, codeVersion, "no common protocol version")
 	}
 	n.mu.Lock()
 	record := n.ownSigned
 	n.mu.Unlock()
-	welcome := wire.ClientWelcome{Version: version, Record: record, Sig: network.ServerProof(n.key, conn.Binding())}
+	welcome := wire.ClientWelcome{Version: version, Record: record, Sig: network.ServerProof(n.key, conn.Binding()), MultiDevice: true}
 	if err := conn.Send(ctx, "hello", frame.Request(), welcome); err != nil {
-		return network.ID{}, wire.RequestID{}, err
+		return wire.ClientAuth{}, wire.RequestID{}, err
 	}
 	auth, err := expect[wire.ClientAuth](ctx, conn, "auth", frame.Request())
 	if err != nil {
-		return network.ID{}, wire.RequestID{}, err
+		return wire.ClientAuth{}, wire.RequestID{}, err
 	}
 	if auth.Key.IsZero() || !network.CheckClientProof(n.id, auth.Key, conn.Binding(), auth.Sig) {
-		return network.ID{}, wire.RequestID{}, refuse(ctx, conn, frame, codeRefused, "wrong signature")
+		return wire.ClientAuth{}, wire.RequestID{}, refuse(ctx, conn, frame, codeRefused, "wrong signature")
 	}
 	if n.isBlocked(BlockedUser, auth.Key) {
-		return network.ID{}, wire.RequestID{}, refuse(ctx, conn, frame, wire.CodeBanned, "the owner of the server has blocked you")
+		return wire.ClientAuth{}, wire.RequestID{}, refuse(ctx, conn, frame, wire.CodeBanned, "the owner of the server has blocked you")
 	}
-	if auth.Version != 0 && auth.Version < n.user(auth.Key).record.Version {
-		return network.ID{}, wire.RequestID{}, refuse(ctx, conn, frame, wire.CodeReplaced, "the key is used on another device")
+	if auth.Device != nil && *auth.Device == (network.NoteID{}) {
+		return wire.ClientAuth{}, wire.RequestID{}, refuse(ctx, conn, frame, codeRefused, "invalid device")
 	}
-	return auth.Key, frame.Request(), nil
+	if auth.Device == nil && auth.Version != 0 && auth.Version < n.user(auth.Key).record.Version {
+		return wire.ClientAuth{}, wire.RequestID{}, refuse(ctx, conn, frame, wire.CodeReplaced, "the key is used on another device")
+	}
+	return auth, frame.Request(), nil
+}
+
+// devices snapshots the sessions without holding the node lock across I/O.
+func (n *Node) devices(key network.ID) []*session {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	list := make([]*session, 0, len(n.sessions[key]))
+	for _, s := range n.sessions[key] {
+		list = append(list, s)
+	}
+	return list
 }
 
 func (n *Node) commonVersion(offered []int) int {
@@ -193,6 +240,22 @@ func (n *Node) ready(key network.ID) wire.ClientReady {
 		ready.Record = &h.signed
 	}
 	return ready
+}
+
+// AllowCall checks the current attachment for the caller. A guest may have
+// no local account. Both roles are subject to the node's blocks.
+func (n *Node) AllowCall(user network.ID, caller bool) (bool, error) {
+	if !n.discovery || n.account == nil || n.isBlocked(BlockedUser, user) {
+		return false, nil
+	}
+	h := n.user(user)
+	if !h.attached() {
+		return !caller, nil
+	}
+	ctx, cancel := context.WithTimeout(n.ctx, 5*time.Second)
+	defer cancel()
+	exists, banned, err := n.account(ctx, h.account)
+	return exists && !banned && !n.isBlocked(BlockedAccount, h.account), err
 }
 
 // checkAccount returns the user. A deleted account takes the attachment with
@@ -302,7 +365,7 @@ func read[T any](frame wire.Frame) (T, error) {
 // answer comes later or is not needed.
 func (n *Node) command(s *session, frame wire.Frame) (answer any, kind string, err error) {
 	switch frame.Type {
-	case "attach", "detach", "servers", "resolve", "send", "files":
+	case "attach", "detach", "servers", "resolve", "send", "files", "voice_address":
 		if !n.discovery {
 			return nil, "", &wire.Error{Code: codeUnsupported, Text: "this server has no Discovery role"}
 		}
@@ -321,8 +384,14 @@ func (n *Node) command(s *session, frame wire.Frame) (answer any, kind string, e
 		ticket, err := n.attach(s, frame)
 		return wire.Attached{Ticket: ticket}, "attached", err
 	case "detach":
+		if len(n.devices(s.key)) > 1 {
+			return struct{}{}, "detached", nil
+		}
 		return struct{}{}, "detached", n.changeUser(s.key, func(h *hosted) error { h.account = network.ID{}; return nil })
 	case "retire":
+		if len(n.devices(s.key)) > 1 {
+			return struct{}{}, "retired", nil
+		}
 		// Stop accepting new mail without deleting the pending messages.
 		// They can still be read if the user chooses this server again.
 		return struct{}{}, "retired", n.changeUser(s.key, func(h *hosted) error {
@@ -337,40 +406,77 @@ func (n *Node) command(s *session, frame wire.Frame) (answer any, kind string, e
 	case "files":
 		files, err := n.filesFor(s)
 		return files, "files_access", err
+	case "voice_address":
+		n.mu.Lock()
+		record := n.ownSigned
+		n.mu.Unlock()
+		return record, "voice_address", nil
 	case "resolve":
 		return nil, "", n.resolveFor(s, frame)
 	case "send":
 		status, err := n.sendFor(s, frame)
 		return status, "accepted", err
+	case "device_call":
+		// Live control only. Never put a device update into the mailbox.
+		body, err := read[wire.Mail](frame)
+		if err != nil || s.device == (network.NoteID{}) || network.CheckCiphertext(body.Ciphertext) != nil {
+			return nil, "", &wire.Error{Code: codeRefused, Text: "invalid device call"}
+		}
+		if err := limited(s.limits.receipts); err != nil {
+			return nil, "", err
+		}
+		for _, other := range n.devices(s.key) {
+			if other.device != s.device && other.device != (network.NoteID{}) {
+				other.post("device_call", wire.NewRequestID(), body)
+			}
+		}
+		return nil, "", nil
 	case "mailbox_open":
 		opened, err := n.openMailbox(s, frame)
 		return opened, "mailbox_opened", err
 	case "mailbox_close":
+		n.mailMu.Lock()
+		defer n.mailMu.Unlock()
+		if len(n.devices(s.key)) > 1 {
+			return nil, "", &wire.Error{Code: wire.CodeRefused, Text: "another device is using the mailbox"}
+		}
 		if err := n.changeUser(s.key, func(h *hosted) error { h.mailboxUntil, h.discovery = 0, network.ID{}; return nil }); err != nil {
 			return nil, "", err
 		}
+		s.mail, s.pending = false, nil
+		clear(s.unacked)
 		return struct{}{}, "mailbox_closed", n.store.deleteMail(s.key)
 	case "publish":
 		return struct{}{}, "published", n.publish(s, frame)
 	case "mail_start":
-		s.mailMu.Lock()
+		n.mailMu.Lock()
+		defer n.mailMu.Unlock()
 		s.mail = true
-		s.mailMu.Unlock()
-		n.pushMail(s)
+		// A second reader can acknowledge the entire backlog before the
+		// first reader's window opens again. Reserve both deliveries now.
+		for _, reader := range n.devices(s.key) {
+			n.pushMail(reader)
+		}
+		if s.device != (network.NoteID{}) {
+			return struct{}{}, "mail_started", nil
+		}
 		return nil, "", nil
 	case "ack":
 		ack, err := read[wire.Ack](frame)
 		if err != nil {
 			return nil, "", err
 		}
+		n.mailMu.Lock()
+		defer n.mailMu.Unlock()
+		if !s.unacked[ack.Msg] {
+			return nil, "", nil
+		}
 		n.counters.add("mail.received", 1)
 		if err := n.store.ackMail(s.key, ack.Msg); err != nil {
 			s.cancel(err) // it comes again on the next connection
 			return nil, "", nil
 		}
-		s.mailMu.Lock()
 		delete(s.unacked, ack.Msg)
-		s.mailMu.Unlock()
 		n.pushMail(s)
 		return nil, "", nil
 	}
@@ -498,10 +604,7 @@ func (n *Node) sendFor(s *session, frame wire.Frame) (wire.Status, error) {
 }
 
 func (n *Node) notify(key network.ID, status wire.Status) {
-	n.mu.Lock()
-	s := n.sessions[key]
-	n.mu.Unlock()
-	if s != nil {
+	for _, s := range n.devices(key) {
 		s.post("status", wire.NewRequestID(), status)
 	}
 }
@@ -554,16 +657,26 @@ func (n *Node) publish(s *session, frame wire.Frame) error {
 	if err != nil || record.Key != s.key {
 		return &wire.Error{Code: codeRefused, Text: "wrong user record"}
 	}
-	return n.changeUser(s.key, func(h *hosted) error {
+	changed := false
+	err = n.changeUser(s.key, func(h *hosted) error {
 		if !h.attached() && h.mailboxUntil == 0 {
 			return &wire.Error{Code: wire.CodeNotAttached, Text: "attach or open a mailbox first"}
 		}
 		if record.Version < h.record.Version || record.Version == h.record.Version && !slices.Equal(body.User.Body, h.signed.Body) {
 			return &wire.Error{Code: wire.CodeOldRecord, Text: "a newer record is known", Record: &h.signed}
 		}
+		changed = h.record.Version != record.Version
 		h.signed, h.record = body.User, record
 		return nil
 	})
+	if err == nil && changed {
+		for _, other := range n.devices(s.key) {
+			if other != s && other.device != (network.NoteID{}) {
+				other.post("own_record", wire.NewRequestID(), body.User)
+			}
+		}
+	}
+	return err
 }
 
 // keepMail puts a message into a mailbox of this server. An error means that
@@ -572,6 +685,8 @@ func (n *Node) keepMail(put network.Put, ciphertext []byte, source network.ID) (
 	if n.store == nil {
 		return network.ReplyNotHere, nil
 	}
+	n.mailMu.Lock()
+	defer n.mailMu.Unlock()
 	had, err := n.store.hasMail(put.To, put.Msg)
 	if err != nil || had {
 		return network.ReplyStored, err
@@ -589,31 +704,44 @@ func (n *Node) keepMail(put network.Put, ciphertext []byte, source network.ID) (
 	if !saved {
 		return network.ReplyFull, nil
 	}
-	n.mu.Lock()
-	s := n.sessions[put.To]
-	n.mu.Unlock()
-	if s != nil {
+	for _, s := range n.devices(put.To) {
 		n.pushMail(s)
 	}
 	return network.ReplyStored, nil
 }
 
-// pushMail sends the next messages to a client that is ready for them.
+// pushMail runs under mailMu. Reserve the live deliveries before another
+// device can clear the mailbox. Only the session owns its pending ciphertext.
 func (n *Node) pushMail(s *session) {
-	s.mailMu.Lock()
-	defer s.mailMu.Unlock()
-	room := mailWindow - len(s.unacked)
-	if !s.mail || room <= 0 {
+	if !s.mail {
 		return
 	}
-	messages, err := n.store.mailAfter(s.key, s.last, room)
+	limit := mailWindow - len(s.unacked) - len(s.pending)
+	if len(n.devices(s.key)) > 1 {
+		limit = maxMail + 1 - len(s.pending)
+	}
+	var messages []mail
+	var err error
+	if limit > 0 {
+		messages, err = n.store.mailAfter(s.key, s.last, limit)
+	}
 	if err != nil {
 		log.Printf("network: cannot read a mailbox: %v", err)
 		s.cancel(err)
 		return
 	}
-	for _, m := range messages {
-		s.last = m.seq
+	if len(s.pending)+len(messages) > maxMail {
+		s.cancel(errors.New("device is too slow to read its mail"))
+		return
+	}
+	if len(messages) > 0 {
+		s.last = messages[len(messages)-1].seq
+		s.pending = append(s.pending, messages...)
+	}
+	for len(s.pending) > 0 && len(s.unacked) < mailWindow {
+		m := s.pending[0]
+		s.pending[0] = mail{}
+		s.pending = s.pending[1:]
 		s.unacked[m.Msg] = true
 		s.post("message", wire.NewRequestID(), m.Mail)
 	}

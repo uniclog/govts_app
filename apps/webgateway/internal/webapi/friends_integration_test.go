@@ -245,6 +245,21 @@ func TestFriendsInBrowsers(t *testing.T) {
 		ID         string
 		ChunkBytes int
 	}
+	ann.call(http.MethodPost, "/api/friends/uploads", map[string]int{"size": 12}, &upload)
+	incomplete := "/api/friends/uploads/" + upload.ID
+	if status, _ := ann.do(http.MethodPatch, incomplete, "application/octet-stream", strings.NewReader("ab"), "Upload-Offset", "0"); status != http.StatusOK {
+		t.Fatalf("partial upload: %d", status)
+	}
+	body, err := json.Marshal(map[string]string{"contact": bobContact, "name": "partial.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, data := ann.do(http.MethodPost, incomplete, "application/json", bytes.NewReader(body)); status != http.StatusConflict || !bytes.Contains(data, []byte(session.ErrIncompleteUpload.Error())) {
+		t.Fatalf("incomplete upload: %d %s", status, data)
+	}
+	if status, _ := ann.do(http.MethodPatch, incomplete, "application/octet-stream", strings.NewReader("more"), "Upload-Offset", "2"); status != http.StatusConflict {
+		t.Fatalf("staging slot still open: %d", status)
+	}
 	ann.call(http.MethodPost, "/api/friends/uploads", map[string]int{"size": content.Len()}, &upload)
 	if upload.ChunkBytes != fileapi.ChunkSize {
 		t.Fatalf("upload %+v", upload)

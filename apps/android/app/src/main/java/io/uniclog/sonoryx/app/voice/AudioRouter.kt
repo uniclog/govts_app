@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,7 +61,7 @@ class AudioRouter(context: Context) {
         if (_outputs.value.none { it.kind == kind && it.available }) return
         if (kind == OutputKind.SPEAKER || kind == OutputKind.EARPIECE) {
             preferred = kind
-            prefs.edit().putString(KEY, kind.name).apply()
+            prefs.edit { putString(KEY, kind.name) }
         }
         _selected.value = kind
         apply()

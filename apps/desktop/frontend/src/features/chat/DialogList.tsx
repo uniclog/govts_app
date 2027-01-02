@@ -54,7 +54,7 @@ export function DialogList({friends, server, participants, active, connected, ac
         if (row.request) return m.friends.request;
         if (!row.last) return row.userId ? (row.online ? m.chat.online : m.chat.offline) : "";
         const mine = row.last.senderId === friends.store?.userId;
-        const text = isContact(row.last.text) ? m.friends.invite : safeChatText(row.last.text).replace(/\s+/g, " ").trim() || (row.last.attachmentIds?.length ? m.friends.file : "");
+        const text = row.last.call ? m.calls.title : isContact(row.last.text) ? m.friends.invite : safeChatText(row.last.text).replace(/\s+/g, " ").trim() || (row.last.attachmentIds?.length ? m.friends.file : "");
         return `${mine ? m.friends.you : ""}${text}`;
     };
     return <section className="dialog-list" aria-label={m.friends.title}>

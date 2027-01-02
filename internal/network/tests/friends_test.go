@@ -24,6 +24,73 @@ func must(t *testing.T, err error) {
 	}
 }
 
+func TestCallOnTwoDevices(t *testing.T) {
+	for _, decision := range []string{"accepted", "declined"} {
+		t.Run(decision, func(t *testing.T) {
+			home := newServer(t, 1, white())
+			caller, first, second := newPerson(t, 11, home), newPerson(t, 12, home), newPerson(t, 12, home)
+			waitFor(t, usual, "all online", func() bool { return caller.Online() && first.Online() && second.Online() })
+			call := network.Call{ID: network.NewNoteID(), Server: home.relay.ID, Address: "127.0.0.1:9000", Expires: time.Now().Add(network.CallLifetime).UnixMilli(), State: "ringing"}
+			_, err := caller.InviteCall(first.id, call)
+			must(t, err)
+			waitFor(t, usual, "both invited", func() bool { return len(first.got()) == 1 && len(second.got()) == 1 })
+			history, err := first.History(caller.id, 0, 10)
+			must(t, err)
+			must(t, first.UpdateCall(history[0].Number, decision))
+			otherState := decision
+			if decision == "accepted" {
+				otherState = "answeredElsewhere"
+			}
+			waitFor(t, usual, "the other device stops ringing", func() bool {
+				notes, err := second.History(caller.id, 0, 10)
+				if err != nil || len(notes) != 1 {
+					return false
+				}
+				updated, err := network.ParseCall(notes[0].Text)
+				return err == nil && updated.State == otherState
+			})
+			if decision == "accepted" {
+				notes, err := second.History(caller.id, 0, 10)
+				must(t, err)
+				must(t, second.UpdateCall(notes[0].Number, "cancelled"))
+			}
+			waitFor(t, usual, "caller sees the decision", func() bool {
+				notes, err := caller.History(first.id, 0, 10)
+				if err != nil || len(notes) != 1 {
+					return false
+				}
+				updated, err := network.ParseCall(notes[0].Text)
+				return err == nil && updated.State == decision
+			})
+		})
+	}
+}
+
+func TestCallDeliveryAndDecline(t *testing.T) {
+	home := newServer(t, 1, white())
+	a, b := newPerson(t, 11, home), newPerson(t, 12, home)
+	waitFor(t, usual, "both clients online", func() bool { return a.Online() && b.Online() })
+	call := network.Call{ID: network.NewNoteID(), Server: home.relay.ID, Address: "127.0.0.1:9000", Expires: time.Now().Add(network.CallLifetime).UnixMilli(), State: "ringing"}
+	note, err := a.InviteCall(b.id, call)
+	must(t, err)
+	waitFor(t, usual, "invitation delivered", func() bool { return a.status(note.ID) == client.Delivered })
+	history, err := b.History(a.id, 0, 10)
+	must(t, err)
+	if len(history) != 1 || history[0].Type != network.MessageCall {
+		t.Fatalf("unexpected invitation history: %v", history)
+	}
+	must(t, b.UpdateCall(history[0].Number, "declined"))
+	waitFor(t, usual, "decline applied to original invitation", func() bool {
+		notes, err := a.History(b.id, 0, 10)
+		must(t, err)
+		if len(notes) != 1 {
+			return false
+		}
+		updated, err := network.ParseCall(notes[0].Text)
+		return err == nil && updated.ID == call.ID && updated.State == "declined"
+	})
+}
+
 // texts returns the history with a person, the oldest first.
 func texts(t *testing.T, p *person, peer network.ID) []string {
 	t.Helper()
@@ -310,6 +377,51 @@ func TestChooseSpareMailbox(t *testing.T) {
 	}
 }
 
+func TestFullAccountRecordRejectsAdditionalRegistration(t *testing.T) {
+	home, extra := newServer(t, 1, white()), newServer(t, 250, white())
+	keys, err := network.DeriveChatKeys(key(11).Seed())
+	must(t, err)
+	conn, err := client.Dial(t.Context(), home.relay, keys, 0, client.Events{})
+	must(t, err)
+	defer conn.Close()
+	ticket, err := conn.Attach(t.Context(), key(11))
+	must(t, err)
+	_, err = conn.OpenMailbox(t.Context(), ticket)
+	must(t, err)
+	// Simulate other devices' registrations without starting dozens of nodes.
+	now := time.Now()
+	record := network.User{Version: now.UnixMilli(), Since: now.UnixMilli(), Issued: now.UnixMilli(), Expires: now.Add(time.Hour).UnixMilli()}
+	var published network.Signed
+	for i := 1; i < 100; i++ {
+		id := network.PublicID(key(byte(i)))
+		record.Discovery = append(record.Discovery, id)
+		record.Mailbox = append(record.Mailbox, id)
+		next, err := network.SignUser(keys, record, now)
+		if errors.Is(err, network.ErrRecordTooLarge) {
+			break
+		}
+		must(t, err)
+		published = next
+	}
+	must(t, conn.Publish(t.Context(), published))
+	conn.Close()
+	p := newPerson(t, 11, home)
+	waitFor(t, usual, "original server online", p.Online)
+	ctx, cancel := context.WithTimeout(t.Context(), usual)
+	defer cancel()
+	if err := p.Register(ctx, extra.relay); !errors.Is(err, client.ErrRegister) || err.Error() != "registration failed: record_too_large" {
+		t.Fatalf("registration: %v", err)
+	}
+	state := p.State()
+	if !state.Online || len(state.Servers) != 1 || !state.Servers[0].Mailbox || state.Servers[0].ID != home.relay.ID {
+		t.Fatalf("original server changed: %+v", state)
+	}
+	waitFor(t, usual, "extra mailbox withdrawn", func() bool {
+		users, err := extra.node.Load().Users()
+		return err == nil && len(users) == 0
+	})
+}
+
 func TestRegisterRequiresMailbox(t *testing.T) {
 	next := newServer(t, 1, func(c *node.Config) { c.Mailbox = false })
 	p := openPerson(t, 11, filepath.Join(t.TempDir(), "friends.db"), nil)
@@ -390,8 +502,64 @@ func TestTwoDiscoveryServers(t *testing.T) {
 	waitFor(t, usual, "the first server is back", func() bool { return a.status(id) == client.Delivered })
 }
 
-// TestRestoredCopy moves the key to a new device. The old one stops and must
-// not disturb the new one, even if it was off at the time.
+// Two devices of one account may choose different servers. The account record
+// then names all of them, and every connection keeps working.
+func TestDevicesWithDifferentServers(t *testing.T) {
+	home := newServer(t, 1, white())
+	first := newPerson(t, 11, home)
+	waitFor(t, usual, "first online", first.Online)
+	second := newPerson(t, 11, home)
+	waitFor(t, usual, "second online", second.Online)
+	for n := byte(2); n <= 5; n++ {
+		person := first
+		if n > 3 {
+			person = second
+		}
+		must(t, person.Register(t.Context(), newServer(t, n, white(home)).relay))
+	}
+	allWork := func(p *person) bool {
+		state := p.State()
+		for _, s := range state.Servers {
+			if !s.Online || !s.Mailbox {
+				return false
+			}
+		}
+		return len(state.Servers) == 3 && !state.Replaced
+	}
+	waitFor(t, usual, "every mailbox is in the record", func() bool {
+		found, err := home.node.Load().Resolve(t.Context(), first.id, false)
+		return err == nil && len(found.User.Discovery) == 5 && len(found.User.Mailbox) == 5
+	})
+	if !allWork(first) || !allWork(second) {
+		t.Fatalf("first %+v, second %+v", first.State(), second.State())
+	}
+}
+
+func TestRemovingSharedServerKeepsOtherDeviceOnline(t *testing.T) {
+	home := newServer(t, 1, white())
+	spare := newServer(t, 2, white(home))
+	first, second := newPerson(t, 11, home), newPerson(t, 11, home)
+	sender := newPerson(t, 12, home)
+	waitFor(t, usual, "both clients online", func() bool {
+		return first.Online() && second.Online() && sender.Online()
+	})
+	must(t, first.Register(t.Context(), spare.relay))
+	must(t, first.RemoveServer(home.relay.ID))
+	waitFor(t, usual, "only spare selected", func() bool {
+		state := first.State()
+		return len(state.Servers) == 1 && state.Servers[0].ID == spare.relay.ID && state.Servers[0].Online
+	})
+	id := sender.Send(second.id, "still online")
+	waitFor(t, usual, "remaining device receives", func() bool {
+		return sender.status(id) == client.Delivered && len(second.got()) == 1
+	})
+	if !second.Online() || !second.State().Servers[0].Mailbox {
+		t.Fatal("shared mailbox was closed")
+	}
+}
+
+// TestRestoredCopy brings the same key online on a second device without
+// copying the local history or displacing the first one.
 func TestRestoredCopy(t *testing.T) {
 	home := newServer(t, 1, white())
 	a := newPerson(t, 11, home)
@@ -420,25 +588,14 @@ func TestRestoredCopy(t *testing.T) {
 		t.Errorf("name %q", name)
 	}
 	old = openPerson(t, 12, oldPath, nil)
-	waitFor(t, usual, "the old device stops", func() bool { return old.State().Replaced })
-	time.Sleep(200 * time.Millisecond)
-	if state := fresh.State(); state.Replaced || !state.Online {
-		t.Errorf("the old device disturbed the new one: %+v", state)
+	waitFor(t, usual, "both devices online", func() bool { return old.Online() && fresh.Online() })
+	id := a.Send(fresh.id, "to both devices")
+	waitFor(t, usual, "both receive", func() bool {
+		return a.status(id) == client.Delivered && len(fresh.got()) == 1 && len(old.got()) == 1
+	})
+	if old.State().Replaced || fresh.State().Replaced {
+		t.Fatal("a device was displaced")
 	}
-	id := a.Send(fresh.id, "to the new device")
-	waitFor(t, usual, "the new device receives", func() bool { return a.status(id) == client.Delivered && len(fresh.got()) == 1 })
-
-	// The user returns to the old device.
-	old.Close()
-	old = openPerson(t, 12, oldPath, nil)
-	time.Sleep(200 * time.Millisecond)
-	if state := old.State(); !state.Replaced || state.Online {
-		t.Errorf("the old device forgot that it was replaced: %+v", state)
-	}
-	must(t, old.TakeOver())
-	waitFor(t, usual, "the old device works again", func() bool { return old.Online() && fresh.State().Replaced })
-	id = a.Send(old.id, "to the old device")
-	waitFor(t, usual, "the old device receives", func() bool { return a.status(id) == client.Delivered })
 }
 
 func TestServerWithoutAnAccount(t *testing.T) {
@@ -483,6 +640,8 @@ func TestUnconfirmedMessageIsRepeated(t *testing.T) {
 func TestBlockedUserReturns(t *testing.T) {
 	home := newServer(t, 1, func(c *node.Config) { c.AllowLocal = true })
 	ann, bob := newPerson(t, 11, home), newPerson(t, 12, home)
+	other := newPerson(t, 11, home)
+	waitFor(t, usual, "both devices online", func() bool { return ann.Online() && other.Online() })
 	problem := func() string {
 		for _, s := range ann.State().Servers {
 			if s.ID == home.relay.ID {
@@ -496,16 +655,23 @@ func TestBlockedUserReturns(t *testing.T) {
 	if err := home.node.Load().BlockUser(ann.id); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, usual, "the user is told", func() bool { return problem() == wire.CodeBanned })
+	waitFor(t, usual, "both devices are told", func() bool {
+		state := other.State()
+		return problem() == wire.CodeBanned && !state.Online && len(state.Servers) == 1 && state.Servers[0].Problem == wire.CodeBanned
+	})
 	bob.Send(ann.id, "while blocked")
 	time.Sleep(200 * time.Millisecond)
-	if slices.Contains(ann.got(), "while blocked") {
+	if slices.Contains(ann.got(), "while blocked") || slices.Contains(other.got(), "while blocked") {
 		t.Error("a blocked user receives messages")
 	}
 	if _, err := home.node.Load().Unblock(node.BlockedUser, ann.id); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 2*usual, "the message after unblocking", func() bool { return slices.Contains(ann.got(), "while blocked") })
+	// Either device can reconnect and acknowledge the queued letter first.
+	waitFor(t, 2*usual, "the message after unblocking", func() bool {
+		return slices.Contains(ann.got(), "while blocked") || slices.Contains(other.got(), "while blocked")
+	})
+	waitFor(t, usual, "both devices recover", func() bool { return ann.Online() && other.Online() })
 	ann.Send(bob.id, "after")
 	waitFor(t, usual, "the answer", func() bool { return slices.Contains(bob.got(), "after") })
 }

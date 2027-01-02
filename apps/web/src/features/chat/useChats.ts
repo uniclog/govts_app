@@ -55,7 +55,7 @@ export function useChats(view: Snapshot | undefined, connected: boolean) {
     if (!latest) return;
     ring();
     notifyWhenHidden(latest.senderName, state(latest.senderId) !== "friend" ? m.friends.request
-      : isContact(latest.text) ? m.friends.invite : messagePreview(latest, m.friends.file), "sonoryx-friend-" + latest.senderId);
+      : latest.call ? m.calls.title : isContact(latest.text) ? m.friends.invite : messagePreview(latest, m.friends.file), "sonoryx-friend-" + latest.senderId);
   });
   return { server, friends };
 }

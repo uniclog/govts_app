@@ -31,6 +31,11 @@ func Validate(address string) error {
 	return err
 }
 
+func IsLocalAddress(address string) bool {
+	endpoint, err := Parse(address)
+	return err == nil && !network.IsPublic(endpoint.Addr())
+}
+
 // Key is how the history names a server: its canonical "IP:port".
 func Key(address string) string { return clientsettings.ServerKey(address) }
 

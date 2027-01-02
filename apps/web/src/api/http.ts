@@ -1,3 +1,4 @@
+import { currentWebMessages } from "../i18n/Locale";
 import type { ConnectionStats, LoginInput, LoginMode, WebSession } from "./types";
 
 export class APIError extends Error {
@@ -10,7 +11,9 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
     const problem = await response.json().catch(() => undefined);
-    throw new APIError(response.status, problem?.error ?? "Шлюз не ответил");
+    const messages = currentWebMessages();
+    const message = problem?.error === "friend-upload-incomplete" ? messages.errors.uploadInterrupted : problem?.error;
+    throw new APIError(response.status, message ?? messages.gateway.noAnswer);
   }
   return response.status === 204 ? undefined as T : await response.json() as T;
 }
@@ -31,4 +34,4 @@ export const answerOffer = (offer: RTCSessionDescriptionInit, signal: AbortSigna
 
 export const stats = (signal?: AbortSignal) => request<ConnectionStats>("/api/stats", { signal });
 
-export const messageFor = (error: unknown) => error instanceof Error ? error.message : "Ошибка подключения";
+export const messageFor = (error: unknown) => error instanceof Error ? error.message : currentWebMessages().gateway.failed;

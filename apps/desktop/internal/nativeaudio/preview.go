@@ -6,19 +6,10 @@ import (
 	"fmt"
 
 	"uniclog.io/sonoryx/internal/audio"
+	"uniclog.io/sonoryx/internal/sdkhost"
 )
 
-type previewPipeline interface {
-	AudioConnectionState() (active, connected, captureAvailable bool)
-	RunMicrophonePreview(context.Context, func(audio.CodecConfig) (audio.Recorder, error)) error
-	SetMonitor(func([]int16))
-	SoundPreviewSettings() (string, float32)
-	PlaySoundPreviewInSession(context.Context, string) bool
-	RenderSoundPreview(string, float32) [][]int16
-	PlayAnnouncementPreviewInSession(context.Context) bool
-	RenderAnnouncementPreview() [][]int16
-	LogAudioDeviceChange()
-}
+type previewPipeline = sdkhost.PreviewPipeline
 
 // The microphone preview runs the capture pipeline (filter, VAD, voice gate)
 // while no session is active, so the settings meter shows what would be

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.SonoryxApp
 import io.uniclog.sonoryx.app.files.Attachment
@@ -125,9 +126,9 @@ fun AttachmentView(app: SonoryxApp, id: String, onImage: (Attachment) -> Unit) {
         actionLabel = stringResource(if (task?.state == "done") R.string.file_open else R.string.file_download),
     ) {
         when {
-            task?.state == "done" -> if (!app.files.open(task)) scope.launch { runCatching { app.files.download(attachment) } }
+            task?.state == "done" -> if (!app.files.open(task)) scope.launch { bestEffort("Download attachment") { app.files.download(attachment) } }
             task?.active == true -> Unit
-            else -> scope.launch { runCatching { app.files.download(attachment) } }
+            else -> scope.launch { bestEffort("Download attachment") { app.files.download(attachment) } }
         }
     }
 }
@@ -184,7 +185,7 @@ fun ImageViewer(app: SonoryxApp, attachment: Attachment, onDismiss: () -> Unit) 
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
-    val transform = rememberTransformableState { zoom, pan, _ ->
+    val transform = rememberTransformableState { _, zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
         if (scale == 1f) { offsetX = 0f; offsetY = 0f } else { offsetX += pan.x * scale; offsetY += pan.y * scale }
     }
@@ -214,7 +215,7 @@ fun ImageViewer(app: SonoryxApp, attachment: Attachment, onDismiss: () -> Unit) 
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 ViewerButton(SxIcons.Download, stringResource(R.string.file_download)) {
-                    scope.launch { runCatching { app.files.download(attachment) } }
+                    scope.launch { bestEffort("Download attachment") { app.files.download(attachment) } }
                     onDismiss()
                 }
             }
@@ -280,7 +281,7 @@ fun TransfersSheet(app: SonoryxApp, onDismiss: () -> Unit) {
     val colors = Sonoryx.colors
     val scope = rememberCoroutineScope()
     val tasks by app.files.tasks.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { runCatching { app.files.refresh() } }
+    LaunchedEffect(Unit) { bestEffort("Refresh files") { app.files.refresh() } }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.card) {
         Text(
             stringResource(R.string.transfers_title), Modifier.padding(horizontal = 20.dp),
@@ -294,7 +295,7 @@ fun TransfersSheet(app: SonoryxApp, onDismiss: () -> Unit) {
             items(tasks.asReversed(), key = { it.id }) { task ->
                 TransferRow(
                     task,
-                    onAction = { action -> scope.launch { runCatching { app.files.control(task.id, action) } } },
+                    onAction = { action -> scope.launch { bestEffort("Update file transfer") { app.files.control(task.id, action) } } },
                     onOpen = { app.files.open(task) },
                 )
             }

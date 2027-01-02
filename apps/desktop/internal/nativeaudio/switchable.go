@@ -167,6 +167,33 @@ func (r *SwitchableRecorder) reopenForBuffer(device captureDevice, generation ui
 	return true
 }
 
+// releaseExclusive gives up an endpoint held in exclusive mode, so that another
+// session can open it. Read waits until Switch opens a device again.
+func (r *SwitchableRecorder) releaseExclusive() {
+	r.mu.Lock()
+	held, ok := r.recorder.(exclusiveCapture)
+	if r.closed || !ok || !held.Exclusive() {
+		r.mu.Unlock()
+		return
+	}
+	device := r.recorder
+	r.recorder = nil
+	r.generation++
+	r.mu.Unlock()
+	_ = device.Close()
+}
+
+// reportUnavailable tells the session about a device that did not reopen.
+func (r *SwitchableRecorder) reportUnavailable() {
+	r.mu.Lock()
+	handler := r.onAvailability
+	missing := !r.closed && r.recorder == nil
+	r.mu.Unlock()
+	if missing && handler != nil {
+		handler(false)
+	}
+}
+
 func (r *SwitchableRecorder) Switch(deviceID string) error {
 	r.mu.Lock()
 	if r.closed {

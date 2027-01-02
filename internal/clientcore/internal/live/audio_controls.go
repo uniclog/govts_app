@@ -22,6 +22,7 @@ type AudioControlState struct {
 	voicePaused           bool
 	commandCapturePaused  bool
 	commandPlaybackPaused bool
+	callPaused            bool
 	muted, deafened       bool
 	captureAvailable      bool
 	noiseSuppressor       string
@@ -360,7 +361,7 @@ func (a *AudioControlState) SetVADSensitivity(value float32) error {
 
 func (a *AudioControlState) SetVADOpen(value bool) {
 	a.mu.Lock()
-	value = value && a.vadEnabled && !a.muted
+	value = value && a.vadEnabled && !a.muted && !a.callPaused
 	changed := a.vadOpen != value
 	a.vadOpen = value
 	a.mu.Unlock()
@@ -421,7 +422,7 @@ func (a *AudioControlState) SetMuted(value bool) error {
 func (a *AudioControlState) SetDeafened(value bool) error {
 	a.mu.Lock()
 	if a.player != nil {
-		if err := a.player.SetDeafened(value); err != nil {
+		if err := a.player.SetDeafened(value || a.callPaused || a.commandPlaybackPaused); err != nil {
 			a.mu.Unlock()
 			return err
 		}
@@ -443,7 +444,7 @@ func (a *AudioControlState) AttachPlayer(player audio.DeafenPlayer) (func(), err
 	if a.player != nil {
 		return nil, errors.New("playback already attached")
 	}
-	if err := player.SetDeafened(a.deafened); err != nil {
+	if err := player.SetDeafened(a.deafened || a.callPaused || a.commandPlaybackPaused); err != nil {
 		return nil, err
 	}
 	a.player = player
@@ -453,7 +454,7 @@ func (a *AudioControlState) Send(epoch uint64, send func() error) error {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
 	a.mu.Lock()
-	allowed := !a.muted && !a.voicePaused && !a.commandCapturePaused && epoch == a.epoch
+	allowed := !a.muted && !a.voicePaused && !a.commandCapturePaused && !a.callPaused && epoch == a.epoch
 	a.mu.Unlock()
 	if !allowed {
 		return nil
@@ -637,7 +638,7 @@ func (a *AudioControlState) UndeafenForReturn() (bool, error) {
 		return false, nil
 	}
 	if a.player != nil {
-		if err := a.player.SetDeafened(false); err != nil {
+		if err := a.player.SetDeafened(a.callPaused || a.commandPlaybackPaused); err != nil {
 			a.mu.Unlock()
 			return false, err
 		}
@@ -704,15 +705,49 @@ func (a *AudioControlState) UnmuteForReturn() error {
 func (a *AudioControlState) PlaybackSnapshot() (bool, uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.deafened || a.commandPlaybackPaused, a.playbackEpoch
+	return a.deafened || a.commandPlaybackPaused || a.callPaused, a.playbackEpoch
 }
 func (a *AudioControlState) Play(epoch uint64, write func() error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.deafened || a.commandPlaybackPaused || epoch != a.playbackEpoch {
+	if a.deafened || a.commandPlaybackPaused || a.callPaused || epoch != a.playbackEpoch {
 		return nil
 	}
 	return write()
+}
+
+// Switching audio focus invalidates queued PCM without changing the user's
+// mute or deafen preferences. Wait for in-flight sends before handing off.
+func (a *AudioControlState) PauseForCall(paused bool) {
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.callPaused != paused {
+		if a.player != nil {
+			// Also clear samples already queued in the physical player.
+			_ = a.player.SetDeafened(paused || a.deafened || a.commandPlaybackPaused)
+		}
+		a.callPaused = paused
+		a.epoch++
+		a.playbackEpoch++
+		a.vadOpen = false
+	}
+}
+
+// A new call gets the current processing settings and switch positions.
+// The two sessions keep separate epochs and device lifetimes.
+func (a *AudioControlState) CopyCallSettings(source *AudioControlState) {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.muted, a.deafened = source.muted, source.deafened
+	a.microphoneGain = source.microphoneGain
+	a.noiseSuppressor = source.noiseSuppressor
+	a.rnnoiseSensitivity = source.rnnoiseSensitivity
+	a.echoCancellation = source.echoCancellation
+	a.vadEnabled, a.vadMode, a.vadSensitivity = source.vadEnabled, source.vadMode, source.vadSensitivity
 }
 
 const SpeakingHangover = 300 * time.Millisecond

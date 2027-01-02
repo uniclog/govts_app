@@ -26,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,12 +40,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.SonoryxApp
 import io.uniclog.sonoryx.app.ui.lobby.ConnectingScreen
 import io.uniclog.sonoryx.app.ui.lobby.LoginScreen
 import io.uniclog.sonoryx.app.ui.settings.SettingsPage
 import io.uniclog.sonoryx.app.ui.theme.Palettes
+import io.uniclog.sonoryx.app.ui.components.rememberFullSheetState
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
 import io.uniclog.sonoryx.app.ui.theme.SonoryxTheme
 import io.uniclog.sonoryx.app.ui.theme.SxIcons
@@ -113,7 +114,7 @@ private fun SonoryxRoot(app: SonoryxApp) {
     if (lobbySettings && screen == Screen.LOGIN) {
         ModalBottomSheet(
             onDismissRequest = { lobbySettings = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = rememberFullSheetState(),
             containerColor = Sonoryx.colors.window,
         ) {
             SettingsPage(app, state, PaddingValues(bottom = 24.dp))
@@ -141,12 +142,12 @@ private fun ServerKeyDialog(app: SonoryxApp, change: ServerKeyChange) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { scope.launch { runCatching { app.voice.trustServerKey(change) } } }) {
+            TextButton(onClick = { scope.launch { bestEffort("Trust server key") { app.voice.trustServerKey(change) } } }) {
                 Text(stringResource(R.string.key_trust), color = colors.warning)
             }
         },
         dismissButton = {
-            TextButton(onClick = { scope.launch { runCatching { app.voice.rejectServerKey() } } }) {
+            TextButton(onClick = { scope.launch { bestEffort("Reject server key") { app.voice.rejectServerKey() } } }) {
                 Text(stringResource(R.string.key_cancel))
             }
         },

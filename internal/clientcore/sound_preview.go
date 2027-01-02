@@ -9,6 +9,42 @@ import (
 
 func (a *App) SoundPreviewSettings() (string, float32) { return a.state.Audio.SoundSnapshot() }
 
+// CallCue uses the space mixer when available. Outside a voice space the
+// desktop controller plays the returned samples on its selected output.
+func (a *App) CallCue(phase string) []int16 {
+	var kind voiceclient.NotificationSoundKind
+	switch phase {
+	case "incoming":
+		kind = voiceclient.NotificationCallIncoming
+	case "ringing":
+		kind = voiceclient.NotificationCallRinging
+	case "connected":
+		kind = voiceclient.NotificationCallConnected
+	case "ended":
+		kind = voiceclient.NotificationCallEnded
+	default:
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, deafened, _ := a.state.Audio.Snapshot()
+	pack, volume := a.state.Audio.SoundSnapshot()
+	if a.closed || deafened || volume <= 0 || !a.state.Audio.CueEnabled(kind) {
+		return nil
+	}
+	// The call player stays paused while waiting for the peer. Keep ringing
+	// on the space player, or use the selected output if there is no space.
+	if a.call != nil && a.call.state.CallConnected() {
+		a.call.state.PlayCallSound(kind, pack, volume)
+		return nil
+	}
+	if a.state.ConnectionStatus() == voiceclient.ConnectionConnected {
+		a.state.PlayNotification(kind)
+		return nil
+	}
+	return voiceclient.RenderNotificationPCM(pack, volume, kind)
+}
+
 func (a *App) RenderSoundPreview(pack string, volume float32) [][]int16 {
 	kinds := voiceclient.PreviewSoundKinds()
 	samples := make([][]int16, 0, len(kinds))

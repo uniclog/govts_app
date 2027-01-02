@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -88,25 +89,39 @@ func TestClientRecoversAfterServerHubRestart(t *testing.T) {
 		}
 	}
 	source, _ := secondHub.Get(secondID)
-	outgoing, err := protocol.NewVoiceBundleV2Packet(secondID, protocol.VoiceBundleV2{DatagramSequence: 1, SourceEpoch: source.SourceEpoch, Frames: []protocol.VoiceBundleFrame{{Sequence: 9, Payload: wantVoice}}}, true)
-	if err != nil {
-		t.Fatal(err)
+	// A busy test runner can delay one frame past the relay's 40 ms deadline.
+	// Send fresh frames within the original timeout, as live capture does.
+	deadline := time.Now().Add(time.Second)
+	for seq := uint32(1); time.Now().Before(deadline); seq++ {
+		outgoing, err := protocol.NewVoiceBundleV2Packet(secondID, protocol.VoiceBundleV2{
+			DatagramSequence: seq, SourceEpoch: source.SourceEpoch,
+			Frames: []protocol.VoiceBundleFrame{{Sequence: seq + 8, Payload: wantVoice}},
+		}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := clientConn.SendPacket(outgoing); err != nil {
+			t.Fatal(err)
+		}
+		readTimeout := min(time.Until(deadline), 60*time.Millisecond)
+		if err := receiverConn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+			t.Fatal(err)
+		}
+		voicePacket, err := receiverConn.ReceivePacket()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle, decodeErr := protocol.DecodeVoiceBundleV2Packet(voicePacket, false)
+		if decodeErr != nil || voicePacket.SessionID != secondID || voicePacket.Sequence < 9 || voicePacket.Sequence > seq+8 ||
+			len(bundle.Frames) != 1 || bundle.Frames[0].Sequence != voicePacket.Sequence || !bytes.Equal(bundle.Frames[0].Payload, wantVoice) {
+			t.Fatalf("voice packet after reconnect = %+v", voicePacket)
+		}
+		return
 	}
-	if err := clientConn.SendPacket(outgoing); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := receiverConn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	voicePacket, err := receiverConn.ReceivePacket()
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle, decodeErr := protocol.DecodeVoiceBundleV2Packet(voicePacket, false)
-	if decodeErr != nil || voicePacket.SessionID != secondID || voicePacket.Sequence != 9 || len(bundle.Frames) != 1 || !bytes.Equal(bundle.Frames[0].Payload, wantVoice) {
-		t.Fatalf("voice packet after reconnect = %+v", voicePacket)
-	}
+	t.Fatal("no voice received after reconnect")
 }
 
 func TestHandshakeCanRetryWhenClientStartsBeforeServer(t *testing.T) {

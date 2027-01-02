@@ -31,12 +31,18 @@ func (h *Hub) CreateAuthenticatedSession(name string, addr *net.UDPAddr, userID 
 	}
 	// Sessions at this endpoint are replaced, so they do not count against the
 	// limits or hold the name.
-	remaining, accountSessions := 0, 0
+	remaining, accountSessions := h.reservedSeatsLocked(), 0
 	for _, old := range h.sessions {
 		if sameUDPAddr(old.Addr, addr) {
+			if old.call != nil {
+				return Session{}, nil, errCallUnavailable
+			}
 			continue
 		}
 		remaining++
+		if old.call != nil {
+			continue
+		}
 		if old.UserID == userID {
 			accountSessions++
 		} else if strings.EqualFold(old.Name, name) {
@@ -166,8 +172,25 @@ func (h *Hub) RemoveInactive(now time.Time, timeout time.Duration) []Session {
 	defer h.mu.Unlock()
 
 	var removed []Session
+	for _, call := range h.calls {
+		if !call.deadline.IsZero() && !now.Before(call.deadline) {
+			for _, id := range call.sessions {
+				if s := h.sessions[id]; s != nil {
+					ended := *cloneSession(s)
+					ended.callExpired = true
+					removed = append(removed, ended)
+				}
+			}
+			h.endCallLocked(call)
+		}
+	}
 	for id, session := range h.sessions {
 		if now.Sub(session.LastSeen) < timeout {
+			continue
+		}
+		if session.call != nil {
+			h.detachCallLocked(session, now)
+			removed = append(removed, *cloneSession(session))
 			continue
 		}
 		delete(h.sessions, id)

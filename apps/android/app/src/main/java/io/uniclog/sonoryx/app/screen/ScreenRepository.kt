@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.projection.MediaProjection
 import android.util.Log
 import io.uniclog.sonoryx.Client
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.voice.MediaIdentity
 import io.uniclog.sonoryx.app.voice.State
 import io.uniclog.sonoryx.app.voice.Status
@@ -225,7 +226,7 @@ class ScreenRepository(
                     Log.w(TAG, "share: ${e.message}")
                     val id = _ui.value.sharing
                     closePublisher()
-                    if (id != null) withContext(Dispatchers.IO) { runCatching { client.stopSharing(id) } }
+                    if (id != null) withContext(Dispatchers.IO) { bestEffort("Stop sharing") { client.stopSharing(id) } }
                     _ui.update { it.copy(sharing = null, starting = false, error = e.message.orEmpty()) }
                 }
             }
@@ -238,7 +239,7 @@ class ScreenRepository(
                 val id = _ui.value.sharing
                 closePublisher()
                 _ui.update { it.copy(sharing = null, starting = false) }
-                if (id != null) withContext(Dispatchers.IO) { runCatching { client.stopSharing(id) } }
+                if (id != null) withContext(Dispatchers.IO) { bestEffort("Stop sharing") { client.stopSharing(id) } }
             }
         }
     }
@@ -275,12 +276,12 @@ class ScreenRepository(
         peer.close()
         if (streamId != null && viewerSubscriber.isNotEmpty()) {
             val subscriber = viewerSubscriber
-            withContext(Dispatchers.IO) { runCatching { client.stopWatching(streamId, subscriber) } }
+            withContext(Dispatchers.IO) { bestEffort("Stop watching") { client.stopWatching(streamId, subscriber) } }
         }
     }
 
     private fun closePublisher() {
-        runCatching { capturer?.stopCapture() }
+        bestEffort("Stop capture") { capturer?.stopCapture() }
         capturer?.dispose(); capturer = null
         publisher?.close(); publisher = null
         captureTrack?.dispose(); captureTrack = null
@@ -346,8 +347,8 @@ class ScreenRepository(
         }
 
         fun close() {
-            runCatching { pc.close() }
-            runCatching { pc.dispose() }
+            bestEffort("Close peer connection") { pc.close() }
+            bestEffort("Dispose peer connection") { pc.dispose() }
         }
     }
 

@@ -15,6 +15,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"uniclog.io/sonoryx/internal/auth"
 )
 
 const (
@@ -99,6 +101,12 @@ func DeriveChatKeys(seed []byte) (*ChatKeys, error) {
 
 // ID returns the public key that contacts know the user by.
 func (k *ChatKeys) ID() ID { return PublicID(k.sign) }
+
+// SignCallFinish proves ownership of the Friends identity without exporting
+// the private signing key to the voice client.
+func (k *ChatKeys) SignCallFinish(digest [32]byte) []byte {
+	return auth.SignFinish(k.sign, digest)
+}
 
 // EncKey returns the public key that others seal messages with.
 func (k *ChatKeys) EncKey() EncKey {

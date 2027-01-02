@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.ui.components.CountBadge
+import io.uniclog.sonoryx.app.ui.components.rememberFullSheetState
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
 import io.uniclog.sonoryx.app.ui.theme.SxIcons
 import io.uniclog.sonoryx.app.voice.AudioOutput
@@ -225,7 +225,7 @@ fun OutputSheet(controller: WorkspaceController, onDismiss: () -> Unit) {
     val router = controller.voice.output
     val outputs by router.outputs.collectAsStateWithLifecycle()
     val selected by router.selected.collectAsStateWithLifecycle()
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFullSheetState(), containerColor = colors.card) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.output_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
             Text(stringResource(R.string.output_hint), style = MaterialTheme.typography.bodySmall, color = colors.muted, modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))

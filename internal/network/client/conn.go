@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"uniclog.io/sonoryx/internal/network"
@@ -24,14 +25,18 @@ const (
 // Events are called one after another from one goroutine, so they may use the
 // connection.
 type Events struct {
-	Mail   func(*Conn, wire.Mail)
-	Status func(wire.Status)
+	Mail       func(*Conn, wire.Mail)
+	Status     func(wire.Status)
+	DeviceCall func(wire.Mail)
+	OwnRecord  func(network.Signed)
 }
 
 // Conn is a connection to one server on which both sides proved their keys.
 type Conn struct {
 	Server network.Server
 	Ready  wire.ClientReady
+	device network.NoteID // zero for a legacy connection
+	shared atomic.Bool
 
 	ws     *wire.Conn
 	user   network.ID
@@ -50,9 +55,12 @@ type Conn struct {
 }
 
 // Dial connects to a server and shows it the user's key once the server has
-// proved its own. version is that of the user's record on this device, or zero:
-// a server that knows a newer one refuses with CodeReplaced.
+// proved its own. Direct callers use the original single-session protocol.
 func Dial(ctx context.Context, relay network.Relay, keys *network.ChatKeys, version int64, events Events) (*Conn, error) {
+	return dial(ctx, relay, keys, version, network.NoteID{}, events)
+}
+
+func dial(ctx context.Context, relay network.Relay, keys *network.ChatKeys, version int64, device network.NoteID, events Events) (*Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 	ws, err := wire.Dial(ctx, relay.Addr, wire.ClientPath)
@@ -65,7 +73,7 @@ func Dial(ctx context.Context, relay network.Relay, keys *network.ChatKeys, vers
 		return nil, err
 	}
 	c := &Conn{ws: ws, host: host, user: keys.ID(), waiting: map[wire.RequestID]chan wire.Frame{}, arrived: make(chan struct{}, 1)}
-	if err := c.greet(ctx, relay.ID, keys, version); err != nil {
+	if err := c.greet(ctx, relay.ID, keys, version, device); err != nil {
 		ws.Drop()
 		return nil, err
 	}
@@ -76,7 +84,7 @@ func Dial(ctx context.Context, relay network.Relay, keys *network.ChatKeys, vers
 	return c, nil
 }
 
-func (c *Conn) greet(ctx context.Context, server network.ID, keys *network.ChatKeys, version int64) error {
+func (c *Conn) greet(ctx context.Context, server network.ID, keys *network.ChatKeys, version int64, device network.NoteID) error {
 	id := wire.NewRequestID()
 	if err := c.ws.Send(ctx, "hello", id, wire.ClientHello{Versions: []int{1}}); err != nil {
 		return err
@@ -95,10 +103,15 @@ func (c *Conn) greet(ctx context.Context, server network.ID, keys *network.ChatK
 		return errors.New("wrong server record or version")
 	}
 	auth := wire.ClientAuth{Key: keys.ID(), Sig: keys.ClientProof(server, c.ws.Binding()), Version: version}
+	if welcome.MultiDevice && device != (network.NoteID{}) {
+		c.device = device
+		auth.Device = &c.device
+	}
 	if err := c.ws.Send(ctx, "auth", id, auth); err != nil {
 		return err
 	}
 	c.Ready, err = receive[wire.ClientReady](ctx, c.ws, "ready", id)
+	c.shared.Store(c.Ready.Shared)
 	return err
 }
 
@@ -163,6 +176,18 @@ func (c *Conn) handle(events Events) {
 		c.mu.Unlock()
 		for _, frame := range pending {
 			switch frame.Type {
+			case "shared":
+				if shared, err := decode[bool](frame, "shared"); err == nil {
+					c.shared.Store(shared)
+				}
+			case "own_record":
+				if record, err := decode[network.Signed](frame, "own_record"); err == nil && events.OwnRecord != nil {
+					events.OwnRecord(record)
+				}
+			case "device_call":
+				if mail, err := decode[wire.Mail](frame, "device_call"); err == nil && events.DeviceCall != nil {
+					events.DeviceCall(mail)
+				}
 			case "message":
 				if mail, err := decode[wire.Mail](frame, "message"); err == nil && events.Mail != nil {
 					events.Mail(c, mail)

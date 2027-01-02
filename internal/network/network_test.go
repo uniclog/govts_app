@@ -238,9 +238,8 @@ func TestUserRecordLimits(t *testing.T) {
 		"no version":            func(u *User) { u.Version = 0 },
 		"no encryption key":     func(u *User) { u.Enc = EncKey{} },
 		"no discovery":          func(u *User) { u.Discovery = nil },
-		"four discovery":        func(u *User) { u.Discovery = []ID{id(1), id(2), id(3), id(4)} },
+		"repeated discovery":    func(u *User) { u.Discovery = []ID{id(1), id(1)} },
 		"no mailbox":            func(u *User) { u.Mailbox = nil },
-		"three mailboxes":       func(u *User) { u.Mailbox = []ID{id(1), id(2), id(3)} },
 		"repeated mailbox":      func(u *User) { u.Mailbox = []ID{id(1), id(1)} },
 		"empty mailbox":         func(u *User) { u.Mailbox = []ID{{}} },
 		"no time of the change": func(u *User) { u.Since = 0 },
@@ -252,6 +251,19 @@ func TestUserRecordLimits(t *testing.T) {
 		change(&record)
 		rejects(t, name, labelUser, keys.sign, record, func(s Signed) error { _, err := OpenUser(s, testNow); return err },
 			func(r *User) { r.Key = keys.ID() })
+	}
+}
+
+func TestUserRecordHoldsManyServers(t *testing.T) {
+	record := goodUser()
+	record.Discovery = nil
+	for n := range byte(40) {
+		record.Discovery = append(record.Discovery, PublicID(serverKey(n+1)))
+	}
+	record.Mailbox = record.Discovery
+	signed := must[Signed](t)(SignUser(chatKeys(t, 1), record, testNow))
+	if opened, err := OpenUser(signed, testNow); err != nil || len(opened.Mailbox) != 40 {
+		t.Fatalf("opened %d servers: %v", len(opened.Mailbox), err)
 	}
 }
 

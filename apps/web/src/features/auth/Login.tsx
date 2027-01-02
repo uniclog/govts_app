@@ -71,7 +71,7 @@ export function Login({ mode, connected, notice }: { mode: LoginMode; connected:
       <div className="connection-content">
         <div className="connection-intro">
           <div className="connection-brand"><img className="connection-logo" src={applicationLogo} alt="" /><strong>SRX</strong></div>
-          <h1>{m.connection.heroLineOne}<br />{m.connection.heroLineTwo}</h1>
+          <h1>{m.connection.title}</h1>
           <p className="lead">{nicknameMode ? w.login.leadNickname : w.login.leadInvite}</p>
         </div>
         <form className="connection-form" onSubmit={(event) => void submit(event)}>

@@ -1,6 +1,7 @@
 package io.uniclog.sonoryx.app.data
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,11 +39,11 @@ class AppSettings(context: Context) {
     private fun save(change: (UiSettings) -> UiSettings) {
         val next = change(_ui.value)
         _ui.value = next
-        prefs.edit()
-            .putString("theme", next.theme.name)
-            .putInt("textSize", next.textSize)
-            .putStringSet("mutedChannels", next.mutedChannels)
-            .putBoolean("memberNotifications", next.memberNotifications)
-            .apply()
+        prefs.edit {
+            putString("theme", next.theme.name)
+            putInt("textSize", next.textSize)
+            putStringSet("mutedChannels", next.mutedChannels)
+            putBoolean("memberNotifications", next.memberNotifications)
+        }
     }
 }

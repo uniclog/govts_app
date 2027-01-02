@@ -463,16 +463,79 @@ func TestRecipientMovesToAnotherServer(t *testing.T) {
 	}
 }
 
-func TestSecondDeviceReplacesTheFirst(t *testing.T) {
+func TestTwoDevicesReceiveLiveMail(t *testing.T) {
 	home := newServer(t, 1, white())
-	first := newPerson(t, 11, home)
-	waitFor(t, usual, "the first is online", first.Online)
-	second := newPerson(t, 11, home)
-	waitFor(t, usual, "the second is online", second.Online)
-	waitFor(t, usual, "the first is offline", func() bool { return !first.Online() })
-	time.Sleep(300 * time.Millisecond)
-	if first.Online() || !second.Online() {
-		t.Error("the devices take the connection from each other")
+	first, second := newPerson(t, 11, home), newPerson(t, 11, home)
+	sender := newPerson(t, 12, home)
+	waitFor(t, usual, "both devices and sender online", func() bool {
+		return first.Online() && second.Online() && sender.Online()
+	})
+	id := sender.Send(first.id, "live")
+	waitFor(t, usual, "both devices receive once", func() bool {
+		return sender.status(id) == client.Delivered && len(first.got()) == 1 && len(second.got()) == 1
+	})
+	reply := first.Send(sender.id, "from first")
+	waitFor(t, usual, "reply delivered", func() bool { return first.status(reply) == client.Delivered })
+	if got := texts(t, second, sender.id); !slices.Equal(got, []string{"live"}) {
+		t.Fatalf("the second device inherited outgoing history: %q", got)
+	}
+	second.Close()
+	id = sender.Send(first.id, "while offline")
+	waitFor(t, usual, "remaining device receives", func() bool {
+		return sender.status(id) == client.Delivered && len(first.got()) == 2
+	})
+	third := newPerson(t, 11, home)
+	waitFor(t, usual, "new device online", third.Online)
+	id = sender.Send(first.id, "after reconnect")
+	waitFor(t, usual, "live delivery resumes", func() bool {
+		return sender.status(id) == client.Delivered && len(first.got()) == 3 && len(third.got()) == 1
+	})
+	if !slices.Equal(third.got(), []string{"after reconnect"}) {
+		t.Fatalf("unexpected replay: %q", third.got())
+	}
+}
+
+func TestDeviceLimitAndIndependentDisconnect(t *testing.T) {
+	home := newServer(t, 1, white())
+	var devices []*person
+	for range 4 {
+		p := newPerson(t, 11, home)
+		waitFor(t, usual, "device online", p.Online)
+		devices = append(devices, p)
+	}
+	extra := newPerson(t, 11, home)
+	waitFor(t, usual, "device limit", func() bool {
+		state := extra.State()
+		return len(state.Servers) == 1 && state.Servers[0].Problem == wire.CodeFull
+	})
+	devices[0].Close()
+	waitFor(t, usual, "slot released", extra.Online)
+	for _, p := range devices[1:] {
+		if !p.Online() || p.State().Replaced {
+			t.Fatal("disconnect affected another device")
+		}
+	}
+}
+
+func TestLegacySessionDoesNotDisplaceNewClients(t *testing.T) {
+	home := newServer(t, 1, white())
+	p := newPerson(t, 11, home)
+	waitFor(t, usual, "current device online", p.Online)
+	keys, err := network.DeriveChatKeys(key(11).Seed())
+	must(t, err)
+	legacy, err := client.Dial(t.Context(), home.relay, keys, 0, client.Events{})
+	must(t, err)
+	defer legacy.Close()
+	next, err := client.Dial(t.Context(), home.relay, keys, 0, client.Events{})
+	must(t, err)
+	defer next.Close()
+	select {
+	case <-legacy.Done():
+	case <-time.After(usual):
+		t.Fatal("legacy connection did not yield")
+	}
+	if !p.Online() || p.State().Replaced {
+		t.Fatal("a legacy connection displaced a current device")
 	}
 }
 

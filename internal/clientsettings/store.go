@@ -35,15 +35,16 @@ type Settings struct {
 	// Locale is the interface language: 2–8 lowercase letters, for example ru, en, ky.
 	// Empty means Russian. Unknown values are kept only if they match that shape,
 	// so a new language does not require a settings change. Version stays 1.
-	Locale       string  `json:"locale,omitempty"`
-	CloseToTray  bool    `json:"closeToTray"`
+	Locale      string `json:"locale,omitempty"`
+	CloseToTray bool   `json:"closeToTray"`
 	// FriendsBackupMS is when the user last saved a copy of their key and
 	// contacts.
-	FriendsBackupMS int64 `json:"friendsBackup,omitempty"`
-	SoundPack    string  `json:"soundPack,omitempty"`
-	SoundVolume  float32 `json:"soundVolume"`
-	MuteOnAway   bool    `json:"muteOnAway"`
-	DeafenOnAway bool    `json:"deafenOnAway"`
+	FriendsBackupMS      int64   `json:"friendsBackup,omitempty"`
+	FriendsBackupContact string  `json:"friendsBackupContact,omitempty"`
+	SoundPack            string  `json:"soundPack,omitempty"`
+	SoundVolume          float32 `json:"soundVolume"`
+	MuteOnAway           bool    `json:"muteOnAway"`
+	DeafenOnAway         bool    `json:"deafenOnAway"`
 	// SoundCues lists button cues the user turned off. A missing id stays on.
 	SoundCues map[string]bool `json:"soundCues,omitempty"`
 	// Announcements are the spoken join, leave, away and return phrases. A

@@ -71,6 +71,7 @@ const (
 	PacketFileAccessRequest
 	PacketFileAccessAck
 	PacketVoiceRelay // downstream voice from multiple sources to one recipient
+	PacketCallEnded  // authenticated notification for the remaining participant
 	PacketEnd
 )
 

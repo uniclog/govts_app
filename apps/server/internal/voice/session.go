@@ -10,9 +10,12 @@ import (
 )
 
 type Session struct {
+	call *directCall
+	// callExpired marks a removed session whose room reached its deadline.
+	callExpired bool
 	// Network marks an account that is attached to this server but is not in
 	// the voice space. It keeps files for friends and administers nothing.
-	Network bool
+	Network     bool
 	ID          uint64
 	UserID      int64
 	JoinLevel   uint16

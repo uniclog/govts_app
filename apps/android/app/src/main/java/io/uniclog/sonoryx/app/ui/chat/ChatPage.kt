@@ -115,7 +115,7 @@ fun ChatPage(controller: WorkspaceController, state: State, inset: PaddingValues
         }
         AnimatedContent(tab to direct, Modifier.weight(1f), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "chat") { (current, conversation) ->
             when (current) {
-                ChatTab.CHANNEL -> if (channelThread != null && room != null) {
+                ChatTab.CHANNEL -> if (channelThread != null) {
                     ChatThread(
                         app = app, target = channelThread, state = state,
                         title = stringResource(R.string.chat_channel_title, room.name), subtitle = null,
@@ -181,7 +181,7 @@ private fun DialogList(dialogs: List<Dialog>, state: State, inset: PaddingValues
             Spacer(Modifier.size(6.dp))
         }
         if (dialogs.isEmpty()) item(key = "empty") {
-            EmptyState(SxIcons.Mail, stringResource(R.string.chat_dialogs_empty), stringResource(R.string.chat_dialogs_hint))
+            EmptyState(SxIcons.Mail, stringResource(R.string.chat_dialogs_empty), hint = stringResource(R.string.chat_dialogs_hint))
         } else if (items.isEmpty()) item(key = "none") {
             EmptyState(SxIcons.Search, stringResource(R.string.chat_dialogs_no_match))
         }

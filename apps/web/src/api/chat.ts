@@ -1,3 +1,4 @@
+import { currentWebMessages } from "../i18n/Locale";
 import { APIError, post, request } from "./http";
 import type { Command, Send } from "./types";
 import { addUpload, controlUpload, forgetUploads, onHandedOver, uploadsOf, uploadsSent } from "./uploads";
@@ -7,8 +8,8 @@ import { addUpload, controlUpload, forgetUploads, onHandedOver, uploadsOf, uploa
 // of the voice server go through the page's WebSocket, those with friends over
 // HTTP; the gateway keeps both the key and the history of the latter.
 
-export type FriendsServer = { server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string };
-export type FriendsServerChoice = { server: string; address: string; alias: string };
+export type FriendsServer = { server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string; voiceAddress?: string };
+export type FriendsServerChoice = { server: string; address: string; alias: string; local?: boolean };
 export type FriendsView = { available: boolean; error?: string; contact: string; online: boolean; replaced: boolean; servers: FriendsServer[]; backupMs: number };
 export type FileTask = { id: string; direction: string; target: { kind: "channel" | "direct"; id: string }; name: string; size: number; offset: number; attachmentId: string; state: string; error?: string };
 export type FileAttachment = { id: string; name: string; size: number; sha256: string; deleted: boolean };
@@ -16,6 +17,7 @@ export type FileCapabilities = { maxFileBytes: number; chunkBytes: number; maxAt
 export type ParticipantDTO = { sessionId: string; userId?: string; displayName: string };
 export type ChatRequestDTO = { context: string; operation: string; kind: string; targetId: string; cursor: string; forward: boolean; clientId: string; text: string; attachmentIds?: string[] };
 export type ChatMessageDTO = {
+  call?: {state: string; expires: number};
   id: string; revision: string; senderId: string; recipientId: string; channelId: string; clientId: string; senderName: string; text: string; sentAtMs: number;
   deleted: boolean; reactions?: { emoji: string; count: number; mine: boolean }[]; attachmentIds?: string[]; status?: string; unknown?: boolean;
 };
@@ -26,7 +28,7 @@ export type ChatPageDTO = {
 };
 
 const friends = "friends";
-let send: Send = () => Promise.reject(new Error("Связь со шлюзом потеряна"));
+let send: Send = () => Promise.reject(new Error(currentWebMessages().gateway.lost));
 let serverName = "";
 const listeners = new Set<(kind: string) => void>();
 
@@ -52,7 +54,7 @@ async function binary(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
     const problem = await response.json().catch(() => undefined);
-    throw new APIError(response.status, problem?.error ?? "Шлюз не ответил");
+    throw new APIError(response.status, problem?.error ?? currentWebMessages().gateway.noAnswer);
   }
   return response.blob();
 }
@@ -72,7 +74,7 @@ async function imageType(data: Blob) {
   if (text.startsWith("\x89PNG")) return "image/png";
   if (text.startsWith("\xff\xd8\xff")) return "image/jpeg";
   if (text.startsWith("RIFF") && text.endsWith("WEBP")) return "image/webp";
-  throw new Error("unsupported image format");
+  throw new Error(currentWebMessages().errors.unsupportedImage);
 }
 
 const maxImageBytes = 32 << 20;
@@ -137,7 +139,7 @@ export const desktopAPI = {
   async chat(input: ChatRequestDTO): Promise<ChatPageDTO> {
     if (input.context === friends) return post<ChatPageDTO>("/api/friends/chat", input);
     const page = await send(serverCommand(input));
-    if (!page) throw new Error("Шлюз не ответил");
+    if (!page) throw new Error(currentWebMessages().gateway.noAnswer);
     return page;
   },
 
@@ -157,8 +159,8 @@ export const desktopAPI = {
     const files = await pickFiles(true);
     if (!files.length) return;
     const { maxAttachments, maxFileBytes } = await request<FileCapabilities>("/api/files/capabilities");
-    if (files.length > maxAttachments) throw new Error("К одному сообщению можно прикрепить не больше " + maxAttachments + " файлов");
-    for (const file of files) if (file.size > maxFileBytes) throw new Error("Файл превышает лимит сервера: " + file.name);
+    if (files.length > maxAttachments) throw new Error(currentWebMessages().errors.attachmentLimit(maxAttachments));
+    for (const file of files) if (file.size > maxFileBytes) throw new Error(currentWebMessages().errors.fileTooLarge(file.name));
     for (const file of files) addUpload(context, kind, target, file);
   },
   fileMetadata(context: string, ids: string[]) {
@@ -173,14 +175,14 @@ export const desktopAPI = {
     const controller = new AbortController();
     const load = async () => {
       const data = await binary(fileURL(context, id), { signal: controller.signal });
-      if (data.size > maxImageBytes) throw new Error("image too large");
+      if (data.size > maxImageBytes) throw new Error(currentWebMessages().errors.imageTooLarge);
       return `data:${await imageType(data)};base64,${await base64(data)}`;
     };
     return Object.assign(load(), { cancel: () => controller.abort() });
   },
   async fileSave(context: string, id: string) {
     const [file] = await desktopAPI.fileMetadata(context, [id]);
-    if (!file || file.deleted) throw new Error("attachment unavailable");
+    if (!file || file.deleted) throw new Error(currentWebMessages().errors.unavailableAttachment);
     save(fileURL(context, id), file.name);
   },
 
@@ -194,9 +196,11 @@ export const desktopAPI = {
   },
   friendsServers: async (): Promise<FriendsServerChoice[]> => [{ server: "", address: window.location.host, alias: serverName }],
   friendsMultipleServers: false,
+  friendCalls: undefined,
   friendsAddServer: (_address: string) => act("register"),
   friendsRemoveServer: (server: string) => act("remove-server", server),
   friendsTakeOver: () => act("take-over"),
+  friendsNewKey: undefined,
   friendsContact: (action: "add" | "rename" | "remove" | "block" | "unblock", contact: string, name = "") => act(action, contact, name),
   friendsOnServer: (_context: string) => request<Record<string, string> | null>("/api/friends/people"),
   async friendsBackup(password: string) {

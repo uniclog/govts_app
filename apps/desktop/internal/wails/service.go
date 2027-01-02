@@ -28,7 +28,8 @@ type Service struct {
 	localVQE localVQEState
 	preferences
 	connectionState
-	friends friendchat.Chat
+	friends     friendchat.Chat
+	callWindows callWindows
 	// audioSwitchMu orders microphone and speaker clicks with their cues.
 	audioSwitchMu     sync.Mutex
 	hotkeyKeys        map[string]string

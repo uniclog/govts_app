@@ -32,7 +32,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -68,6 +67,7 @@ import io.uniclog.sonoryx.app.chat.ChatTarget
 import io.uniclog.sonoryx.app.chat.idLess
 import io.uniclog.sonoryx.app.ui.chat.ChatPage
 import io.uniclog.sonoryx.app.ui.components.CountBadge
+import io.uniclog.sonoryx.app.ui.components.rememberFullSheetState
 import io.uniclog.sonoryx.app.ui.components.VoiceControl
 import io.uniclog.sonoryx.app.ui.settings.SettingsPage
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
@@ -195,7 +195,7 @@ fun Workspace(app: SonoryxApp, state: State) {
     if (controller.settingsOpen) {
         ModalBottomSheet(
             onDismissRequest = { controller.settingsOpen = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = rememberFullSheetState(),
             containerColor = colors.window,
         ) { SettingsPage(app, state, PaddingValues(bottom = 24.dp)) }
     }

@@ -66,6 +66,7 @@ type Event struct {
 type Client struct {
 	config Config
 	keys   *network.ChatKeys
+	device network.NoteID
 	store  *store
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -74,8 +75,9 @@ type Client struct {
 	sending chan struct{} // wakes the queue
 	told    chan struct{} // wakes the events
 
-	mailMu   sync.Mutex // messages from several servers are handled in turn
-	recordMu sync.Mutex // one change of the servers or the record at a time
+	mailMu    sync.Mutex                        // messages from several servers are handled in turn
+	decisions map[network.NoteID]deviceDecision // live decisions that arrived before their invitation
+	recordMu  sync.Mutex                        // one change of the servers or the record at a time
 
 	mu       sync.Mutex
 	servers  map[network.ID]server
@@ -134,6 +136,27 @@ func usual(value, otherwise time.Duration) time.Duration {
 }
 
 func (c *Client) load() error {
+	id, err := getMeta(c.store.db, metaDevice)
+	if err != nil {
+		return err
+	}
+	if len(id) == 0 {
+		c.device = network.NewNoteID()
+		// A pre-device database could have been stopped by the old
+		// single-session rule. Try the negotiated protocol on upgrade.
+		if err := c.store.tx(func(tx *sql.Tx) error {
+			if err := setMeta(tx, metaReplaced, nil); err != nil {
+				return err
+			}
+			return setMeta(tx, metaDevice, c.device[:])
+		}); err != nil {
+			return err
+		}
+	} else if len(id) != len(c.device) || network.NoteID(id) == (network.NoteID{}) {
+		return errors.New("invalid device ID")
+	} else {
+		c.device = network.NoteID(id)
+	}
 	servers, err := c.store.servers()
 	if err != nil {
 		return err
@@ -193,7 +216,7 @@ func (c *Client) tell(event Event) {
 
 func (c *Client) tellStatus(notes ...Note) {
 	for _, note := range notes {
-		if note.Type == network.MessageReaction {
+		if note.Type == network.MessageReaction || note.Type == network.MessageCallState {
 			continue // the person sees only the reaction itself
 		}
 		c.tell(Event{Kind: EventStatus, Peer: note.Peer, Note: &note})
@@ -385,9 +408,10 @@ func (c *Client) Resend(number int64) error {
 // ServerState is one of the user's servers as the user sees it.
 type ServerState struct {
 	network.Relay
-	Home    bool // the user has chosen it
-	Mailbox bool // it keeps the user's mail
-	Online  bool
+	VoiceAddress string
+	Home         bool // the user has chosen it
+	Mailbox      bool // it keeps the user's mail
+	Online       bool
 	// Problem is a code such as wire.CodeNoAccount, or the text of an error.
 	// It is empty while the server works.
 	Problem string
@@ -397,8 +421,7 @@ type ServerState struct {
 type State struct {
 	// Online means that messages can be sent now.
 	Online bool
-	// Replaced means that the key works on another device and this one has
-	// stopped. TakeOver returns it here.
+	// Replaced reports a displaced legacy session or duplicate device ID.
 	Replaced bool
 	// Mailboxes counts the chosen servers that keep mail.
 	Mailboxes int
@@ -413,11 +436,14 @@ func (c *Client) State() State {
 		if s.home == 0 {
 			continue
 		}
-		view := ServerState{Relay: s.Relay, Home: true, Mailbox: s.mailbox}
+		view := ServerState{Relay: s.Relay, Home: true, Mailbox: s.mailbox && slices.Contains(c.record.Mailbox, s.ID)}
 		if l := c.links[s.ID]; l != nil {
 			view.Online, view.Problem = l.conn != nil, l.problem
+			if l.conn != nil {
+				view.VoiceAddress = voiceAddress(l.conn.Server, time.Now())
+			}
 		}
-		if s.mailbox {
+		if view.Mailbox {
 			state.Mailboxes++
 		}
 		state.Servers = append(state.Servers, view)
@@ -425,9 +451,9 @@ func (c *Client) State() State {
 	return state
 }
 
-// AddServer attaches the user to one more server, up to
-// network.MaxUserDiscovery. The account must already exist there. Adding a
-// server again changes its address and tries to connect at once.
+// AddServer attaches the user to one more server. The account must already
+// exist there. Adding a server again changes its address and tries to connect
+// at once.
 func (c *Client) AddServer(relay network.Relay) error {
 	if relay.ID.IsZero() || relay.Addr == "" {
 		return errors.New("a server needs an address and a key")
@@ -439,15 +465,8 @@ func (c *Client) AddServer(relay network.Relay) error {
 		s.Relay = relay
 		if newHome {
 			s.retiring = false
-			homes := 0
 			for _, other := range servers {
-				if other.home > 0 {
-					homes++
-				}
 				s.home = max(s.home, other.home)
-			}
-			if homes >= network.MaxUserDiscovery {
-				return fmt.Errorf("the user already has %d servers", homes)
 			}
 			s.home++
 		}
@@ -467,8 +486,8 @@ func (c *Client) AddServer(relay network.Relay) error {
 // ErrRegister means the registration attempt failed.
 var ErrRegister = errors.New("registration failed")
 
-// Register waits for a new server to accept the account and, when there is
-// room for another mailbox, to confirm that it can store messages.
+// Register waits for a new server to accept the account and to confirm that it
+// can store messages.
 func (c *Client) Register(ctx context.Context, relay network.Relay) error {
 	for _, s := range c.State().Servers {
 		if s.Relay.ID == relay.ID {
@@ -486,11 +505,11 @@ func (c *Client) Register(ctx context.Context, relay network.Relay) error {
 		for _, s := range state.Servers {
 			switch {
 			case s.Relay.ID != relay.ID:
-			case s.Online && !s.Mailbox && state.Mailboxes < network.MaxUserMailbox:
+			case s.Online && !s.Mailbox:
 				return fail(ErrNoMailbox)
 			case s.Online:
 				return nil
-			case s.Problem == wire.CodeNoAccount || s.Problem == wire.CodeBanned:
+			case s.Problem == wire.CodeNoAccount || s.Problem == wire.CodeBanned || s.Problem == ProblemRecordTooLarge:
 				return fail(fmt.Errorf("%w: %s", ErrRegister, s.Problem))
 			case s.Problem != "":
 				return fail(ErrRegister)
@@ -517,7 +536,7 @@ func (c *Client) RemoveServer(id network.ID) error {
 		}
 		// An attachment can complete after the registration request times out.
 		// Keep the withdrawal pending even if its ticket has not arrived yet.
-		s.retiring = !s.mailbox
+		s.retiring = !s.mailbox || !slices.Contains(c.record.Mailbox, id)
 		s.until = max(s.until, time.Now().Add(network.TicketTTL).UnixMilli())
 		s.home, s.mailbox = 0, false
 		servers[id] = s
@@ -544,7 +563,7 @@ func (c *Client) RemoveServer(id network.ID) error {
 	return c.updateRecord()
 }
 
-// TakeOver makes this the device where the key works.
+// TakeOver retries a displaced session.
 func (c *Client) TakeOver() error {
 	c.recordMu.Lock()
 	err := c.store.tx(func(tx *sql.Tx) error {
@@ -567,7 +586,7 @@ func (c *Client) TakeOver() error {
 	return nil
 }
 
-// stopReplaced gives way to another device with the same key.
+// stopReplaced handles a legacy node or two connections with the same device ID.
 func (c *Client) stopReplaced() {
 	c.mu.Lock()
 	if c.replaced || c.ctx.Err() != nil {
@@ -600,7 +619,7 @@ func (c *Client) handleMail(conn *Conn, mail wire.Mail) {
 		_ = conn.Ack(mail.Msg)
 		return
 	}
-	got, err := c.store.receive(message, time.Now())
+	got, err := c.receiveMessage(message, time.Now())
 	if err != nil {
 		c.config.Log(fmt.Sprintf("a message was not saved: %v", err))
 		conn.Close() // it comes again on the next connection
@@ -620,6 +639,20 @@ func (c *Client) handleMail(conn *Conn, mail wire.Mail) {
 	if got.answer {
 		wake(c.sending)
 	}
+}
+
+// The caller holds mailMu. Save the invitation, any early decision and the
+// delivery receipt together before exposing the message to the UI.
+func (c *Client) receiveMessage(message network.Message, now time.Time) (received, error) {
+	decision, ok := c.decisions[message.ID]
+	if !ok || message.Type != network.MessageCall || !now.Before(decision.expires) {
+		return c.store.receive(message, now)
+	}
+	got, err := c.store.receiveWithDecision(message, now, &decision.update)
+	if err == nil {
+		delete(c.decisions, message.ID)
+	}
+	return got, err
 }
 
 func sortedServers(servers map[network.ID]server) []server {

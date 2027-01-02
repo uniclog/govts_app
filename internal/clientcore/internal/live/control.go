@@ -15,6 +15,7 @@ import (
 )
 
 var ErrConnectionLost = errors.New("connection lost")
+var ErrCallEnded = errors.New("call ended")
 
 const (
 	HeartbeatInterval    = 5 * time.Second
@@ -47,6 +48,10 @@ func ControlLoop(
 			}
 
 			switch packet.Type {
+			case protocol.PacketCallEnded:
+				if packet.RequestID == 0 && packet.Sequence == 0 && len(packet.Payload) == 0 {
+					return ErrCallEnded
+				}
 			case protocol.PacketVoiceSummary, protocol.PacketVoiceReport:
 				if packet.RequestID == 0 && packet.Sequence == 0 {
 					if err := state.AcceptVoiceTelemetry(generation, packet, time.Now()); err != nil {

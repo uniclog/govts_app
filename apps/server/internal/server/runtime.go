@@ -275,7 +275,8 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 				return fmt.Errorf("network: %w", err)
 			}
 			networkNode, err = node.New(node.Config{
-				Key: signer, Relays: config.Network.Relays, Roots: roots, Bootstraps: bootstraps, Bootstrap: config.Network.Bootstrap, Port: uint16(mediaPort), AllowLocal: config.Network.AllowLocal,
+				VoicePort: uint16(config.VoicePort),
+				Key:       signer, Relays: config.Network.Relays, Roots: roots, Bootstraps: bootstraps, Bootstrap: config.Network.Bootstrap, Port: uint16(mediaPort), AllowLocal: config.Network.AllowLocal,
 				KnownPath:  filepath.Join(filepath.Dir(config.DatabasePath), "sonoryx-network.json"),
 				BlocksPath: filepath.Join(filepath.Dir(config.DatabasePath), "sonoryx-network-blocked.json"),
 				Discovery:  config.Network.Discovery, Mailbox: config.Network.Mailbox, Version: config.Version,
@@ -294,6 +295,7 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 			}
 			defer networkNode.Close()
 			files.node.Store(networkNode)
+			authenticator.AllowCall = networkNode.AllowCall
 			config.Network.logBootstrap(bootstraps, networkNode.ID(), mediaPort)
 			httpsHandler = withNetwork(networkNode, handler)
 		}
@@ -350,6 +352,7 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 			ctx,
 			hub,
 			cache,
+			conn,
 			SessionTimeout,
 			CleanupInterval,
 			policyGate,

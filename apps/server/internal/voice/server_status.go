@@ -67,7 +67,7 @@ func handleServerStatus(conn *udp.ServerPacketConn, hub *Hub, limiter *statusLim
 		return
 	}
 	hub.mu.RLock()
-	enabled, count, version := hub.publicStatus, len(hub.sessions), hub.serverVersion
+	enabled, count, version := hub.publicStatus, hub.publicCountLocked(), hub.serverVersion
 	hub.mu.RUnlock()
 	if !enabled || !limiter.allow(addr.AddrPort().Addr(), time.Now()) {
 		return

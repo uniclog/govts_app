@@ -21,15 +21,16 @@ func CleanupLoopWithPolicyGate(
 	ctx context.Context,
 	hub *voice.Hub,
 	cache *voice.RequestCache,
+	writer voice.EventWriter,
 	timeout time.Duration,
 	interval time.Duration,
 	gate *sync.Mutex,
 	codecs ...*protocol.SecureDatagramCodec,
 ) error {
-	return cleanupLoop(ctx, hub, cache, timeout, interval, gate, codecs...)
+	return cleanupLoop(ctx, hub, cache, writer, timeout, interval, gate, codecs...)
 }
 
-func cleanupLoop(ctx context.Context, hub *voice.Hub, cache *voice.RequestCache, timeout, interval time.Duration, gate *sync.Mutex, codecs ...*protocol.SecureDatagramCodec) error {
+func cleanupLoop(ctx context.Context, hub *voice.Hub, cache *voice.RequestCache, writer voice.EventWriter, timeout, interval time.Duration, gate *sync.Mutex, codecs ...*protocol.SecureDatagramCodec) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -45,6 +46,7 @@ func cleanupLoop(ctx context.Context, hub *voice.Hub, cache *voice.RequestCache,
 			removed := hub.RemoveInactive(now, timeout)
 
 			for _, session := range removed {
+				voice.NotifyExpiredCall(writer, session)
 				if len(codecs) > 0 && codecs[0] != nil {
 					codecs[0].Remove(session.ID)
 				}

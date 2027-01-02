@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.ui.MainActivity
 
@@ -53,7 +54,7 @@ class Notifier(private val context: Context) {
             .setContentIntent(open)
             .setCategory(if (channel == MESSAGES) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_SOCIAL)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(tag, 0, notification) }
+        bestEffort("Show notification") { NotificationManagerCompat.from(context).notify(tag, 0, notification) }
     }
 
     fun clear(tag: String) {

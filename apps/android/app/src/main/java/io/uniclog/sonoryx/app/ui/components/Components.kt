@@ -24,14 +24,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -42,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,6 +59,13 @@ import io.uniclog.sonoryx.app.ui.theme.AvatarInk
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
 import io.uniclog.sonoryx.app.ui.theme.SxIcons
 import io.uniclog.sonoryx.app.ui.theme.avatarColour
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberFullSheetState() = rememberBottomSheetState(
+    initialValue = SheetValue.Hidden,
+    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+)
 
 /** Round avatar with the first letter; a pulsing accent ring while speaking. */
 @Composable
@@ -156,6 +170,21 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier, size: Dp = 8.dp) {
     Box(modifier.size(size).clip(CircleShape).background(color))
 }
 
+@Composable
+fun PasswordField(state: TextFieldState, label: String, onGo: () -> Unit) {
+    OutlinedSecureTextField(
+        state = state,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        leadingIcon = { Icon(SxIcons.Lock, null, Modifier.size(20.dp), tint = Sonoryx.colors.muted) },
+        shape = RoundedCornerShape(14.dp),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+        onKeyboardAction = { onGo() },
+        textObfuscationMode = TextObfuscationMode.Hidden,
+        colors = fieldColors(),
+    )
+}
+
 /** Rounded field of the connection form. */
 @Composable
 fun SxField(
@@ -167,8 +196,6 @@ fun SxField(
     placeholder: String? = null,
     enabled: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = Sonoryx.colors
@@ -184,18 +211,22 @@ fun SxField(
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        visualTransformation = visualTransformation,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.field,
-            unfocusedContainerColor = colors.field,
-            disabledContainerColor = colors.field,
-            focusedBorderColor = colors.accentBlue,
-            unfocusedBorderColor = colors.line,
-            focusedLabelColor = colors.accentBlue,
-            unfocusedLabelColor = colors.muted,
-            cursorColor = colors.accentBlue,
-        ),
+        colors = fieldColors(),
+    )
+}
+
+@Composable
+private fun fieldColors(): TextFieldColors {
+    val colors = Sonoryx.colors
+    return OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.field,
+        unfocusedContainerColor = colors.field,
+        disabledContainerColor = colors.field,
+        focusedBorderColor = colors.accentBlue,
+        unfocusedBorderColor = colors.line,
+        focusedLabelColor = colors.accentBlue,
+        unfocusedLabelColor = colors.muted,
+        cursorColor = colors.accentBlue,
     )
 }
 
@@ -257,7 +288,7 @@ fun VoiceControl(
 
 /** Centered placeholder: icon, title and a hint. */
 @Composable
-fun EmptyState(icon: ImageVector, title: String, hint: String? = null, modifier: Modifier = Modifier) {
+fun EmptyState(icon: ImageVector, title: String, modifier: Modifier = Modifier, hint: String? = null) {
     Column(
         modifier.fillMaxWidth().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -276,7 +307,7 @@ fun EmptyState(icon: ImageVector, title: String, hint: String? = null, modifier:
 
 /** Small rounded tag (e.g. "you", "away"). */
 @Composable
-fun Tag(text: String, color: Color = Sonoryx.colors.muted, modifier: Modifier = Modifier) {
+fun Tag(text: String, modifier: Modifier = Modifier, color: Color = Sonoryx.colors.muted) {
     Text(
         text,
         modifier = modifier

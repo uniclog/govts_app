@@ -121,7 +121,8 @@ type Config struct {
 	// BlocksPath is the file for the servers and users that the owner blocks.
 	BlocksPath string
 	// Port is where other servers can connect from outside.
-	Port uint16
+	Port      uint16
+	VoicePort uint16
 	// KnownPath is the file for the servers to return to after a restart.
 	KnownPath string
 	// AllowLocal lets records lead to private addresses. It is for tests:
@@ -147,15 +148,16 @@ type Config struct {
 
 // Node is this server's part of the network.
 type Node struct {
-	key      ed25519.PrivateKey
-	id       network.ID
-	relays   []network.Relay
-	versions []int
-	timing   timing
-	limits   limits
-	port     uint16
-	local    func(network.ID) (network.Signed, bool)
-	woken    chan struct{}
+	key       ed25519.PrivateKey
+	id        network.ID
+	relays    []network.Relay
+	versions  []int
+	timing    timing
+	limits    limits
+	port      uint16
+	voicePort uint16
+	local     func(network.ID) (network.Signed, bool)
+	woken     chan struct{}
 
 	allowLocal bool
 	bootstrap  bool
@@ -202,7 +204,8 @@ type Node struct {
 	peopleRevision     uint64     // changes when a chat key is attached or detached
 	usersMu            sync.Mutex // held while hosted changes
 	hosted             map[network.ID]hosted
-	sessions           map[network.ID]*session
+	sessions           map[network.ID]map[network.NoteID]*session
+	mailMu             sync.Mutex // enqueue for all online devices before the first acknowledgement
 	journal            sessionJournal
 	users              int // connections, finished or not
 	userLimits         *lru[network.ID, *userLimits]
@@ -237,7 +240,7 @@ func New(config Config) (*Node, error) {
 	n := &Node{
 		key: config.Key, id: network.PublicID(config.Key), relays: config.Relays,
 		versions: []int{1}, timing: defaultTiming,
-		limits: defaultLimits, port: config.Port, allowLocal: config.AllowLocal,
+		limits: defaultLimits, port: config.Port, voicePort: config.VoicePort, allowLocal: config.AllowLocal,
 		woken: make(chan struct{}, 1),
 		peers: map[network.ID]*peer{}, pending: map[netip.Prefix]int{},
 		confirmations: map[network.ID]confirmation{},
@@ -251,7 +254,7 @@ func New(config Config) (*Node, error) {
 		treesWoken:    make(chan struct{}, 1),
 
 		discovery: config.Discovery, mailbox: config.Mailbox, account: config.Account, files: config.Files,
-		sessions: map[network.ID]*session{}, userLimits: newLRU[network.ID, *userLimits](maxHosted),
+		sessions: map[network.ID]map[network.NoteID]*session{}, userLimits: newLRU[network.ID, *userLimits](maxHosted),
 		sources: newLRU[network.ID, *rate.Limiter](maxKnown), transits: newLRU[wire.RequestID, *transit](maxTransits),
 		unreachable: newLRU[network.ID, struct{}](maxKnown), visits: map[network.ID]chan struct{}{},
 		sending: map[int64]bool{}, queueWoken: make(chan struct{}, 1),
@@ -352,8 +355,10 @@ func (n *Node) Close() {
 	for _, p := range n.peers {
 		conns = append(conns, p.conn)
 	}
-	for _, s := range n.sessions {
-		conns = append(conns, s.conn)
+	for _, devices := range n.sessions {
+		for _, s := range devices {
+			conns = append(conns, s.conn)
+		}
 	}
 	n.mu.Unlock()
 	var closing sync.WaitGroup

@@ -78,6 +78,7 @@ func HandleDisconnectPacket(
 	cache *RequestCache,
 	packet protocol.VoicePacket,
 	addr *net.UDPAddr,
+	writers ...EventWriter,
 ) error {
 	if err := ValidateSessionAddr(hub, packet.SessionID, addr); err != nil {
 		// The client repeats Disconnect in case one is lost; a copy that
@@ -87,15 +88,19 @@ func HandleDisconnectPacket(
 		}
 		return err
 	}
-	session, ok := hub.Get(packet.SessionID)
+	removed, peer, ok := hub.removeSession(packet.SessionID)
 	if !ok {
 		return nil
 	}
-	removed, ok := hub.Remove(session.ID)
-	if !ok {
-		return nil
+	cache.RemoveSession(removed.ID)
+	if peer != nil {
+		cache.RemoveSession(peer.ID)
+		for _, writer := range writers {
+			// The peer's transport key remains available until the cleanup
+			// loop runs. A missed notification is recovered at reauthentication.
+			writeCallEnded(writer, peer)
+		}
 	}
-	cache.RemoveSession(session.ID)
 	log.Printf("client disconnected: id=%d, name=%s", packet.SessionID, removed.Name)
 	return nil
 }

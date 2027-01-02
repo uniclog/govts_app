@@ -196,10 +196,7 @@ func (n *Node) Unblock(kind BlockKind, id network.ID) (bool, error) {
 func (n *Node) cutOff(key network.ID) error {
 	err := n.changeUser(key, func(h *hosted) error { *h = hosted{}; return nil })
 	err = errors.Join(err, n.store.dropUnsent(key, time.Now()))
-	n.mu.Lock()
-	s := n.sessions[key]
-	n.mu.Unlock()
-	if s != nil {
+	for _, s := range n.devices(key) {
 		n.dismiss(s, wire.CodeBanned, "the owner of the server has blocked you")
 	}
 	return err

@@ -11,7 +11,8 @@ import (
 
 var (
 	// ErrInvalid means the record is malformed or breaks a limit.
-	ErrInvalid = errors.New("invalid record")
+	ErrInvalid        = errors.New("invalid record")
+	ErrRecordTooLarge = invalid("the body is too long")
 	// ErrSignature means the record was not signed by the key it names, or was
 	// signed as a record of another type.
 	ErrSignature = errors.New("wrong signature")
@@ -43,7 +44,7 @@ func sign(label string, key ed25519.PrivateKey, record any) (Signed, error) {
 		return Signed{}, err
 	}
 	if len(body) > bodyLimit(label) {
-		return Signed{}, invalid("the body is too long")
+		return Signed{}, ErrRecordTooLarge
 	}
 	return Signed{Body: body, Sig: ed25519.Sign(key, signedBytes(label, body))}, nil
 }
@@ -96,10 +97,10 @@ func checkPeriod(issued, expires int64, ttl time.Duration, now time.Time) error 
 	return nil
 }
 
-// checkIDs accepts from one to limit different, non-empty IDs.
-func checkIDs(ids []ID, limit int) error {
-	if len(ids) == 0 || len(ids) > limit {
-		return invalid("wrong number of servers")
+// checkIDs accepts one or more different, non-empty IDs.
+func checkIDs(ids []ID) error {
+	if len(ids) == 0 {
+		return invalid("no servers")
 	}
 	for i, id := range ids {
 		if id.IsZero() {

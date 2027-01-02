@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +87,7 @@ fun ChannelsPage(controller: WorkspaceController, state: State, inset: PaddingVa
     ) {
         item(key = "header") {
             PageHeader(
-                "$serverName · ${stringResource(R.string.channels_online, state.participants.size)}",
+                "$serverName · ${pluralStringResource(R.plurals.people_online, state.participants.size, state.participants.size)}",
                 stringResource(R.string.channels_title),
                 online = state.status == Status.CONNECTED, horizontal = 0.dp,
             ) {

@@ -36,7 +36,7 @@ const help = `/add <contact> [name]  add a friend or accept a request
 /servers               your servers and what is wrong with them
 /server <sono-relay:…> attach to one more server
 /leave <sono-relay:…>  leave a server
-/takeover              work here after another device took the key
+/takeover              retry a displaced connection
 /backup <file> <password>
 /quit`
 
@@ -46,7 +46,7 @@ func main() {
 	join := flag.String("join", "", "address of a voice space to join the network through")
 	password := flag.String("password", "", "password of the voice space, if it has one")
 	relay := flag.String("relay", "", "another server to attach to, as sono-relay:host:port#key")
-	restore := flag.String("restore", "", "file made by /backup, to move here from another device")
+	restore := flag.String("restore", "", "file made by /backup, to use the same key here")
 	backupPassword := flag.String("restore-password", "", "password of that file")
 	replace := flag.Bool("restore-replace", false, "let -restore replace another key in -data; the old files stay beside")
 	allowLocal := flag.Bool("allow-local", false, "for tests on one computer: let file servers have private addresses")
@@ -140,7 +140,7 @@ func (c *chat) show(event friends.Event) {
 		fmt.Printf("  [%d %s]\n", event.Message.Number, event.Message.Status)
 	case friends.EventState:
 		if c.State().Replaced {
-			fmt.Println("! your key works on another device; /takeover returns it here")
+			fmt.Println("! connection displaced by a legacy node or another copy of this device; /takeover retries")
 		}
 	}
 }

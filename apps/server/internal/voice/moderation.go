@@ -18,7 +18,9 @@ func (h *Hub) checkModerationLocked(actorID, targetID uint64, permission uint8) 
 	if actor == nil || target == nil {
 		return nil, ErrSessionNotFound
 	}
-	if actor.UserID <= 0 || actor.Permissions&permission == 0 {
+	// A direct call has no space account. Removing one of its sessions
+	// independently would leave a seat in the room and corrupt capacity.
+	if target.call != nil || actor.UserID <= 0 || actor.Permissions&permission == 0 {
 		return nil, ErrPermissionDenied
 	}
 	if actorID == targetID && permission != persist.PermissionDrag {

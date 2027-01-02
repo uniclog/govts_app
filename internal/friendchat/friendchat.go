@@ -47,6 +47,8 @@ type Chat struct {
 	Name func() string
 	// Event is told the kind of every change. It may be nil.
 	Event func(kind string)
+	// Incoming opens a live invitation even when the conversation is hidden.
+	Incoming func(contact, message string)
 
 	mu          sync.Mutex
 	registerMu  sync.Mutex
@@ -54,6 +56,8 @@ type Chat struct {
 	config      friends.Config
 	problem     error
 	registering string // a server that has not answered yet
+	call        *activeCall
+	callFailed  bool
 
 	// changed holds the numbers of messages whose status or reactions changed;
 	// the revision of the first is changedFrom+1.
@@ -76,10 +80,21 @@ func (s *Chat) Open(config friends.Config) {
 }
 
 func (s *Chat) Close() {
+	s.registerMu.Lock()
+	defer s.registerMu.Unlock()
+	s.close()
+}
+
+func (s *Chat) close() {
 	s.mu.Lock()
+	call := s.call
 	client := s.client
 	s.client = nil
 	s.mu.Unlock()
+	if call != nil {
+		call.cancel()
+		<-call.done
+	}
 	if client != nil {
 		if err := client.Close(); err != nil {
 			log.Printf("close personal messages: %v", err)
@@ -104,6 +119,30 @@ func (s *Chat) ownName() string {
 }
 
 func (s *Chat) event(event friends.Event) {
+	if m := event.Message; m != nil && m.Call != nil {
+		if s.Incoming != nil && event.Kind == friends.EventMessage && !m.Mine && m.Call.State == "ringing" && m.Call.Expires > time.Now().UnixMilli() {
+			s.Incoming(m.Contact, strconv.FormatInt(m.Number, 10))
+		}
+		s.mu.Lock()
+		if call := s.call; call != nil && call.number == m.Number && m.Call.State != "accepted" && m.Call.State != "ringing" {
+			// A failed connection can reach us through the chat before the
+			// voice session returns. Preserve the reason across cancellation.
+			s.callFailed = m.Call.State == "failed"
+			call.cancel()
+		}
+		s.mu.Unlock()
+	}
+	if event.Kind == friends.EventContacts {
+		s.mu.Lock()
+		call, client := s.call, s.client
+		s.mu.Unlock()
+		if call != nil && client != nil && call.contact == event.Contact {
+			person, err := client.LookupContact(call.contact)
+			if err != nil || person.State != friends.Friend {
+				call.cancel()
+			}
+		}
+	}
 	if m := event.Message; m != nil && event.Kind != friends.EventMessage {
 		s.markChanged(m.Number)
 	}
@@ -279,10 +318,50 @@ type body struct {
 
 func (b body) Close() error { b.release(); return nil }
 
+// NewKey checks the contact shown in the confirmation before switching the
+// local identity. Opening the new database also starts a fresh transfer queue.
+func (s *Chat) NewKey(contact string) error {
+	s.registerMu.Lock()
+	defer s.registerMu.Unlock()
+	s.mu.Lock()
+	client := s.client
+	if client == nil || client.Contact() != contact {
+		s.mu.Unlock()
+		return ErrOtherIdentity
+	}
+	if s.call != nil {
+		s.mu.Unlock()
+		return errors.New("friends-key-call")
+	}
+	s.client = nil
+	s.mu.Unlock()
+
+	err := client.Close()
+	if err == nil {
+		err = friends.NewKey(s.config)
+	}
+	s.mu.Lock()
+	s.client, s.problem = friends.Open(s.config)
+	if err == nil {
+		s.callFailed = false
+		s.changedMu.Lock()
+		s.changed, s.changedFrom = nil, 0
+		s.changedMu.Unlock()
+	}
+	problem := s.problem
+	s.mu.Unlock()
+	if s.Event != nil {
+		s.Event("state")
+	}
+	return errors.Join(err, problem)
+}
+
 // Restore puts a copy on this device. After nil the messages stay closed: the
 // voice client has read the old key and has to start again too.
 func (s *Chat) Restore(copied []byte, password string, replace bool) error {
-	s.Close()
+	s.registerMu.Lock()
+	defer s.registerMu.Unlock()
+	s.close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := friends.Restore(s.config, copied, password, replace)
@@ -430,7 +509,9 @@ func (n names) displayName() string {
 func (n names) message(m friends.Message) Message {
 	number := strconv.FormatInt(m.Number, 10)
 	view := Message{ID: number, ClientID: m.ClientID, Revision: "0", SenderID: m.Contact, RecipientID: n.own, ChannelID: "0", SenderName: n.displayName(), Text: m.Text, SentAtMS: m.TimeMS, Status: string(m.Status)}
-	if m.Type != friends.TypeText {
+	if m.Call != nil {
+		view.Call = &CallCard{State: m.Call.State, Expires: m.Call.Expires}
+	} else if m.Type != friends.TypeText {
 		view.Unknown = true
 	}
 	if m.Mine {

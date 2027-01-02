@@ -171,7 +171,7 @@ export function SettingsPage({ inSession, devices, deafened, onDeafen, appearanc
                 onChange={(value) => { applyReduceMotion(value); setReduceMotion(value); }} />
             </section>
             {settings && <section className="settings-card"><h3>{m.settings.sounds}</h3>
-              <Select id="sound-pack" label={m.settings.soundPack} hint={m.settings.soundPackHint} value={settings.soundPack || "soft"} disabled={pending}
+              <Select id="sound-pack" label={m.settings.soundPack} value={settings.soundPack || "soft"} disabled={pending}
                 options={[
                   { value: "short", label: m.settings.packShort }, { value: "soft", label: m.settings.packSoft }, { value: "low", label: m.settings.packLow },
                   { value: "double", label: m.settings.packDouble }, { value: "signal", label: m.settings.packSignal },
@@ -184,24 +184,25 @@ export function SettingsPage({ inSession, devices, deafened, onDeafen, appearanc
               <div className="sound-cues">
                 <h4>{m.settings.soundCues}</h4>
                 <p className="device-hint">{m.settings.soundCuesHint}</p>
-                {(Object.keys(m.settings.cues) as (keyof typeof m.settings.cues)[]).map((id) => cueToggle(id, m.settings.cues[id]))}
+                {(Object.keys(m.settings.cues) as (keyof typeof m.settings.cues)[]).filter((id) => id !== "call" && id !== "user-join" && id !== "user-leave")
+                  .map((id) => cueToggle(id, m.settings.cues[id]))}
               </div>
             </section>}
-            {settings && <section className="settings-card"><h3>{m.settings.announce.title}</h3>
-              <p className="device-hint">{m.settings.announce.hint}</p>
-              {toggle("cueJoin", m.settings.announce.joinCue, m.settings.announce.cueHint)}
-              {toggle("cueLeave", m.settings.announce.leaveCue, m.settings.announce.cueHint)}
-              {toggle("announceJoin", m.settings.announce.join, m.settings.announce.joinHint)}
-              {toggle("announceLeave", m.settings.announce.leave, m.settings.announce.leaveHint)}
-              {toggle("announceAway", m.settings.announce.away, m.settings.announce.awayHint)}
-              {toggle("announceReturned", m.settings.announce.returned, m.settings.announce.returnedHint)}
-              <Select id="announce-voice" label={m.settings.announce.voice} value={settings.announceVoice} disabled={pending}
-                options={[{ value: "female", label: m.settings.announce.female }, { value: "male", label: m.settings.announce.male }]}
+            {settings && <section className="settings-card"><h3>{w.settings.announce.title}</h3>
+              <p className="device-hint">{w.settings.announce.hint}</p>
+              {toggle("cueJoin", w.settings.announce.joinCue, w.settings.announce.cueHint)}
+              {toggle("cueLeave", w.settings.announce.leaveCue, w.settings.announce.cueHint)}
+              {toggle("announceJoin", w.settings.announce.join, w.settings.announce.joinHint)}
+              {toggle("announceLeave", w.settings.announce.leave, w.settings.announce.leaveHint)}
+              {toggle("announceAway", w.settings.announce.away, w.settings.announce.awayHint)}
+              {toggle("announceReturned", w.settings.announce.returned, w.settings.announce.returnedHint)}
+              <Select id="announce-voice" label={w.settings.announce.voice} value={settings.announceVoice} disabled={pending}
+                options={[{ value: "female", label: w.settings.announce.female }, { value: "male", label: w.settings.announce.male }]}
                 onChange={(choice) => void apply({ name: "announceVoice", choice })} />
-              <Select id="announce-language" label={m.settings.announce.language} value={settings.announceLanguage} disabled={pending}
+              <Select id="announce-language" label={w.settings.announce.language} value={settings.announceLanguage} disabled={pending}
                 options={[{ value: "ru", label: "Русский" }, { value: "en", label: "English" }, { value: "ky", label: "Кыргызча" }]}
                 onChange={(choice) => void apply({ name: "announceLanguage", choice })} />
-              <PreviewButton start={() => preview("/api/audio/announcement-preview")} label={m.settings.announce.preview} />
+              <PreviewButton start={() => preview("/api/audio/announcement-preview")} label={w.settings.announce.preview} />
             </section>}
           </>}
           {section === "behavior" && <>

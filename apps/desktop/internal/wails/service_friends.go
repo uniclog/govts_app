@@ -14,6 +14,7 @@ import (
 	"uniclog.io/sonoryx/sdk"
 	"uniclog.io/sonoryx/sdk/files"
 	"uniclog.io/sonoryx/sdk/network/friends"
+	"uniclog.io/sonoryx/sdk/servers"
 )
 
 // Messages of friends use the chat of the voice space with this chat context.
@@ -30,7 +31,13 @@ type (
 // OpenFriends opens the personal messages. Nothing connects until the user
 // has chosen a server.
 func OpenFriends(s *Service, config friends.Config, emit func(name string, data any)) {
+	s.callWindows.mu.Lock()
+	s.callWindows.closed = false
+	s.callWindows.mu.Unlock()
 	s.friends.Name = s.SavedDisplayName
+	s.friends.Incoming = func(contact, message string) {
+		go func() { _ = s.openFriendCall(contact, message) }()
+	}
 	s.friends.Event = func(kind string) {
 		if emit != nil {
 			emit("friends-changed", kind)
@@ -39,9 +46,19 @@ func OpenFriends(s *Service, config friends.Config, emit func(name string, data 
 	s.friends.Open(config)
 }
 
-func CloseFriends(s *Service) { s.friends.Close() }
+func CloseFriends(s *Service) {
+	s.callWindows.mu.Lock()
+	s.callWindows.closed = true
+	if current := s.callWindows.current; current != nil {
+		current.stopCue()
+		s.callWindows.current = nil
+	}
+	s.callWindows.mu.Unlock()
+	s.friends.Close()
+}
 
 type FriendsServerChoice struct {
+	Local   bool   `json:"local"`
 	Address string `json:"address"`
 	Alias   string `json:"alias"`
 	Server  string `json:"server"`
@@ -53,7 +70,7 @@ func (s *Service) FriendsServers() []FriendsServerChoice {
 	choices := []FriendsServerChoice{}
 	for _, entry := range s.sdk.Servers().List() {
 		if address, err := s.sdk.Servers().NetworkAddress(entry.Address); err == nil {
-			choices = append(choices, FriendsServerChoice{Address: entry.Address, Alias: entry.Alias, Server: address})
+			choices = append(choices, FriendsServerChoice{Address: entry.Address, Alias: entry.Alias, Server: address, Local: servers.IsLocalAddress(entry.Address)})
 		}
 	}
 	return choices
@@ -66,7 +83,7 @@ func (s *Service) Friends() FriendsDTO {
 	}
 	view := s.friends.View(names)
 	if s.settings != nil && view.Available {
-		if saved, err := s.settings.Load(); err == nil {
+		if saved, err := s.settings.Load(); err == nil && (saved.FriendsBackupContact == "" || saved.FriendsBackupContact == view.Contact) {
 			view.BackupMS = saved.FriendsBackupMS
 		}
 	}
@@ -89,6 +106,34 @@ func (s *Service) FriendsRemoveServer(server string) error {
 		return err
 	}
 	return client.RemoveServer(server)
+}
+
+// FriendsNewKey creates a new local account after the user confirms the
+// current contact. Voice reads the seed again on the next connection.
+func (s *Service) FriendsNewKey(contact string) (FriendsDTO, error) {
+	s.connectionMu.Lock()
+	defer s.connectionMu.Unlock()
+	if s.sdk.State().Status != sdk.StatusDisconnected {
+		return FriendsDTO{}, errors.New("friends-restore-connected")
+	}
+	if s.settings != nil {
+		// Older settings recorded the date without the contact.
+		client, err := s.friends.Client()
+		if err != nil {
+			return FriendsDTO{}, err
+		}
+		if err := s.settings.Update(func(current *clientsettings.Settings) {
+			if current.FriendsBackupMS != 0 && current.FriendsBackupContact == "" {
+				current.FriendsBackupContact = client.Contact()
+			}
+		}); err != nil {
+			return FriendsDTO{}, err
+		}
+	}
+	if err := s.friends.NewKey(contact); err != nil {
+		return FriendsDTO{}, err
+	}
+	return s.Friends(), nil
 }
 
 // FriendsTakeOver returns the key from another device.
@@ -147,7 +192,10 @@ func (s *Service) FriendsBackup(password string) (bool, error) {
 	if s.settings == nil {
 		return true, nil
 	}
-	return true, s.settings.Update(func(current *clientsettings.Settings) { current.FriendsBackupMS = time.Now().UnixMilli() })
+	return true, s.settings.Update(func(current *clientsettings.Settings) {
+		current.FriendsBackupMS = time.Now().UnixMilli()
+		current.FriendsBackupContact = client.Contact()
+	})
 }
 
 // FriendsRestore asks for a copy and puts it on this device. After true the

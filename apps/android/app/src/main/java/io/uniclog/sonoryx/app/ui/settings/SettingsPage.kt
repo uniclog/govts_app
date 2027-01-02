@@ -30,10 +30,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.SonoryxApp
 import io.uniclog.sonoryx.app.data.ThemeName
@@ -63,7 +63,7 @@ fun SettingsPage(app: SonoryxApp, state: State, inset: PaddingValues) {
     val voice = app.voice
     val ui by app.settings.ui.collectAsStateWithLifecycle()
     val audio = state.audio
-    fun act(block: suspend () -> Unit) { scope.launch { runCatching { block() } } }
+    fun act(block: suspend () -> Unit) { scope.launch { bestEffort("Apply settings") { block() } } }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = inset.calculateBottomPadding()),
@@ -240,14 +240,16 @@ private fun SwitchRow(icon: ImageVector, title: String, hint: String?, checked: 
 @Composable
 private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, format: (Float) -> String, onDone: (Float) -> Unit) {
     val colors = Sonoryx.colors
-    var local by remember(value) { mutableFloatStateOf(value) }
+    val slider = remember(value, range) { SliderState(value, trackRange = range) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(format(local), style = MaterialTheme.typography.labelLarge, color = colors.accentBlue)
+            Text(format(slider.value), style = MaterialTheme.typography.labelLarge, color = colors.accentBlue)
         }
         Slider(
-            value = local, onValueChange = { local = it }, onValueChangeFinished = { onDone(local) }, valueRange = range,
+            state = slider,
+            onValueChange = { slider.value = it },
+            onValueChangeFinished = { onDone(slider.value) },
             colors = SliderDefaults.colors(thumbColor = colors.accentBlue, activeTrackColor = colors.accentBlue, inactiveTrackColor = colors.cardStrong),
         )
     }

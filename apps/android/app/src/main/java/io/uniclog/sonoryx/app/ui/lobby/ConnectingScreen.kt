@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.ui.components.BrandMark
 import io.uniclog.sonoryx.app.ui.components.SectionLabel
@@ -109,7 +110,7 @@ fun ConnectingScreen(voice: VoiceRepository) {
 
             Spacer(Modifier.height(24.dp))
             OutlinedButton(
-                onClick = { scope.launch { runCatching { voice.disconnect() } } },
+                onClick = { scope.launch { bestEffort("Disconnect") { voice.disconnect() } } },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.text),
             ) { Text(stringResource(R.string.connecting_cancel)) }

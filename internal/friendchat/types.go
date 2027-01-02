@@ -25,6 +25,7 @@ type Reaction struct {
 }
 
 type Message struct {
+	Call          *CallCard  `json:"call,omitempty"`
 	Reactions     []Reaction `json:"reactions,omitempty"`
 	Deleted       bool       `json:"deleted"`
 	Revision      string     `json:"revision"`
@@ -42,6 +43,11 @@ type Message struct {
 	Status string `json:"status,omitempty"`
 	// Unknown marks a message of a newer version.
 	Unknown bool `json:"unknown,omitempty"`
+}
+
+type CallCard struct {
+	State   string `json:"state"`
+	Expires int64  `json:"expires"`
 }
 
 type Dialog struct {
