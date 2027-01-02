@@ -10,7 +10,9 @@ import (
 )
 
 func (h *handler) modules(w http.ResponseWriter, r *http.Request) {
-	if !h.origin(w, r) {
+	// Same-origin GET requests can omit Origin. Validate it when present
+	// and require it for mutations.
+	if (r.Method == http.MethodPost || len(r.Header.Values("Origin")) != 0) && !h.origin(w, r) {
 		return
 	}
 	s := h.require(w, r)
@@ -23,7 +25,7 @@ func (h *handler) modules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input *modules.Request
-	if r.Method == "POST" {
+	if r.Method == http.MethodPost {
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(modules.AdminTimeout))
 		_ = controller.SetWriteDeadline(time.Now().Add(modules.AdminTimeout + 5*time.Second))

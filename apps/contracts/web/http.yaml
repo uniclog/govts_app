@@ -3,9 +3,9 @@ info:
   title: Sonoryx Web Gateway
   version: 1.0.0
   description: >-
-    The application and API share one HTTPS origin. POST, DELETE and WebSocket
-    requests require the exact configured Origin header. Errors have an error
-    string intended for display. WebSocket frames use events.schema.json.
+    The application and API share one HTTPS origin. POST, PATCH, DELETE, WebSocket
+    upgrades require the exact configured Origin header.
+    JSON errors contain an error string. WebSocket frames use events.schema.json.
 servers:
   - url: /
 paths:
@@ -174,6 +174,14 @@ paths:
       responses:
         '200':
           description: Audio and video capability descriptors
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [codecs]
+                properties:
+                  codecs: { type: array, items: { $ref: '#/components/schemas/MediaCodec' } }
+                  audio: { type: array, items: { $ref: '#/components/schemas/MediaCodec' } }
         default:
           $ref: '#/components/responses/Problem'
   /api/media/publish:
@@ -191,7 +199,7 @@ paths:
               type: object
               required: [offer]
               properties:
-                offer: { $ref: '#/components/schemas/SDP' }
+                offer: { $ref: '#/components/schemas/Offer' }
       responses:
         '200':
           description: Sonoryx stream ID and SDP answer
@@ -201,8 +209,8 @@ paths:
                 type: object
                 required: [streamId, answer]
                 properties:
-                  streamId: { type: string }
-                  answer: { $ref: '#/components/schemas/SDP' }
+                  streamId: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+                  answer: { $ref: '#/components/schemas/Answer' }
         default:
           $ref: '#/components/responses/Problem'
   /api/media/subscribe:
@@ -220,9 +228,9 @@ paths:
               type: object
               required: [streamId, subscriberId, offer]
               properties:
-                streamId: { type: string }
-                subscriberId: { type: string }
-                offer: { $ref: '#/components/schemas/SDP' }
+                streamId: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+                subscriberId: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+                offer: { $ref: '#/components/schemas/Offer' }
       responses:
         '200':
           description: SDP answer
@@ -232,7 +240,7 @@ paths:
                 type: object
                 required: [answer]
                 properties:
-                  answer: { $ref: '#/components/schemas/SDP' }
+                  answer: { $ref: '#/components/schemas/Answer' }
         default:
           $ref: '#/components/responses/Problem'
   /api/media/stop:
@@ -250,7 +258,7 @@ paths:
               type: object
               required: [streamId]
               properties:
-                streamId: { type: string }
+                streamId: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
       responses:
         '204':
           description: Stream stopped
@@ -271,8 +279,8 @@ paths:
               type: object
               required: [streamId, subscriberId]
               properties:
-                streamId: { type: string }
-                subscriberId: { type: string }
+                streamId: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+                subscriberId: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
       responses:
         '204':
           description: Subscription closed
@@ -288,6 +296,7 @@ paths:
         3 seconds to reattach. Other disconnects use the configured grace period.
         On reconnect the server sends a fresh snapshot and then state
         replacements as changes occur. Both directions use events.schema.json.
+        Text commands are limited to 8192 bytes per frame.
       security: [{ webSession: [] }]
       parameters:
         - $ref: '#/components/parameters/Origin'
@@ -296,16 +305,33 @@ paths:
           description: Switching Protocols
         default:
           $ref: '#/components/responses/Problem'
+  /api/files/info:
+    get:
+      operationId: listAttachmentInfo
+      summary: Read metadata for up to 64 accessible chat attachments
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AttachmentIDs'
+      responses:
+        '200':
+          $ref: '#/components/responses/AttachmentList'
+        default:
+          $ref: '#/components/responses/Problem'
   /api/files/attachments/{id}:
     get:
       operationId: downloadAttachment
       summary: Download a chat attachment allowed by the Sonoryx file server
       security: [{ webSession: [] }]
       parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        - $ref: '#/components/parameters/AttachmentID'
+        - in: header
+          name: Range
+          description: Single byte range, for example bytes=0-1023.
+          schema: { type: string, pattern: '^bytes=[0-9]*-[0-9]*$' }
+        - in: header
+          name: If-Range
+          description: Conditional range request, forwarded only with Range.
+          schema: { type: string }
       responses:
         '200':
           description: Attachment content
@@ -361,10 +387,10 @@ paths:
       security: [{ webSession: [] }]
       responses:
         '200':
-          description: >-
-            Current gain, voice gate, RNNoise, sound pack, cue and join/leave announcement settings.
-            soundCues maps each button cue ID (mic-off, mic-on, speaker-off, speaker-on, away,
-            returned, message-sent, screen-start, screen-stop, channel) to whether it plays.
+          description: Current gain, voice gate, RNNoise, sound pack, cues and announcements.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AudioSettings' }
         default:
           $ref: '#/components/responses/Problem'
     post:
@@ -378,13 +404,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [name]
-              properties:
-                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVoice, announceLanguage, cueJoin, cueLeave, soundCue] }
-                enabled: { type: boolean }
-                number: { type: number }
-                choice: { type: string, description: For soundCue the cue ID, sent together with enabled. }
+              $ref: '#/components/schemas/AudioChange'
       responses:
         '204':
           description: Audio setting applied and saved
@@ -442,6 +462,9 @@ paths:
       responses:
         '200':
           description: Current statistics
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionStats' }
         default:
           $ref: '#/components/responses/Problem'
   /api/moderation:
@@ -462,6 +485,16 @@ paths:
                 action: { enum: [kick, ban, move] }
                 participantId: { type: string }
                 channelId: { type: string, description: Destination for a move. }
+              if:
+                properties:
+                  action: { const: move }
+              then:
+                required: [channelId]
+                properties:
+                  channelId: { pattern: '^[1-9][0-9]{0,19}$' }
+              else:
+                properties:
+                  channelId: { enum: ['', '0'] }
       responses:
         '204':
           description: Moderation operation completed
@@ -549,6 +582,9 @@ paths:
       responses:
         '200':
           description: Result from the Sonoryx administration protocol
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminResult' }
         default:
           $ref: '#/components/responses/Problem'
   /api/admin/files:
@@ -563,6 +599,9 @@ paths:
       responses:
         '200':
           description: File administration data from Sonoryx
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileAdministration' }
         default:
           $ref: '#/components/responses/Problem'
     post:
@@ -581,12 +620,106 @@ paths:
               properties:
                 action: { enum: [policy, delete, rights] }
                 id: { type: string }
-                config: { type: object }
+                config: { $ref: '#/components/schemas/FilePolicy' }
                 upload: { type: boolean }
                 download: { type: boolean }
+              oneOf:
+                - required: [config]
+                  properties:
+                    action: { const: policy }
+                    id: false
+                    upload: false
+                    download: false
+                - required: [id]
+                  properties:
+                    action: { const: delete }
+                    config: false
+                    upload: false
+                    download: false
+                - required: [id, upload, download]
+                  properties:
+                    action: { const: rights }
+                    config: false
       responses:
         '204':
           description: File administration operation applied
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/admin/modules:
+    parameters:
+      - $ref: '#/components/parameters/VoiceSession'
+    get:
+      operationId: listModules
+      summary: Read installed modules and their delivery status
+      description: Server owner only. Same-origin browser requests may omit Origin.
+      security: [{ webSession: [] }]
+      parameters:
+        - in: header
+          name: Origin
+          required: false
+          description: If sent, exactly one value matching the configured HTTPS origin is required.
+          schema: { type: string }
+      responses:
+        '200':
+          $ref: '#/components/responses/Modules'
+        '400':
+          description: The gateway could not read modules from the server.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/ModuleForbidden'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: manageModules
+      summary: Install, update, configure, test or remove a server module
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      description: >-
+        Server owner only. Install and update take exactly one source. Updates require
+        the installed ID and a matching package ID. Saving replaces the settings and
+        clears queued events and cooldowns. Test uses the saved settings. The JSON
+        request body is limited to 11,201,194 bytes.
+      security: [{ webSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModuleRequest' }
+            examples:
+              install:
+                value: { action: install, url: 'https://github.com/example/notifications' }
+              update:
+                value: { action: update, id: notifications, url: 'https://github.com/example/notifications/releases/download/v2.0.1/notifications.zip' }
+              save:
+                value:
+                  action: save
+                  id: notifications
+                  settings:
+                    enabled: true
+                    cooldownSeconds: 60
+                    values: { notify: 'true', mode: short, scale: '0.5' }
+              test:
+                value: { action: test, id: notifications }
+              remove:
+                value: { action: remove, id: notifications }
+      responses:
+        '200':
+          $ref: '#/components/responses/Modules'
+        '400':
+          description: Invalid JSON, rejected package or settings, failed test or server operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/ModuleForbidden'
+        '415':
+          $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
   /api/admin/files/rights/{id}:
@@ -629,6 +762,8 @@ paths:
                   maxAttachments: { type: integer }
                   uploadsEnabled: { type: boolean }
                   downloadsEnabled: { type: boolean }
+                  userQuotaBytes: { type: integer, minimum: 0 }
+                  uploadTTLSeconds: { type: integer, minimum: 0 }
         default:
           $ref: '#/components/responses/Problem'
   /api/files/uploads:
@@ -652,7 +787,7 @@ paths:
                 requestId: { type: string, pattern: '^[a-f0-9]{32}$' }
                 channelId: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
                 userId: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
-                name: { type: string }
+                name: { type: string, minLength: 1 }
                 size: { type: integer, minimum: 0 }
                 sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
       responses:
@@ -678,10 +813,7 @@ paths:
       security: [{ webSession: [] }]
       parameters:
         - $ref: '#/components/parameters/Origin'
-        - in: header
-          name: Upload-Offset
-          required: true
-          schema: { type: integer, minimum: 0 }
+        - $ref: '#/components/parameters/UploadOffset'
       requestBody:
         required: true
         content:
@@ -716,6 +848,302 @@ paths:
           $ref: '#/components/responses/Upload'
         default:
           $ref: '#/components/responses/Problem'
+  /api/friends:
+    get:
+      operationId: getFriends
+      summary: Read the browser identity and its selected message servers
+      security: [{ webSession: [] }]
+      responses:
+        '200':
+          description: Friends status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FriendsView' }
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: updateFriends
+      summary: Register, take over a session, remove a message server or manage a contact
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { enum: [register, take-over, remove-server, add, rename, remove, block, unblock] }
+                contact: { type: string, description: Contact ID or full server address for remove-server. }
+                name: { type: string }
+              if:
+                properties:
+                  action: { enum: [remove-server, add, rename, remove, block, unblock] }
+              then:
+                required: [contact]
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyObject'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/chat:
+    post:
+      operationId: friendsChat
+      summary: Read or modify private messages with friends
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FriendsChatRequest' }
+      responses:
+        '200':
+          description: Private chat page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FriendsChatPage' }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/people:
+    get:
+      operationId: getFriendsPeople
+      summary: Look up contacts on the current server
+      security: [{ webSession: [] }]
+      responses:
+        '200':
+          description: Map of server user IDs to contact IDs, or null when unavailable.
+          content:
+            application/json:
+              schema:
+                type: [object, 'null']
+                additionalProperties: { type: string }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/backup:
+    post:
+      operationId: backupFriends
+      summary: Download a password-protected backup
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Encrypted backup
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/restore:
+    post:
+      operationId: restoreFriends
+      summary: Restore the browser identity and end the current session on success
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, copy]
+              properties:
+                password: { type: string, format: password }
+                replace: { type: boolean, default: false }
+                copy: { type: string, contentEncoding: base64, maxLength: 22369624, description: Backup of up to 16 MiB. }
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyObject'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/files:
+    get:
+      operationId: listFriendsFiles
+      summary: Read metadata for up to 64 private message attachments
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AttachmentIDs'
+      responses:
+        '200':
+          $ref: '#/components/responses/AttachmentList'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/files/{id}/content:
+    get:
+      operationId: downloadFriendsFile
+      summary: Download a private message attachment
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AttachmentID'
+      responses:
+        '200':
+          description: Decrypted file
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/files/{id}/preview:
+    get:
+      operationId: getFriendsPreview
+      summary: Read a JPEG preview of a private image or staged upload
+      security: [{ webSession: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: Decimal attachment ID or upload-prefixed transfer ID.
+          schema: { type: string, pattern: '^([1-9][0-9]*|upload:.+)$' }
+      responses:
+        '200':
+          description: JPEG thumbnail
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/transfers:
+    get:
+      operationId: listFriendsTransfers
+      summary: Read the private transfer queue
+      security: [{ webSession: [] }]
+      responses:
+        '200':
+          description: Transfer tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FriendsTransfer' }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/transfers/{id}:
+    post:
+      operationId: controlFriendsTransfer
+      summary: Pause, resume, cancel or remove a transfer
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/FriendID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { enum: [pause, resume, cancel, remove] }
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyObject'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/uploads:
+    post:
+      operationId: startFriendsUpload
+      summary: Reserve a staging slot for a private file of the declared size
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [size]
+              properties:
+                size: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Upload ID and maximum chunk size in bytes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, chunkBytes]
+                properties:
+                  id: { type: string }
+                  chunkBytes: { const: 4194304 }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/friends/uploads/{id}:
+    parameters:
+      - $ref: '#/components/parameters/FriendID'
+      - $ref: '#/components/parameters/Origin'
+    patch:
+      operationId: writeFriendsUpload
+      summary: Append 1 to 4194304 bytes at the current offset
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UploadOffset'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyObject'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: finishFriendsUpload
+      summary: Seal the completed file and queue its transfer to the contact
+      security: [{ webSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [contact, name]
+              properties:
+                contact: { type: string }
+                name: { type: string }
+      responses:
+        '200':
+          description: Queued transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FriendsTransfer' }
+        '409':
+          description: Transfer rejected. A short upload is discarded with error friend-upload-incomplete.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      operationId: cancelFriendsUpload
+      summary: Discard a staged upload
+      security: [{ webSession: [] }]
+      responses:
+        '200':
+          $ref: '#/components/responses/EmptyObject'
+        default:
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
     webSession:
@@ -723,6 +1151,34 @@ components:
       in: cookie
       name: __Host-sonoryx
   parameters:
+    VoiceSession:
+      in: header
+      name: X-Sonoryx-Voice-Session
+      required: true
+      description: Current nonzero voice sessionId from the WebSocket snapshot or state, as a canonical decimal string.
+      schema: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+    AttachmentIDs:
+      name: id
+      in: query
+      required: true
+      style: form
+      explode: true
+      description: Repeat the id parameter for each attachment.
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 64
+        items: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+    FriendID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1 }
+    UploadOffset:
+      name: Upload-Offset
+      in: header
+      required: true
+      schema: { type: integer, minimum: 0 }
     AttachmentID:
       in: path
       name: id
@@ -740,15 +1196,46 @@ components:
       description: Exact configured HTTPS origin, including any non-default port.
       schema: { type: string }
   responses:
+    AttachmentList:
+      description: Accessible attachments. Unavailable entries may be omitted.
+      content:
+        application/json:
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/Attachment' }
+    EmptyObject:
+      description: Operation completed.
+      content:
+        application/json:
+          schema: { type: object, maxProperties: 0 }
+    Modules:
+      description: Current module list including public settings and saved-secret flags.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ModulesView' }
+    ModuleForbidden:
+      description: Origin mismatch, missing owner permission, or missing, stale or mismatched voice session ID.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
     Upload:
       description: Current upload state from the Sonoryx file server
       content:
         application/json:
           schema:
             type: object
-            required: [id, offset, state, attachmentId]
+            required: [id, requestId, userId, kind, targetId, name, size, sha256, offset, state, attachmentId, updated]
             properties:
               id: { type: string }
+              requestId: { type: string }
+              userId: { type: string }
+              kind: { enum: [1, 2], description: 1 for channel and 2 for direct message. }
+              targetId: { type: string }
+              name: { type: string }
+              size: { type: integer, minimum: 0 }
+              sha256: { type: string }
+              updated: { type: integer, format: int64, description: Unix milliseconds. }
+              error: { type: string }
               offset: { type: integer, minimum: 0 }
               state: { type: string }
               attachmentId: { type: string, description: Decimal ID. It is zero until verification completes. }
@@ -765,6 +1252,525 @@ components:
           schema:
             $ref: '#/components/schemas/Session'
   schemas:
+    MediaCodec:
+      type: object
+      required: [mimeType, sdpFmtpLine, payloadType]
+      properties:
+        mimeType: { type: string }
+        sdpFmtpLine: { type: string }
+        payloadType: { type: integer, minimum: 0, maximum: 255 }
+    Offer:
+      allOf:
+        - $ref: '#/components/schemas/SDP'
+        - properties:
+            type: { const: offer }
+    Answer:
+      allOf:
+        - $ref: '#/components/schemas/SDP'
+        - properties:
+            type: { const: answer }
+    AudioSettings:
+      type: object
+      required: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVoice, announceLanguage, cueJoin, cueLeave]
+      properties:
+        gain: { type: number }
+        noise: { type: boolean }
+        noiseSensitivity: { type: number }
+        vad: { type: boolean }
+        vadMode: { type: string }
+        vadSensitivity: { type: number }
+        soundVolume: { type: number }
+        soundPack: { type: string }
+        muteOnAway: { type: boolean }
+        deafenOnAway: { type: boolean }
+        announceJoin: { type: boolean }
+        announceLeave: { type: boolean }
+        announceAway: { type: boolean }
+        announceReturned: { type: boolean }
+        announceVoice: { type: string }
+        announceLanguage: { type: string }
+        cueJoin: { type: boolean }
+        cueLeave: { type: boolean }
+        soundCues:
+          type: object
+          description: Button and call cue switches. Missing switches default to on.
+          additionalProperties: { type: boolean }
+    AudioChange:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string }
+        number: { type: number }
+        enabled: { type: boolean }
+        choice: { type: string }
+      oneOf:
+        - required: [number]
+          properties:
+            name: { enum: [gain, noiseSensitivity, vadSensitivity, soundVolume] }
+            enabled: false
+            choice: false
+        - required: [enabled]
+          properties:
+            name: { enum: [noise, vad, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, cueJoin, cueLeave] }
+            number: false
+            choice: false
+        - required: [choice]
+          properties:
+            name: { enum: [vadMode, soundPack, announceVoice, announceLanguage] }
+            choice: { minLength: 1 }
+            number: false
+            enabled: false
+        - required: [choice, enabled]
+          properties:
+            name: { const: soundCue }
+            choice: { enum: [mic-off, mic-on, speaker-off, speaker-on, away, returned, message-sent, screen-start, screen-stop, channel, user-join, user-leave, call] }
+            number: false
+    ConnectionStats:
+      type: object
+      required: [sessionId, status, pingMs, pingVariationMs, pingAvailable, pingVariationAvailable, incomingLoss, incomingKnown, outgoingLoss, outgoingKnown, lossBurstsSingle, lossBurstsDouble, lossBurstsLong, voice]
+      properties:
+        sessionId: { type: string }
+        status: { type: string }
+        pingMs: { type: number }
+        pingVariationMs: { type: number }
+        pingAvailable: { type: boolean }
+        pingVariationAvailable: { type: boolean }
+        incomingLoss: { type: number }
+        incomingKnown: { type: boolean }
+        outgoingLoss: { type: number }
+        outgoingKnown: { type: boolean }
+        lossBurstsSingle: { type: integer }
+        lossBurstsDouble: { type: integer }
+        lossBurstsLong: { type: integer }
+        voice:
+          type: object
+          required: [incoming, outgoing]
+          properties:
+            incoming: { $ref: '#/components/schemas/VoiceDirection' }
+            outgoing: { $ref: '#/components/schemas/VoiceDirection' }
+    VoiceDirection:
+      type: object
+      required: [known, desired, allowed, actual, reason, limited, restored, late, plc]
+      properties:
+        known: { type: boolean }
+        desired: { type: integer }
+        allowed: { type: integer }
+        actual: { type: integer }
+        reason: { type: integer }
+        limited: { type: boolean }
+        restored: { type: integer, minimum: 0 }
+        late: { type: integer, minimum: 0 }
+        plc: { type: integer, minimum: 0 }
+    AdminResult:
+      type: object
+      required: [next]
+      properties:
+        next: { type: string, description: Page cursor, created channel ID or password flag depending on the operation. }
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [id, name, fingerprint, joinLevel, permissions, owner, online, banned, reason]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              fingerprint: { type: string }
+              joinLevel: { type: integer, minimum: 0, maximum: 65535 }
+              permissions: { type: integer, minimum: 0, maximum: 255 }
+              owner: { type: boolean }
+              online: { type: boolean }
+              banned: { type: boolean }
+              reason: { type: string }
+        audit:
+          type: array
+          items:
+            type: object
+            required: [id, at, actor, action, targetUserId, detail]
+            properties:
+              id: { type: string }
+              at: { type: integer, format: int64 }
+              actor: { type: string }
+              action: { type: string }
+              targetUserId: { type: string }
+              detail: { type: string }
+    FilePolicy:
+      type: object
+      required: [MaxFileBytes, UserQuotaBytes, ServerQuotaBytes, UserBytesPerSecond, ServerBytesPerSecond, MaxTransfers, UploadTTL, Retention, MinFreeBytes, UploadsEnabled, DownloadsEnabled, Revision]
+      properties:
+        Directory: { type: string, description: Empty in responses. The server keeps its configured directory. }
+        MaxFileBytes: { type: integer, minimum: 1, maximum: 1099511627776 }
+        UserQuotaBytes: { type: integer, minimum: 1 }
+        ServerQuotaBytes: { type: integer, minimum: 1, maximum: 1125899906842624 }
+        UserBytesPerSecond: { type: integer, minimum: 16384 }
+        ServerBytesPerSecond: { type: integer, minimum: 16384, maximum: 1073741824 }
+        MaxTransfers: { type: integer, minimum: 1, maximum: 256 }
+        UploadTTL: { type: integer, minimum: 60000000000, description: Nanoseconds. }
+        Retention: { type: integer, minimum: 0, description: Nanoseconds. }
+        MinFreeBytes: { type: integer, minimum: 0, maximum: 1125899906842624 }
+        UploadsEnabled: { type: boolean }
+        DownloadsEnabled: { type: boolean }
+        Revision: { type: integer, minimum: 0 }
+    FileAdministration:
+      type: object
+      required: [config, files, usage, freeBytes, metrics]
+      properties:
+        config: { $ref: '#/components/schemas/FilePolicy' }
+        files:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [id, userId, kind, targetId, name, size, sha256, messageId, deleted, created]
+            properties:
+              id: { type: string }
+              userId: { type: string }
+              kind: { enum: [1, 2] }
+              targetId: { type: string }
+              name: { type: string }
+              size: { type: integer }
+              sha256: { type: string }
+              messageId: { type: string }
+              deleted: { type: boolean }
+              created: { type: integer, format: int64 }
+        freeBytes: { type: integer, minimum: 0 }
+        usage:
+          type: object
+          required: [logicalBytes, reservedBytes, uploads]
+          properties:
+            logicalBytes: { type: integer }
+            reservedBytes: { type: integer }
+            uploads: { type: integer }
+        metrics:
+          type: object
+          required: [requests, failures, receivedBytes, sentBytes, activeTransfers]
+          properties:
+            requests: { type: integer }
+            failures: { type: integer }
+            receivedBytes: { type: integer }
+            sentBytes: { type: integer }
+            activeTransfers: { type: integer }
+    Attachment:
+      type: object
+      required: [id, userId, target, name, size, sha256, messageId, deleted, created]
+      properties:
+        id: { type: string }
+        userId: { type: string }
+        target:
+          type: object
+          required: [kind, id]
+          properties:
+            kind: { enum: [channel, direct, ''] }
+            id: { type: string }
+        name: { type: string }
+        size: { type: integer, minimum: 0 }
+        sha256: { type: string }
+        messageId: { type: string }
+        deleted: { type: boolean }
+        created: { type: integer, format: int64, description: Unix milliseconds. }
+      description: Friends attachments supply only id, name and size with zero values for the other properties.
+    FriendsView:
+      type: object
+      required: [available, contact, online, replaced, servers, backupMs]
+      properties:
+        available: { type: boolean }
+        error: { type: string }
+        contact: { type: string }
+        online: { type: boolean }
+        replaced: { type: boolean }
+        backupMs: { type: integer, format: int64 }
+        servers:
+          type: array
+          items:
+            type: object
+            required: [server, address, name, chosen, mailbox, online]
+            properties:
+              server: { type: string }
+              address: { type: string }
+              name: { type: string }
+              chosen: { type: boolean }
+              mailbox: { type: boolean }
+              online: { type: boolean }
+              voiceAddress: { type: string }
+              problem: { type: string }
+    FriendsChatRequest:
+      type: object
+      additionalProperties: false
+      required: [operation]
+      properties:
+        operation: { enum: [dialogs, history, changes, send, resend, react, read, delete] }
+        context: { type: string }
+        kind: { type: string }
+        targetId: { type: string, description: Contact ID. }
+        cursor: { type: string, description: Message number or change cursor. }
+        forward: { type: boolean }
+        clientId: { type: string }
+        text: { type: string }
+        attachmentIds:
+          type: array
+          items: { type: string, description: Upload attachment ID returned by the transfer queue. }
+      if:
+        properties:
+          operation: { const: dialogs }
+      else:
+        required: [kind, targetId]
+        properties:
+          kind: { const: direct }
+    FriendsChatPage:
+      type: object
+      required: [unread, userId, latestId, readId, cursor, hasMore, messages, dialogs]
+      properties:
+        unread: { type: integer, minimum: 0 }
+        userId: { type: string, description: The caller's contact ID. }
+        latestId: { type: string }
+        readId: { type: string }
+        cursor: { type: string }
+        hasMore: { type: boolean }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/FriendsMessage' }
+        dialogs:
+          type: array
+          items:
+            type: object
+            required: [userId, displayName, latestId, readId, unread]
+            properties:
+              userId: { type: string }
+              displayName: { type: string }
+              latestId: { type: string }
+              readId: { type: string }
+              unread: { type: integer, minimum: 0 }
+              state: { enum: [friend, request, blocked] }
+              last: { $ref: '#/components/schemas/FriendsMessage' }
+    FriendsMessage:
+      type: object
+      required: [id, senderId, recipientId, channelId, clientId, senderName, text, sentAtMs, deleted, revision]
+      properties:
+        id: { type: string }
+        senderId: { type: string, description: Sender contact ID. }
+        recipientId: { type: string, description: Recipient contact ID. }
+        channelId: { const: '0' }
+        clientId: { type: string }
+        senderName: { type: string }
+        text: { type: string }
+        sentAtMs: { type: integer, format: int64 }
+        deleted: { type: boolean }
+        revision: { const: '0' }
+        status: { enum: [waiting, sent, delivered, failed] }
+        unknown: { type: boolean }
+        call:
+          type: object
+          required: [state, expires]
+          properties:
+            state: { type: string }
+            expires: { type: integer, format: int64 }
+        reactions:
+          type: array
+          items:
+            type: object
+            required: [emoji, count, mine]
+            properties:
+              emoji: { type: string }
+              count: { type: integer, minimum: 0, maximum: 2 }
+              mine: { type: boolean }
+        attachmentIds:
+          type: array
+          items: { type: string }
+    FriendsTransfer:
+      type: object
+      required: [id, direction, target, name, size, offset, attachmentId, state]
+      properties:
+        id: { type: string }
+        direction: { enum: [upload, download] }
+        target:
+          type: object
+          required: [kind, id]
+          properties:
+            kind: { const: direct }
+            id: { type: string }
+        name: { type: string }
+        size: { type: integer, minimum: 0 }
+        offset: { type: integer, minimum: 0 }
+        attachmentId: { type: string, pattern: '^upload:.+$' }
+        state: { type: string }
+        error: { type: string }
+    ModuleID:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,47}$'
+    ModuleRequest:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { enum: [install, update, save, test, remove] }
+        id: { $ref: '#/components/schemas/ModuleID' }
+        url:
+          type: string
+          format: uri
+          pattern: '^https://github\.com/[^/?#]+/[^/?#]+(?:/releases/(?:latest/|)download/[^?#]+\.zip|/?)$'
+          description: GitHub repository with one ZIP asset in its latest release, or a direct release ZIP URL.
+        package:
+          type: string
+          contentEncoding: base64
+          contentMediaType: application/zip
+          minLength: 4
+          maxLength: 11184812
+          description: Standard base64-encoded ZIP of at most 8 MiB containing manifest.json and module.wasm.
+        settings: { $ref: '#/components/schemas/ModuleSettings' }
+      oneOf:
+        - properties:
+            action: { enum: [install, update] }
+            settings: false
+          oneOf:
+            - required: [url]
+            - required: [package]
+          if:
+            properties:
+              action: { const: update }
+          then:
+            required: [id]
+        - required: [id, settings]
+          properties:
+            action: { const: save }
+            url: false
+            package: false
+        - required: [id]
+          properties:
+            action: { enum: [test, remove] }
+            url: false
+            package: false
+            settings: false
+    ModuleSettings:
+      type: object
+      additionalProperties: false
+      required: [enabled, values, cooldownSeconds]
+      properties:
+        enabled: { type: boolean }
+        values:
+          type: object
+          description: >-
+            Declared field keys only. Values are strings of at most 4096 UTF-8 bytes.
+            Omitted fields use their defaults. An omitted or empty secret retains its
+            saved value. A required checkbox must be true when enabled.
+          additionalProperties: { type: string, maxLength: 4096 }
+        cooldownSeconds: { type: integer, minimum: 0, maximum: 3600 }
+    ModulesView:
+      type: object
+      additionalProperties: false
+      required: [modules, error]
+      properties:
+        modules:
+          type: array
+          maxItems: 16
+          items: { $ref: '#/components/schemas/InstalledModule' }
+        error: { type: string, description: Subscription or storage error code, or an empty string. }
+    InstalledModule:
+      type: object
+      additionalProperties: false
+      required: [manifest, enabled, values, secrets, cooldownSeconds, pending, lastError, lastSentMs]
+      properties:
+        manifest: { $ref: '#/components/schemas/ModuleManifest' }
+        enabled: { type: boolean }
+        values:
+          type: object
+          description: Public field values only.
+          additionalProperties: { type: string, maxLength: 4096 }
+        secrets:
+          type: object
+          description: Whether each secret field has a saved value. Secret values are never returned.
+          additionalProperties: { type: boolean }
+        cooldownSeconds: { type: integer, minimum: 0, maximum: 3600 }
+        pending: { type: integer, minimum: 0, maximum: 512 }
+        lastError: { type: string, description: Last module error code, or an empty string. }
+        lastSentMs: { type: integer, format: int64, minimum: 0, description: Unix milliseconds or zero before the first successful send. }
+    ModuleManifest:
+      type: object
+      additionalProperties: false
+      required: [apiVersion, id, name, version, runtime, entrypoint, events, network, fields]
+      properties:
+        apiVersion: { const: 2 }
+        id: { $ref: '#/components/schemas/ModuleID' }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        version: { type: string, maxLength: 32, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$' }
+        runtime: { const: wasi-command-v1 }
+        entrypoint: { const: module.wasm }
+        events:
+          type: array
+          minItems: 1
+          maxItems: 9
+          items:
+            enum: [participant.joined, participant.left, participant.moved, participant.audio, participant.presence, screen.started, screen.stopped, channel.updated, channel.deleted]
+        network:
+          type: [array, 'null']
+          maxItems: 8
+          description: Exact allowed HTTPS hostnames. Null or empty grants no network access.
+          items: { type: string, maxLength: 253, pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$' }
+        fields:
+          type: [array, 'null']
+          maxItems: 32
+          description: Field keys are unique. Null or empty means no custom settings.
+          items: { $ref: '#/components/schemas/ModuleField' }
+        errors:
+          type: object
+          maxProperties: 32
+          propertyNames: { pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          additionalProperties: { type: string, maxLength: 256 }
+    ModuleField:
+      type: object
+      required: [key, label, kind]
+      additionalProperties: false
+      properties:
+        key: { type: string, pattern: '^[a-zA-Z][a-zA-Z0-9_]{0,47}$' }
+        label: { type: string, minLength: 1, maxLength: 128 }
+        kind: { enum: [text, secret, textarea, checkbox, select, number] }
+        required: { type: boolean }
+        default: { type: string, maxLength: 4096 }
+        options:
+          type: array
+          minItems: 1
+          description: Select options with unique values. A nonempty default must match a value.
+          items:
+            type: object
+            additionalProperties: false
+            required: [value, label]
+            properties:
+              value: { type: string, minLength: 1, maxLength: 4096 }
+              label: { type: string, minLength: 1, maxLength: 128 }
+        min: { type: number }
+        max: { type: number }
+        step: { type: number, exclusiveMinimum: 0, description: Increment from min or zero when min is absent. }
+      allOf:
+        - if:
+            properties:
+              kind: { const: select }
+          then:
+            required: [options]
+          else:
+            properties:
+              options: false
+        - if:
+            properties:
+              kind: { const: number }
+          then:
+            properties:
+              default: { pattern: '^(-?([0-9]+(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?)?$' }
+          else:
+            properties:
+              min: false
+              max: false
+              step: false
+        - if:
+            properties:
+              kind: { const: checkbox }
+          then:
+            properties:
+              default: { enum: ['true', 'false', ''] }
+        - if:
+            properties:
+              kind: { const: secret }
+          then:
+            properties:
+              default: { const: '' }
     ParticipantVolume:
       type: object
       required: [volume]
