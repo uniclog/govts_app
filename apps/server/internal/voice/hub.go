@@ -9,6 +9,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"uniclog.io/sonoryx/apps/server/internal/eventbus"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
@@ -45,6 +46,7 @@ const (
 type sessionIDGenerator func() (uint64, error)
 
 type Hub struct {
+	events                                        eventbus.Bus
 	filePort                                      uint16
 	fileFingerprint                               string
 	voiceStateRecipientRate, voiceStateGlobalRate int
