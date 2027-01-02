@@ -102,19 +102,10 @@ func validateManifest(m api.Manifest) error {
 	}
 	keys := map[string]bool{}
 	for _, f := range m.Fields {
-		if !fieldKey.MatchString(f.Key) || keys[f.Key] || len(f.Label) > 128 || strings.TrimSpace(f.Label) == "" || len(f.Default) > 4096 {
+		if !fieldKey.MatchString(f.Key) || keys[f.Key] || !validField(f) {
 			return errors.New("invalid_module_field")
 		}
 		keys[f.Key] = true
-		switch f.Kind {
-		case "secret":
-			if f.Default != "" {
-				return errors.New("invalid_module_field")
-			}
-		case "text", "textarea":
-		default:
-			return errors.New("invalid_module_field")
-		}
 	}
 	for _, host := range m.Network {
 		if !domainName.MatchString(host) || len(host) > 253 || strings.Contains(host, "..") || strings.HasSuffix(host, ".local") {

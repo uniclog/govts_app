@@ -578,7 +578,7 @@ export const en = {
         alreadyInstalled: "This module is already installed. Use Update module.", githubFailed: "Could not download the package. Check the link and GitHub connection. If the release has several ZIPs, use a direct link to the desired package.",
         invalidPackage: "Choose a ZIP containing compatible manifest.json and module.wasm files. Check the package and its API version.",
         rateLimited: "Delivery rate limit reached.", expired: "The notification expired.", queueFull: "The event queue is full. Some events were skipped.", eventsStopped: "The event subscription stopped. Restart the server to receive new events.",
-        invalidSettings: "Check the message text and a pause from 0 to 3600 seconds.", failed: "The operation failed. Check settings and connectivity, then refresh the list.",
+        noSelection: "Not selected", invalidSettings: "Check the field values and the pause from 0 to 3600 seconds.", failed: "The operation failed. Check settings and connectivity, then refresh the list.",
     },
     admin: {
         modules: "Modules",

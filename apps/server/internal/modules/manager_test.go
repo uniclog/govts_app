@@ -107,6 +107,73 @@ func TestPackageValidation(t *testing.T) {
 		}
 	}
 }
+func TestManifestControls(t *testing.T) {
+	manifest := `{
+		"apiVersion":2, "id":"controls", "name":"Controls", "version":"1.0.0",
+		"runtime":"wasi-command-v1", "entrypoint":"module.wasm", "events":["participant.joined"],
+		"fields":[
+			{"key":"notify","label":"Notify","kind":"checkbox"},
+			{"key":"mode","label":"Mode","kind":"select","required":true,"default":"short",
+			 "options":[{"value":"short","label":"Short"},{"value":"full","label":"Full"}]},
+			{"key":"scale","label":"Scale","kind":"number","min":0.1,"max":1,"step":0.2,"default":"0.3"}
+		]
+	}`
+	archive := packageBytes(t, map[string][]byte{
+		"manifest.json": []byte(manifest), "module.wasm": {0, 97, 115, 109, 1, 0, 0, 0},
+	})
+	b, err := readPackage(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := settingsFor(b.Manifest, api.Settings{}, api.Settings{})
+	if err != nil || defaults.Values["notify"] != "false" || defaults.Values["mode"] != "short" || defaults.Values["scale"] != "0.3" {
+		t.Fatalf("defaults: %+v, %v", defaults, err)
+	}
+	m := &Manager{store: &memoryStore{}, state: state{Modules: []installed{{Manifest: b.Manifest, Settings: defaults}}}}
+	save := func(values map[string]string) error {
+		request := api.Request{Action: "save", ID: b.Manifest.ID, Settings: &api.Settings{Values: values}}
+		return m.Apply(context.Background(), "owner", request)
+	}
+	if err := save(map[string]string{"notify": "true", "mode": "full", "scale": "0.7"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []map[string]string{
+		{"notify": "yes"}, {"notify": ""}, {"mode": "unknown"}, {"scale": "0.4"},
+		{"scale": "1.1"}, {"scale": "-0.1"}, {"scale": "NaN"}, {"scale": "1e999"},
+	} {
+		if err := save(invalid); err == nil {
+			t.Errorf("accepted %v", invalid)
+		}
+	}
+	if view := m.View().Modules[0]; view.Values["notify"] != "true" || view.Values["mode"] != "full" || view.Values["scale"] != "0.7" {
+		t.Fatalf("invalid save changed settings: %+v", view.Values)
+	}
+	if _, err := settingsFor(b.Manifest, api.Settings{Enabled: true, Values: map[string]string{"mode": ""}}, defaults); err == nil {
+		t.Fatal("enabled without a required selection")
+	}
+}
+
+func TestInvalidManifestControls(t *testing.T) {
+	zero, one := 0.0, 1.0
+	options := []api.FieldOption{{Value: "a", Label: "A"}}
+	for _, field := range []api.Field{
+		{Kind: "checkbox", Default: "1"},
+		{Kind: "select"},
+		{Kind: "select", Options: append(options, options[0])},
+		{Kind: "select", Options: options, Default: "b"},
+		{Kind: "number", Min: &one, Max: &zero},
+		{Kind: "number", Step: &zero},
+		{Kind: "number", Min: &zero, Default: "-1"},
+		{Kind: "text", Options: options},
+		{Kind: "checkbox", Max: &one},
+	} {
+		field.Key, field.Label = "control", "Control"
+		if validField(field) {
+			t.Errorf("accepted %+v", field)
+		}
+	}
+}
+
 func TestQueueSingleAttemptRestartRedactionAndCooldown(t *testing.T) {
 	ctx := context.Background()
 	m, store := configured(t)
@@ -156,6 +223,7 @@ func TestUpdatePreservesSettingsAndFailedUpdateRetainsActiveVersion(t *testing.T
 	var metadata api.Manifest
 	_ = json.Unmarshal(manifest, &metadata)
 	metadata.Version = "2.0.2"
+	metadata.Fields = append(metadata.Fields, api.Field{Key: "notify", Label: "Notify", Kind: "checkbox"})
 	manifest, _ = json.Marshal(metadata)
 	// This unrelated implementation changes delivery behavior while the host
 	// executable and configuration stay unchanged.
@@ -172,6 +240,9 @@ func main(){
 		t.Fatal(err)
 	}
 	current := m.state.Modules[0]
+	if current.Settings.Values["notify"] != "false" {
+		t.Fatal("new checkbox did not get its default on update")
+	}
 	if current.Manifest.Version != "2.0.2" || current.CodeHash == old.CodeHash || !current.Settings.Enabled || current.Settings.Values["token"] != old.Settings.Values["token"] {
 		t.Fatal("update lost settings or did not replace code")
 	}

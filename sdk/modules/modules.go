@@ -18,12 +18,23 @@ const MaxWASMBytes = 16 << 20
 // AdminTimeout allows for release metadata, ZIP download, compilation and validation.
 const AdminTimeout = 2 * time.Minute
 
+// Field describes a setting in the administration form. Defaults and saved
+// values are strings for every kind, including checkbox and number.
 type Field struct {
-	Key      string `json:"key"`
-	Label    string `json:"label"`
-	Kind     string `json:"kind"`
-	Default  string `json:"default,omitempty"`
-	Required bool   `json:"required,omitempty"`
+	Key      string        `json:"key"`
+	Label    string        `json:"label"`
+	Kind     string        `json:"kind"`
+	Default  string        `json:"default,omitempty"`
+	Required bool          `json:"required,omitempty"`
+	Options  []FieldOption `json:"options,omitempty"` // select
+	Min      *float64      `json:"min,omitempty"`     // number
+	Max      *float64      `json:"max,omitempty"`     // number
+	Step     *float64      `json:"step,omitempty"`    // number, relative to min or zero
+}
+
+type FieldOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
 }
 type Manifest struct {
 	APIVersion int               `json:"apiVersion"`

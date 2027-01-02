@@ -158,11 +158,14 @@ func settingsFor(manifest api.Manifest, input api.Settings, previous api.Setting
 		value, ok := input.Values[field.Key]
 		if !ok {
 			value = field.Default
+			if field.Kind == "checkbox" && value == "" {
+				value = "false"
+			}
 		}
 		if field.Kind == "secret" && value == "" {
 			value = previous.Values[field.Key]
 		}
-		if len(value) > 4096 || (input.Enabled && field.Required && strings.TrimSpace(value) == "") {
+		if !validFieldValue(field, value, input.Enabled && field.Required) {
 			return input, errors.New("invalid_module_settings")
 		}
 		values[field.Key] = value
@@ -253,8 +256,6 @@ func (m *Manager) Apply(ctx context.Context, actor string, request api.Request, 
 			for _, f := range b.Manifest.Fields {
 				if value, ok := old.Settings.Values[f.Key]; ok && !(oldSecrets[f.Key] && f.Kind != "secret") {
 					input.Values[f.Key] = value
-				} else {
-					input.Values[f.Key] = f.Default
 				}
 			}
 			// New permissions require an explicit enable after reviewing the manifest.

@@ -1,6 +1,6 @@
 ﻿import {useEffect, useRef, useState} from "react";
 import {useLocale} from "@client/locale";
-import type {InstalledModule, ModuleRequest, ModuleSettings, ModulesView} from "./moduleTypes";
+import type {InstalledModule, ModuleField, ModuleRequest, ModuleSettings, ModulesView} from "./moduleTypes";
 
 export function ModulesPanel({call}: {call: (input?: ModuleRequest) => Promise<ModulesView>}) {
  const {m} = useLocale();
@@ -101,10 +101,10 @@ function ModuleCard({entry, busy, run, problem, update}: {
   {entry.lastError && <p className="device-error" role="alert">{problem(entry.lastError)}</p>}
   <fieldset className="file-admin-fieldset" disabled={busy}>
    <label className="file-admin-check"><input type="checkbox" checked={settings.enabled} onChange={(event) => setSettings({...settings, enabled: event.target.checked})}/>{m.modules.enable}</label>
-   {fields.map((field) => <label key={field.key}><span className="setting-label">{field.label}</span>
-    {field.kind === "textarea" ? <textarea maxLength={4096} value={settings.values[field.key] ?? ""} onChange={(event) => setSettings({...settings, values: {...settings.values, [field.key]: event.target.value}})}/>
-     : <input type={field.kind === "secret" ? "password" : "text"} autoComplete={field.kind === "secret" ? "new-password" : "off"} maxLength={4096} required={settings.enabled && field.required && !entry.secrets[field.key]} placeholder={entry.secrets[field.key] ? m.modules.secretSaved : ""} value={settings.values[field.key] ?? ""} onChange={(event) => setSettings({...settings, values: {...settings.values, [field.key]: event.target.value}})}/>}
-   </label>)}
+   {fields.map((field) => <ModuleControl key={field.key} field={field}
+    value={settings.values[field.key] ?? ""} required={settings.enabled && !!field.required}
+    secretSaved={!!entry.secrets[field.key]}
+    onChange={(value) => setSettings({...settings, values: {...settings.values, [field.key]: value}})}/>)}
    <label><span className="setting-label">{m.modules.cooldown}</span><input type="number" min={0} max={3600} required value={settings.cooldownSeconds} onChange={(event) => setSettings({...settings, cooldownSeconds: Number(event.target.value)})}/></label>
   </fieldset>
   <p className="device-hint">{m.modules.saveHint}</p>
@@ -117,4 +117,46 @@ function ModuleCard({entry, busy, run, problem, update}: {
   {confirm && <div><p>{m.modules.removeConfirm}</p><button type="button" disabled={busy} onClick={() => void run({action: "remove", id: entry.manifest.id})}>{m.modules.remove}</button><button type="button" disabled={busy} onClick={() => setConfirm(false)}>{m.modules.cancel}</button></div>}
   {notice && <p role="status">{notice}</p>}
  </form>;
+}
+
+function ModuleControl({field, value, required, secretSaved, onChange}: {
+ field: ModuleField;
+ value: string;
+ required: boolean;
+ secretSaved: boolean;
+ onChange: (value: string) => void;
+}) {
+ const {m} = useLocale();
+ if (field.kind === "checkbox") {
+  return <label className="file-admin-check">
+   <input type="checkbox" checked={value === "true"} required={required}
+    onChange={(event) => onChange(String(event.target.checked))}/>
+   {field.label}
+  </label>;
+ }
+ const props = {
+  value,
+  required: required && !secretSaved,
+  onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => onChange(event.target.value),
+ };
+ let control;
+ switch (field.kind) {
+  case "select":
+   control = <select {...props}>
+    <option value="">{m.modules.noSelection}</option>
+    {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+   </select>;
+   break;
+  case "number":
+   control = <input {...props} type="number" min={field.min} max={field.max} step={field.step ?? "any"}/>;
+   break;
+  case "textarea":
+   control = <textarea {...props} maxLength={4096}/>;
+   break;
+  default:
+   control = <input {...props} type={field.kind === "secret" ? "password" : "text"}
+    autoComplete={field.kind === "secret" ? "new-password" : "off"} maxLength={4096}
+    placeholder={secretSaved ? m.modules.secretSaved : ""}/>;
+ }
+ return <label><span className="setting-label">{field.label}</span>{control}</label>;
 }
