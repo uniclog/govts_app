@@ -57,7 +57,7 @@ export const ky = {
         elapsed: "Күтүү:",
         title: "Серверге туташуу",
         address: "Сервердин дареги",
-        addressPlaceholder: "192.0.2.1:9000",
+        addressPlaceholder: "voice.example.org:9000",
         name: "Көрүнүүчү ат",
         namePlaceholder: "Атыңыз",
         connecting: "Туташууда…",

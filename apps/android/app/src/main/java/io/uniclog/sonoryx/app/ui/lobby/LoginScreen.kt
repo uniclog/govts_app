@@ -168,7 +168,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SxField(
                             value = address, onValueChange = { address = it }, label = stringResource(R.string.login_address),
-                            placeholder = "192.0.2.1:9000", leading = SxIcons.Server,
+                            placeholder = "voice.example.org:9000", leading = SxIcons.Server,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                         )
                         SxField(

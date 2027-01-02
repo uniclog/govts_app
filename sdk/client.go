@@ -68,7 +68,8 @@ type ConnectOptions struct {
 	// Name is the display name; empty uses the saved one (SetDisplayName).
 	// A connection that starts saves its name.
 	Name string
-	// Server is "IP" (port 9000) or "IP:port"; IPv6 as "[IP]:port".
+	// Server is an IP or DNS name with optional port (default 9000);
+	// IPv6 with a port uses "[IP]:port".
 	Server   string
 	Password string
 	// SkipHistory keeps the server out of the server history.

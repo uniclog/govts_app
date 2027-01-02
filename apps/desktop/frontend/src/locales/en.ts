@@ -57,7 +57,7 @@ export const en = {
         elapsed: "Waiting:",
         title: "Connect to a server",
         address: "Server address",
-        addressPlaceholder: "192.0.2.1:9000",
+        addressPlaceholder: "voice.example.org:9000",
         name: "Display name",
         namePlaceholder: "Your name",
         connecting: "Connecting…",

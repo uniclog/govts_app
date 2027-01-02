@@ -192,7 +192,7 @@ func Version() string { return sdk.Version() }
 // NoiseSuppressionAvailable reports whether this build carries RNNoise.
 func NoiseSuppressionAvailable() bool { return voice.NoiseSuppressionAvailable() }
 
-// ValidateServerAddress checks "IP" or "IP:port" as Connect parses it.
+// ValidateServerAddress checks an IP or DNS name with an optional port, without DNS lookup.
 func ValidateServerAddress(server string) error { return servers.Validate(server) }
 
 // Connect starts connecting and returns at once; OnStateChanged reports the

@@ -33,7 +33,7 @@ import (
 func main() {
 	var opts options
 	dataDir := flag.String("data", "echobot-data", "directory for the bot's key and settings; keep it between runs")
-	flag.StringVar(&opts.Server, "server", "", `server address: "IP" or "IP:port" (required)`)
+	flag.StringVar(&opts.Server, "server", "", `server address: IP or DNS name with optional port (required)`)
 	flag.StringVar(&opts.Name, "name", "EchoBot", "display name")
 	flag.StringVar(&opts.Password, "password", "", "server password, if the server has one")
 	flag.StringVar(&opts.Channel, "channel", "", "channel name or ID to enter; empty stays in the default channel")

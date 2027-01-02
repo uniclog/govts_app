@@ -2,6 +2,7 @@ package wailsui
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -18,6 +19,7 @@ type connectionState struct {
 	skipServerHistory bool
 	serverStatus      *serverstatus.Cache
 	statusChanged     func()
+	statusEndpoints   map[string]netip.AddrPort
 }
 
 type ConnectRequest struct {
@@ -49,7 +51,7 @@ func (s *Service) connect(request ConnectRequest) error {
 	if request.Server == "" {
 		return &validationError{Field: "server", Message: "введите адрес сервера"}
 	}
-	if _, err := servers.Parse(request.Server); err != nil {
+	if err := servers.Validate(request.Server); err != nil {
 		return err
 	}
 	if s.sdk.State().Status != sdk.StatusDisconnected {

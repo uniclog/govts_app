@@ -16,7 +16,7 @@ func TestAppValidatesConnectAndClosesIdempotently(t *testing.T) {
 	if err := app.Connect(ConnectOptions{Server: "127.0.0.1:9000"}); err == nil {
 		t.Fatal("Connect accepted an empty display name")
 	}
-	if err := app.Connect(ConnectOptions{Name: "alice", Server: "invalid"}); err == nil {
+	if err := app.Connect(ConnectOptions{Name: "alice", Server: "invalid address"}); err == nil {
 		t.Fatal("Connect accepted an invalid server")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -48,7 +48,7 @@ func TestAppConnectDisconnectAndReconnectLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(server.LocalAddr().(*net.UDPAddr).Port))
+	address := net.JoinHostPort("localhost", strconv.Itoa(server.LocalAddr().(*net.UDPAddr).Port))
 
 	app := newTestApp(t)
 	connect := func() {

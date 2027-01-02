@@ -15,9 +15,18 @@ func ConfigureServerStatuses(app *application.App, s *Service) func() {
 }
 
 func (s *Service) RefreshServerStatuses() error {
-	// Reserve entries while history mutations are excluded; release all service
-	// locks before waiting for the network.
+	// Resolve outside service locks. Then reserve entries that still exist,
+	// excluding history mutations until Begin has reserved the batch.
 	s.connectionMu.Lock()
+	history := s.sdk.Servers().List()
+	s.connectionMu.Unlock()
+	endpoints := make(map[string]netip.AddrPort, len(history))
+	for _, server := range history {
+		address, _ := servers.Parse(server.Address)
+		endpoints[servers.Key(server.Address)] = address
+	}
+	s.connectionMu.Lock()
+	s.statusEndpoints = endpoints
 	addresses, current := s.statusTargets()
 	batch, err := s.serverStatus.Begin(addresses, current)
 	s.connectionMu.Unlock()
@@ -38,14 +47,14 @@ func (s *Service) statusTargets() ([]netip.AddrPort, netip.AddrPort) {
 	var current netip.AddrPort
 	if view.Status == sdk.StatusConnected && view.Fresh {
 		s.settingsMu.RLock()
-		current, _ = servers.Parse(s.serverAddress)
+		current = s.statusEndpoints[servers.Key(s.serverAddress)]
 		s.settingsMu.RUnlock()
 	}
 	history := s.sdk.Servers().List()
 	addresses := make([]netip.AddrPort, 0, len(history))
 	for _, server := range history {
-		address, err := servers.Parse(server.Address)
-		if err == nil {
+		address := s.statusEndpoints[servers.Key(server.Address)]
+		if address.IsValid() {
 			addresses = append(addresses, address)
 		}
 	}

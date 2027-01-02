@@ -34,24 +34,24 @@ func (s *Service) RecentServers() []RecentServerDTO {
 	defer s.connectionMu.Unlock()
 	view := viewDTO(s.sdk.State(), s.sdk.LastError())
 	s.settingsMu.RLock()
-	endpoint, _ := servers.Parse(s.serverAddress)
+	currentKey := servers.Key(s.serverAddress)
 	s.settingsMu.RUnlock()
 	history := s.sdk.Servers().List()
 	result := make([]RecentServerDTO, 0, len(history))
 	for _, entry := range history {
 		server := clientsettings.RecentServer{Address: entry.Address, Alias: entry.Alias, Version: entry.Version, Favorite: entry.Favorite, LastVisited: entry.LastVisitedMS}
-		address, err := servers.Parse(server.Address)
+		address, checked := s.statusEndpoints[servers.Key(server.Address)]
 		status := serverstatus.Status{Status: "unknown"}
 		if s.serverStatus != nil {
 			status = s.serverStatus.Snapshot(address)
 		}
-		if err != nil {
+		if checked && !address.IsValid() {
 			status = serverstatus.Status{Status: "unavailable"}
 		}
 		if status.ServerVersion != "" {
 			server.Version = status.ServerVersion
 		}
-		current := err == nil && view.ConnectionStatus == "connected" && address == endpoint
+		current := view.ConnectionStatus == "connected" && servers.Key(server.Address) == currentKey
 		if current && view.SnapshotFresh {
 			server.Version = view.Server.Version
 			count := uint32(len(view.Participants))
@@ -81,9 +81,10 @@ func (s *Service) DeleteRecentServer(address string) error {
 		return historyError(err)
 	}
 	if s.serverStatus != nil {
-		endpoint, _ := servers.Parse(address)
+		endpoint := s.statusEndpoints[servers.Key(address)]
 		s.serverStatus.Forget(endpoint)
 	}
+	delete(s.statusEndpoints, servers.Key(address))
 	return nil
 }
 
@@ -100,17 +101,17 @@ func (s *Service) SetServerAlias(address, alias string) error {
 func (s *Service) ReconnectServer(address string) error {
 	s.connectionMu.Lock()
 	defer s.connectionMu.Unlock()
-	endpoint, err := servers.Parse(strings.TrimSpace(address))
-	if err != nil {
+	if err := servers.Validate(address); err != nil {
 		return err
 	}
+	address = servers.Key(address)
 	view := viewDTO(s.sdk.State(), s.sdk.LastError())
 	if view.ConnectionStatus != "connected" {
 		return errors.New("дождитесь подключения к серверу")
 	}
 	found := false
 	for _, server := range s.sdk.Servers().List() {
-		if server.Address == endpoint.String() {
+		if server.Address == address {
 			found = true
 			break
 		}
@@ -119,10 +120,10 @@ func (s *Service) ReconnectServer(address string) error {
 		return errServerNotInHistory
 	}
 	s.settingsMu.RLock()
-	current, _ := servers.Parse(s.serverAddress)
+	current := servers.Key(s.serverAddress)
 	skipHistory := s.skipServerHistory
 	s.settingsMu.RUnlock()
-	if current == endpoint {
+	if current == address {
 		return nil
 	}
 	name := s.SavedDisplayName()
@@ -138,5 +139,5 @@ func (s *Service) ReconnectServer(address string) error {
 	if err := s.disconnect(); err != nil {
 		return err
 	}
-	return s.connect(ConnectRequest{Name: name, Server: endpoint.String(), SkipHistory: skipHistory})
+	return s.connect(ConnectRequest{Name: name, Server: address, SkipHistory: skipHistory})
 }

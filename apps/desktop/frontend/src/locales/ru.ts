@@ -58,7 +58,7 @@ export const ru = {
         elapsed: "Ожидание:",
         title: "Подключение к серверу",
         address: "Адрес сервера",
-        addressPlaceholder: "192.0.2.1:9000",
+        addressPlaceholder: "voice.example.org:9000",
         name: "Отображаемое имя",
         namePlaceholder: "Ваше имя",
         connecting: "Подключаемся…",

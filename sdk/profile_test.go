@@ -4,6 +4,7 @@ import (
 	"uniclog.io/sonoryx/sdk/voice"
 
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,11 @@ func TestPreferencesSurviveRestart(t *testing.T) {
 
 func TestServerHistoryAndRememberedVolumes(t *testing.T) {
 	server := sdktest.StartServer(t)
+	_, port, err := net.SplitHostPort(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server = net.JoinHostPort("localhost", port)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	dir := t.TempDir()
