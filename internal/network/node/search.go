@@ -29,7 +29,9 @@ const (
 	// treesToTry is how many trees a search uses before the circle.
 	treesToTry = 2
 
-	maxFoundServers = network.MaxUserDiscovery + network.MaxUserMailbox
+	// maxFoundBytes bounds the server records in an answer, so that one about
+	// a user with many servers still fits in a frame.
+	maxFoundBytes = wire.MaxFrame / 2
 )
 
 var (
@@ -265,14 +267,17 @@ func (n *Node) localAnswer(key network.ID) (foundBody, bool) {
 	if err != nil || user.Key != key || !serves(user, n.id) {
 		return foundBody{}, false
 	}
-	answer := foundBody{User: signed, By: n.id}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	answer := foundBody{User: signed, By: n.id, Servers: []network.Signed{n.ownSigned}}
+	size := len(n.ownSigned.Body)
 	for _, id := range serversOf(user) {
 		if id == n.id {
-			answer.Servers = append(answer.Servers, n.ownSigned)
-		} else if record, ok := n.known.record(id, now); ok {
+			continue
+		}
+		if record, ok := n.known.record(id, now); ok && size+len(record.Body) <= maxFoundBytes {
 			answer.Servers = append(answer.Servers, record)
+			size += len(record.Body)
 		}
 	}
 	return answer, true
@@ -452,7 +457,7 @@ func (n *Node) checkFound(key network.ID, body foundBody) (Found, error) {
 	if err != nil {
 		return Found{}, err
 	}
-	if user.Key != key || !serves(user, body.By) || len(body.Servers) > maxFoundServers {
+	if user.Key != key || !serves(user, body.By) || len(body.Servers) > len(serversOf(user)) {
 		return Found{}, network.ErrInvalid
 	}
 	found := Found{User: user, Signed: body.User}

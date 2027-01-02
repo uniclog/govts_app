@@ -97,7 +97,7 @@ export function ConnectionPage({view, error, onError, onRefresh, onClearEvents, 
         <div className="connection-content">
         <div className="connection-intro">
         <div className="connection-brand"><img className="connection-logo" src={applicationIcon} alt=""/><strong>SRX</strong></div>
-        <h1>{m.connection.heroLineOne}<br/>{m.connection.heroLineTwo}</h1>
+        <h1>{m.connection.title}</h1>
         <p className="lead">{m.connection.heroLead}</p>
         </div>
         <form className="connection-form" onSubmit={(event) => { event.preventDefault(); void connect(server); }}>

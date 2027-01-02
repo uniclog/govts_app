@@ -1,3 +1,4 @@
+import { currentWebMessages } from "../i18n/Locale";
 export function waitForICE(peer: RTCPeerConnection, signal: AbortSignal) {
   if (peer.iceGatheringState === "complete") return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
@@ -23,6 +24,6 @@ export async function localOffer(peer: RTCPeerConnection, signal: AbortSignal, g
     await waitForICE(peer, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
   }
   signal.throwIfAborted();
-  if (!peer.localDescription?.sdp) throw new Error("Не удалось сформировать предложение WebRTC");
+  if (!peer.localDescription?.sdp) throw new Error(currentWebMessages().errors.offerFailed);
   return peer.localDescription.toJSON();
 }

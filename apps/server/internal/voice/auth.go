@@ -19,6 +19,7 @@ import (
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/internal/appversion"
 	"uniclog.io/sonoryx/internal/auth"
+	"uniclog.io/sonoryx/internal/network"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/transport/udp"
 )
@@ -60,6 +61,7 @@ const (
 // Authenticator handles the signed, ephemeral-key handshake before any
 // ordinary session packet reaches the existing voice packet handlers.
 type Authenticator struct {
+	AllowCall   func(network.ID, bool) (bool, error)
 	mu          sync.Mutex
 	signer      ed25519.PrivateKey
 	store       *persist.Store
@@ -192,16 +194,49 @@ func (a *Authenticator) handleFinish(conn *udp.ServerPacketConn, hub *Hub, cache
 		delete(a.pending, key)
 		return errors.New("invalid authentication finish")
 	}
-	if err := auth.VerifyFinish(pending.init.PublicKey, digest, packet.Payload[:ed25519.SignatureSize]); err != nil {
+	if !pending.init.CallMode && auth.VerifyFinish(pending.init.PublicKey, digest, packet.Payload[:ed25519.SignatureSize]) != nil {
 		// One signature check per challenge: a repeated bad Finish finds no
 		// challenge and costs no Ed25519 verification.
 		delete(a.pending, key)
-		return err
+		return errors.New("invalid client authentication signature")
 	}
 	c2s, s2c, ackKey, err := auth.DeriveKeys(pending.ephemeral, pending.init.Ephemeral, digest)
 	if err != nil {
 		delete(a.pending, key)
 		return err
+	}
+	if pending.init.CallMode {
+		user, request, err := auth.OpenCall(ackKey, digest, packet.Payload)
+		if err != nil {
+			delete(a.pending, key)
+			return err
+		}
+		if pending.ack != nil {
+			return conn.WritePacket(0, addr, *pending.ack)
+		}
+		if a.AllowCall == nil {
+			return errCallUnavailable
+		}
+		allowed, err := a.AllowCall(user, !request.Guest)
+		if err != nil {
+			return errors.New(authenticationServerErrorForClient)
+		}
+		if !allowed {
+			return errCallUnavailable
+		}
+		session, replaced, err := hub.connectCall(user, request, pending.name, addr, now)
+		if errors.Is(err, auth.ErrCallTaken) {
+			return sendAuthAck(conn, addr, packet, pending, Session{}, ackKey, digest, auth.CallTakenAck)
+		}
+		if errors.Is(err, errCallEnded) {
+			// A zero session ID is valid only for a verified call resume.
+			// The acknowledgement MAC authenticates this terminal response.
+			return sendAuthAck(conn, addr, packet, pending, Session{}, ackKey, digest, 0)
+		}
+		if err != nil {
+			return err
+		}
+		return a.finishSession(conn, hub, cache, addr, packet, pending, session, replaced, c2s, s2c, ackKey, digest, 0)
 	}
 	password := ""
 	if len(packet.Payload) > ed25519.SignatureSize {
@@ -246,6 +281,10 @@ func (a *Authenticator) handleFinish(conn *udp.ServerPacketConn, hub *Hub, cache
 	if err != nil {
 		return err
 	}
+	return a.finishSession(conn, hub, cache, addr, packet, pending, session, replaced, c2s, s2c, ackKey, digest, account.Privileges())
+}
+
+func (a *Authenticator) finishSession(conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, addr *net.UDPAddr, packet protocol.VoicePacket, pending *pendingAuth, session Session, replaced []uint64, c2s, s2c, ackKey, digest [32]byte, privileges uint8) error {
 	for _, oldID := range replaced {
 		a.codec.Remove(oldID)
 		cache.RemoveSession(oldID)
@@ -256,14 +295,17 @@ func (a *Authenticator) handleFinish(conn *udp.ServerPacketConn, hub *Hub, cache
 		return errors.New(authenticationServerErrorForClient)
 	}
 	hub.SetSessionVoiceBundles(session.ID, appversion.Number(pending.version) >= appversion.VoiceBundlesMinimum)
-	privileges := account.Privileges()
-	mac := auth.AckMAC(ackKey, digest, session.ID, account.JoinLevel, privileges)
+	log.Printf("client authenticated: session_id=%d user_id=%d name=%q addr=%s request_id=%d replaced_sessions=%v", session.ID, session.UserID, session.Name, addr, packet.RequestID, replaced)
+	return sendAuthAck(conn, addr, packet, pending, session, ackKey, digest, privileges)
+}
+
+func sendAuthAck(conn *udp.ServerPacketConn, addr *net.UDPAddr, packet protocol.VoicePacket, pending *pendingAuth, session Session, ackKey, digest [32]byte, privileges uint8) error {
+	mac := auth.AckMAC(ackKey, digest, session.ID, session.JoinLevel, privileges)
 	payload := append([]byte(nil), mac[:]...)
-	payload = binary.BigEndian.AppendUint16(payload, account.JoinLevel)
+	payload = binary.BigEndian.AppendUint16(payload, session.JoinLevel)
 	payload = append(payload, privileges)
 	ack := protocol.VoicePacket{Type: protocol.PacketAuthAck, SessionID: session.ID, RequestID: packet.RequestID, Sequence: pending.version, Payload: payload}
 	pending.ack = &ack
-	log.Printf("client authenticated: session_id=%d user_id=%d name=%q addr=%s request_id=%d replaced_sessions=%v", session.ID, account.ID, session.Name, addr, packet.RequestID, replaced)
 	return conn.WritePacket(0, addr, ack)
 }
 

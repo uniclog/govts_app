@@ -1,3 +1,4 @@
+import { currentWebMessages } from "../i18n/Locale";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { FileTask } from "./chat";
@@ -64,7 +65,7 @@ async function toServer(upload: Upload, signal: AbortSignal) {
     const from = status.offset;
     const chunk = file.slice(from, Math.min(from + chunkBytes, file.size));
     status = await request<Status>(path, { method: "PATCH", signal, headers: { "Upload-Offset": String(from) }, body: chunk });
-    if (status.offset !== from + chunk.size) throw new Error("Sonoryx вернул неверное смещение загрузки");
+    if (status.offset !== from + chunk.size) throw new Error(currentWebMessages().errors.uploadInterrupted);
     upload.offset = status.offset;
   }
   if (status.state === "uploading") status = await request<Status>(path + "/complete", { method: "POST", signal });
@@ -74,7 +75,7 @@ async function toServer(upload: Upload, signal: AbortSignal) {
     status = await request<Status>(path, { signal });
   }
   if ((status.state !== "ready" && status.state !== "attached") || !/^[1-9][0-9]*$/.test(status.attachmentId)) {
-    throw new Error("Sonoryx не подтвердил вложение");
+    throw new Error(currentWebMessages().errors.uploadUnconfirmed);
   }
   Object.assign(upload, { attachmentId: status.attachmentId, state: "ready", offset: file.size });
 }

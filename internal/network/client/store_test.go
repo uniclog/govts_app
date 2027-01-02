@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -63,6 +64,33 @@ func incoming(from network.ID, sent time.Time, text string) network.Message {
 
 func receiptFor(from network.ID, sent time.Time, ids ...network.NoteID) network.Message {
 	return network.Message{Type: network.MessageReceipt, ID: network.NewNoteID(), From: from, Sent: sent.UnixMilli(), IDs: ids}
+}
+
+func TestOversizedRecordKeepsPublishedMailboxes(t *testing.T) {
+	c := &Client{store: testStore(t), keys: testKeys(t, 1), servers: map[network.ID]server{}}
+	for i := 1; i <= 60; i++ {
+		id := testKeys(t, byte(i+1)).ID()
+		c.servers[id] = server{Relay: network.Relay{ID: id}, ticket: network.Signed{Body: []byte{1}}, home: i, mailbox: true, until: time.Now().Add(time.Hour).UnixMilli()}
+		before := c.signed
+		err := c.updateRecord()
+		if errors.Is(err, errRecordTooLarge) {
+			state := c.State()
+			if !bytes.Equal(c.signed.Body, before.Body) || state.Mailboxes != i-1 || state.Servers[i-1].Mailbox {
+				t.Fatalf("incorrect published record after overflow: %d mailboxes", state.Mailboxes)
+			}
+			// A local unlink leaves a former server in the database while
+			// it drains old mail. An absent server belongs to another device.
+			removed := testKeys(t, 2).ID()
+			c.servers[removed] = server{Relay: network.Relay{ID: removed}}
+			must(t, c.updateRecord())
+			if !slices.Contains(c.record.Mailbox, id) {
+				t.Fatal("new mailbox did not fit after unlinking an old one")
+			}
+			return
+		}
+		must(t, err)
+	}
+	t.Fatal("test never reached the signed record limit")
 }
 
 func TestCiphertextStaysUntilTheReceiptIsLost(t *testing.T) {

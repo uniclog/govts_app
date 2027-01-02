@@ -66,7 +66,7 @@ func (h *handler) friendRoutes(mux *http.ServeMux) {
 // friendErrors are the ones the page has words for or may show as they are;
 // others can name files of the gateway.
 var friendErrors = []error{
-	friendchat.ErrUnavailable, friendchat.ErrOtherIdentity, session.ErrFriendUpload,
+	friendchat.ErrUnavailable, friendchat.ErrOtherIdentity, session.ErrFriendUpload, session.ErrIncompleteUpload,
 	friends.ErrOwnContact, friends.ErrNoContact, friends.ErrBlocked, friends.ErrNoMessage, friends.ErrOffline, friends.ErrClientIDConflict,
 	friends.ErrNotReady, friends.ErrNoFile, friends.ErrWrongPassword, friends.ErrDamagedBackup, friends.ErrShortPassword, friends.ErrRegister, friends.ErrNoMailbox,
 }

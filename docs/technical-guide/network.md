@@ -1,6 +1,7 @@
 # Sono-Net nodes
 
 - Keep networking opt-in. Discovery attaches accounts, mailbox stores ciphertext and bootstrap introduces peers. Keep private network roots consistent across nodes. [Roles](../network.md) · [Runtime](../../apps/server/internal/server/runtime.go)
+- Negotiate device support in the client handshake. Allow up to four live device sessions per account on a node. Replace only the matching device. Count presence once per account and share rate limits and blocks. Keep a single legacy slot for clients without a device ID. [Sessions](../../internal/network/node/users.go)
 - Distinguish an observed address from confirmed reachability. Respect node identity and record expiry. [Peers](../../internal/network/node/known.go) · [Limits](../../internal/network/limits.go)
 - Search trees first, then use bounded neighbor search. Share concurrent searches and prefer newer records. [Search](../../internal/network/node/search.go) · [Routing](../../internal/network/node/put.go)
 - Keep network blocks separate from voice bans. Persist blocks and restrict the panel to local addresses. [Blocks](../../internal/network/node/blocks.go) · [Panel](../../internal/network/panel/panel.go)

@@ -30,6 +30,10 @@ const (
 
 var errRegistrationChanged = errors.New("the registration changed")
 
+const ProblemRecordTooLarge = "record_too_large"
+
+var errRecordTooLarge = errors.New(ProblemRecordTooLarge)
+
 // link is the work with one server for as long as the user needs it.
 type link struct {
 	id     network.ID
@@ -40,7 +44,7 @@ type link struct {
 	// These are guarded by Client.mu.
 	conn      *Conn // set while the server works
 	problem   string
-	published int64     // the version of the record that the server has
+	published []byte    // the signed body acknowledged by this server
 	slow      time.Time // when the server last failed to answer in time
 }
 
@@ -143,8 +147,7 @@ func (c *Client) reconcile() {
 	}
 }
 
-// visit waits until this client has no other connection to the server: a
-// second one would look like another device. It returns nil when ctx ends.
+// visit serializes reconnects for this device. It returns nil when ctx ends.
 func (c *Client) visit(ctx context.Context, id network.ID) (leave func()) {
 	c.mu.Lock()
 	place := c.visits[id]
@@ -185,7 +188,14 @@ func (c *Client) keep(l *link) {
 			c.forget(l.id)
 			return
 		}
-		conn, err := Dial(l.ctx, s.Relay, c.keys, c.version(), Events{Mail: c.handleMail, Status: c.handleStatus})
+		conn, err := dial(l.ctx, s.Relay, c.keys, c.version(), c.device, Events{
+			Mail: c.handleMail, Status: c.handleStatus, DeviceCall: c.handleDeviceCall,
+			OwnRecord: func(record network.Signed) {
+				if err := c.learnRecord(&record, true); err != nil {
+					c.config.Log("cannot save account record: " + err.Error())
+				}
+			},
+		})
 		if err == nil {
 			if err = c.tend(l, conn, true); err == nil {
 				pause = c.config.Pause
@@ -256,7 +266,7 @@ func (c *Client) stay(l *link, conn *Conn) error {
 	if c.servers[l.id].home > 0 {
 		clear(c.resting) // another connection may find those who were not found
 	}
-	if l.published != c.record.Version {
+	if !slices.Equal(l.published, c.signed.Body) {
 		wake(l.woken) // the record changed in the meantime
 	}
 	c.mu.Unlock()
@@ -303,12 +313,12 @@ func (c *Client) tend(l *link, conn *Conn, attach bool) error {
 	ctx, cancel := context.WithTimeout(l.ctx, 3*requestTimeout)
 	defer cancel()
 	s, _ := c.server(l.id)
-	if s.retiring {
+	if s.retiring || s.home == 0 && conn.shared.Load() {
 		if err := conn.retire(ctx); err != nil {
 			return fmt.Errorf("retire: %w", err)
 		}
 		if err := c.changeServers(func(servers map[network.ID]server) error {
-			if servers[l.id].retiring {
+			if servers[l.id].home == 0 {
 				delete(servers, l.id)
 			}
 			return nil
@@ -318,7 +328,9 @@ func (c *Client) tend(l *link, conn *Conn, attach bool) error {
 		return errRegistrationChanged
 	}
 	if attach {
-		c.learnRecord(conn.Ready.Record)
+		if err := c.learnRecord(conn.Ready.Record, conn.device != (network.NoteID{})); err != nil {
+			return err
+		}
 	}
 	if s.home == 0 && len(s.ticket.Body) > 0 {
 		// Stop the registration but keep reading messages sent to the old address.
@@ -350,23 +362,33 @@ func (c *Client) tend(l *link, conn *Conn, attach bool) error {
 		return err
 	}
 	if err := c.updateRecord(); err != nil {
-		return err
+		// A full account record must not disconnect already published homes.
+		// Only the extra registration fails, so Register can withdraw it.
+		c.mu.Lock()
+		published := slices.Contains(c.record.Discovery, l.id) && (!c.servers[l.id].mailbox || slices.Contains(c.record.Mailbox, l.id))
+		c.mu.Unlock()
+		if !errors.Is(err, errRecordTooLarge) || !published {
+			return err
+		}
 	}
 	if err := c.publish(ctx, l, conn); err != nil {
 		return err
 	}
 	if s, _ = c.server(l.id); !s.retiring && (s.mailbox || attach && s.home == 0 && s.until > time.Now().UnixMilli()) {
+		if conn.device != (network.NoteID{}) {
+			_, err := request[struct{}](ctx, conn, "mail_start", struct{}{}, "mail_started")
+			return err
+		}
 		return conn.StartMail()
 	}
 	return nil
 }
 
-// tendMailbox opens the mailbox on a server that should have one. The user's
-// own servers come first: they take the free places.
+// tendMailbox opens the mailbox on a server that should have one.
 func (c *Client) tendMailbox(ctx context.Context, l *link, conn *Conn, renew bool) error {
 	s, _ := c.server(l.id)
 	hasRole := conn.Server.Has(network.RoleMailbox)
-	wants := s.mailbox || s.home > 0 && hasRole && c.hasMailboxSlot()
+	wants := s.mailbox || s.home > 0 && hasRole
 	if !wants || s.mailbox && !renew && s.until > time.Now().UnixMilli() {
 		return nil
 	}
@@ -379,7 +401,7 @@ func (c *Client) tendMailbox(ctx context.Context, l *link, conn *Conn, renew boo
 		return c.changeServers(func(servers map[network.ID]server) error {
 			s, ok := servers[l.id]
 			// A pending reply must not restore a mailbox removed during the request.
-			if ok && s.home > 0 && (s.mailbox || countMailboxes(servers) < network.MaxUserMailbox) {
+			if ok && s.home > 0 {
 				s.mailbox, s.until = true, max(s.until, opened.Expires)
 				servers[l.id] = s
 			}
@@ -394,34 +416,65 @@ func (c *Client) tendMailbox(ctx context.Context, l *link, conn *Conn, renew boo
 	return c.changeServer(l.id, func(s *server) { s.mailbox = false })
 }
 
-func (c *Client) hasMailboxSlot() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return countMailboxes(c.servers) < network.MaxUserMailbox
-}
-
-func countMailboxes(servers map[network.ID]server) (count int) {
-	for _, s := range servers {
-		count += boolInt(s.mailbox)
+// A local unlink must not remove a server another live device is using.
+// The caller holds c.mu.
+func (c *Client) keepRegistration(id network.ID) bool {
+	s, local := c.servers[id]
+	if !local || s.home > 0 {
+		return true
 	}
-	return count
+	l := c.links[id]
+	return l != nil && l.conn != nil && l.conn.shared.Load()
 }
 
-// learnRecord takes over the record that a server keeps when this device has
-// none, as after a restored copy.
-func (c *Client) learnRecord(signed *network.Signed) {
+// A newer signed address belongs to the account, not to one installation.
+// Keep the legacy takeover behavior only on nodes without device support.
+func (c *Client) learnRecord(signed *network.Signed, shared bool) error {
 	if signed == nil {
-		return
+		return nil
 	}
 	known, err := network.OpenUser(*signed, time.Now())
-	if err != nil || known.Key != c.ID() {
-		return
+	if errors.Is(err, network.ErrExpired) {
+		return nil
 	}
+	if err != nil || known.Key != c.ID() {
+		return errors.New("invalid own record")
+	}
+	c.recordMu.Lock()
+	defer c.recordMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.signed.Body) == 0 && known.Version > c.record.Version {
-		c.record.Version = known.Version
+	if !shared {
+		if len(c.signed.Body) == 0 && known.Version > c.record.Version {
+			c.record.Version = known.Version
+		}
+		return nil
 	}
+	if known.Version < c.record.Version || slices.Equal(c.signed.Body, signed.Body) {
+		return nil
+	}
+	if err := c.store.saveOwnRecord(*signed); err != nil {
+		return err
+	}
+	c.record, c.signed = known, *signed
+	for _, l := range c.links {
+		if l.conn != nil {
+			wake(l.woken)
+		}
+	}
+	return nil
+}
+
+func sameServers(a, b []network.ID) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, id := range a {
+		if !slices.Contains(b, id) {
+			return false
+		}
+	}
+	return true
 }
 
 // updateRecord signs a new record when the servers have changed or the old one
@@ -440,10 +493,28 @@ func (c *Client) updateRecord() error {
 			next.Mailbox = append(next.Mailbox, s.ID)
 		}
 	}
+	// A restored copy can have a subset of the account's selected servers.
+	// Keep remote registrations, but never resurrect a locally removed one.
+	if old.Expires > time.Now().UnixMilli() {
+		for _, id := range old.Discovery {
+			if c.keepRegistration(id) && !slices.Contains(next.Discovery, id) {
+				next.Discovery = append(next.Discovery, id)
+			}
+		}
+		for _, id := range old.Mailbox {
+			if slices.Contains(next.Discovery, id) && !slices.Contains(next.Mailbox, id) {
+				next.Mailbox = append(next.Mailbox, id)
+			}
+		}
+	}
 	replaced := c.replaced
 	c.mu.Unlock()
 	if replaced || len(next.Discovery) == 0 || len(next.Mailbox) == 0 {
 		return nil // the old record is better than none
+	}
+	// A different local server order alone must not trigger a publication.
+	if sameServers(next.Discovery, old.Discovery) && sameServers(next.Mailbox, old.Mailbox) {
+		next.Discovery, next.Mailbox = old.Discovery, old.Mailbox
 	}
 	now := time.Now()
 	same := slices.Equal(old.Discovery, next.Discovery) && slices.Equal(old.Mailbox, next.Mailbox)
@@ -457,10 +528,12 @@ func (c *Client) updateRecord() error {
 	}
 	signed, err := network.SignUser(c.keys, next, now)
 	if err != nil {
-		return fmt.Errorf("own record: %w", err)
+		if errors.Is(err, network.ErrRecordTooLarge) {
+			return errRecordTooLarge
+		}
+		return fmt.Errorf("cannot sign the account record: %w", err)
 	}
-	// It is saved before a server sees it: a version that this device does not
-	// remember would look like another device.
+	// Persist the signed version before a server sees it.
 	if err := c.store.saveOwnRecord(signed); err != nil {
 		return err
 	}
@@ -479,16 +552,22 @@ func (c *Client) updateRecord() error {
 // publish gives the record to a server that does not have it yet.
 func (c *Client) publish(ctx context.Context, l *link, conn *Conn) error {
 	c.mu.Lock()
-	signed, version, published := c.signed, c.record.Version, l.published
+	signed, published := c.signed, l.published
 	fresh := l.conn == conn
 	c.mu.Unlock()
-	if len(signed.Body) == 0 || fresh && published == version {
+	if len(signed.Body) == 0 || fresh && slices.Equal(published, signed.Body) {
 		return nil
 	}
 	err := conn.Publish(ctx, signed)
 	var refused *wire.Error
 	if errors.As(err, &refused) && refused.Code == wire.CodeOldRecord {
-		// The server let us in, so another device has published just now.
+		if conn.device != (network.NoteID{}) && refused.Record != nil {
+			if err := c.learnRecord(refused.Record, true); err != nil {
+				return err
+			}
+			wake(l.woken)
+			return nil
+		}
 		return &wire.Error{Code: wire.CodeReplaced, Text: "another device has published a record"}
 	}
 	if IsCode(err, wire.CodeNotAttached) {
@@ -498,7 +577,7 @@ func (c *Client) publish(ctx context.Context, l *link, conn *Conn) error {
 		return fmt.Errorf("publish: %w", err)
 	}
 	c.mu.Lock()
-	l.published = version
+	l.published = signed.Body
 	c.mu.Unlock()
 	return nil
 }

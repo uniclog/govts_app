@@ -56,7 +56,7 @@ fun StagePage(controller: WorkspaceController, state: State, inset: PaddingValue
         Column(Modifier.fillMaxSize()) {
             PageHeader(serverName, stringResource(R.string.tab_voice), online = state.status == Status.CONNECTED) { SettingsButton(controller) }
             Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                EmptyState(SxIcons.Channels, stringResource(R.string.stage_pick), stringResource(R.string.stage_pick_hint))
+                EmptyState(SxIcons.Channels, stringResource(R.string.stage_pick), hint = stringResource(R.string.stage_pick_hint))
                 Button(
                     onClick = { controller.go(Page.CHANNELS) },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accentBlue, contentColor = colors.onAccent),
@@ -71,7 +71,7 @@ fun StagePage(controller: WorkspaceController, state: State, inset: PaddingValue
     val members = state.members.sortedWith(compareBy<Participant> { it.sessionId != state.sessionId }.thenBy { it.name.lowercase() })
     val speaking = members.filter { it.audible }
     val muted = room.id in ui.mutedChannels
-    val kbps = if (room.audio.bitrate > 0) " · opus ${stringResource(R.string.unit_kbps, room.audio.bitrate / 1000)}" else ""
+    val kbps = if (room.audio.bitrate > 0) " · Opus ${room.audio.bitrate / 1000} ${stringResource(R.string.unit_kbps)}" else ""
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 100.dp),

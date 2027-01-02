@@ -162,6 +162,7 @@ const (
 	metaOwner    = "owner"
 	metaName     = "name"
 	metaRecord   = "record"
+	metaDevice   = "device"
 	metaReplaced = "replaced"
 )
 
@@ -244,8 +245,8 @@ func loadContacts(q querier, peer *network.ID) ([]Contact, error) {
 	}
 	rows, err := q.Query(`SELECT key, name, self_name, friend, blocked, added,
 		(SELECT count(*) FROM messages WHERE peer=key AND mine=0 AND read=0 AND deleted=0),
-		coalesce((SELECT max(number) FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction'),0)
-		FROM people WHERE `+filter+`(friend OR blocked OR EXISTS (SELECT 1 FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction'))`, args...)
+		coalesce((SELECT max(number) FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction' AND type<>'call-state'),0)
+		FROM people WHERE `+filter+`(friend OR blocked OR EXISTS (SELECT 1 FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction' AND type<>'call-state'))`, args...)
 	all, err := scanAll(rows, err, func(rows *sql.Rows) (c Contact, err error) {
 		var key []byte
 		err = rows.Scan(&key, &c.Name, &c.SelfName, &c.Friend, &c.Blocked, &c.Added, &c.Unread, &c.LatestNumber)
@@ -256,7 +257,7 @@ func loadContacts(q querier, peer *network.ID) ([]Contact, error) {
 		return all, err
 	}
 	rows, err = q.Query(`SELECT ` + noteColumns + ` FROM messages WHERE number IN
-		(SELECT (SELECT number FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction' ORDER BY time DESC, number DESC LIMIT 1) FROM people)`)
+		(SELECT (SELECT number FROM messages WHERE peer=key AND deleted=0 AND type<>'reaction' AND type<>'call-state' ORDER BY time DESC, number DESC LIMIT 1) FROM people)`)
 	last, err := scanAll(rows, err, scanNote)
 	if err != nil {
 		return nil, err
@@ -478,7 +479,7 @@ func readReactions(data []byte) (all []Reaction, err error) {
 // history returns the messages before the one with this number, or the last
 // ones, the newest first.
 func (s *store) history(peer network.ID, before int64, limit int) ([]Note, error) {
-	rows, err := s.db.Query(`SELECT `+noteColumns+` FROM messages WHERE peer=? AND deleted=0 AND type<>'reaction'
+	rows, err := s.db.Query(`SELECT `+noteColumns+` FROM messages WHERE peer=? AND deleted=0 AND type<>'reaction' AND type<>'call-state'
 		AND (?=0 OR (time, number) < (SELECT time, number FROM messages WHERE number=?)) ORDER BY time DESC, number DESC LIMIT ?`, peer[:], before, before, limit)
 	return scanAll(rows, err, scanNote)
 }
@@ -497,7 +498,7 @@ func (s *store) note(q querier, where string, args ...any) (Note, error) {
 
 // byNumber pages both ways in arrival order, including late deliveries.
 func (s *store) byNumber(peer network.ID, cursor int64, forward bool, limit int) ([]Note, error) {
-	query := `SELECT ` + noteColumns + ` FROM messages WHERE peer=? AND deleted=0 AND type<>'reaction'`
+	query := `SELECT ` + noteColumns + ` FROM messages WHERE peer=? AND deleted=0 AND type<>'reaction' AND type<>'call-state'`
 	if forward {
 		query += " AND number>? ORDER BY number LIMIT ?"
 	} else {
@@ -601,7 +602,7 @@ func (s *store) addTextOnce(peer network.ID, req SendRequest, files []network.Fi
 // like a text, so it is not lost, but the history does not show it.
 func (s *store) react(number int64, emoji string, on bool, now time.Time) (note Note, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
-		if note, err = s.note(tx, `number=? AND type<>'reaction'`, number); err != nil {
+		if note, err = s.note(tx, `number=? AND type<>'reaction' AND type<>'call-state'`, number); err != nil {
 			return err
 		}
 		reaction := network.Reaction{To: note.ID, Own: note.Mine, Emoji: emoji, On: on}
@@ -649,18 +650,30 @@ func (s *store) addMessage(tx *sql.Tx, peer network.ID, kind network.MessageType
 		return Note{}, err
 	}
 	id := network.NewNoteID()
+	expires := now.Add(network.MessageTTL).UnixMilli()
+	if kind == network.MessageCall {
+		call, err := network.ParseCall(req.Text)
+		if err != nil {
+			return Note{}, err
+		}
+		id = call.ID
+		expires = call.Expires
+		if expires <= now.UnixMilli() || expires > now.Add(network.CallLifetime).UnixMilli() {
+			return Note{}, errors.New("invalid call deadline")
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO messages(peer, mine, id, type, text, files, time, status, read, client_id) VALUES(?,1,?,?,?,?,?,?,1,?)`,
 		peer[:], id[:], kind, req.Text, string(list), now.UnixMilli(), Waiting, req.ClientID); err != nil {
 		return Note{}, err
 	}
-	if err := queueText(tx, peer, id, now.UnixMilli(), now); err != nil {
+	if err := queueText(tx, peer, id, now.UnixMilli(), expires); err != nil {
 		return Note{}, err
 	}
 	return s.note(tx, `peer=? AND mine=1 AND id=?`, peer[:], id[:])
 }
 
-func queueText(tx *sql.Tx, peer network.ID, id network.NoteID, sent int64, now time.Time) error {
-	_, err := tx.Exec(`INSERT INTO outbox(peer, receipt, id, sent, expires) VALUES(?,0,?,?,?)`, peer[:], id[:], sent, now.Add(network.MessageTTL).UnixMilli())
+func queueText(tx *sql.Tx, peer network.ID, id network.NoteID, sent, expires int64) error {
+	_, err := tx.Exec(`INSERT INTO outbox(peer, receipt, id, sent, expires) VALUES(?,0,?,?,?)`, peer[:], id[:], sent, expires)
 	return err
 }
 
@@ -668,7 +681,7 @@ func queueText(tx *sql.Tx, peer network.ID, id network.NoteID, sent int64, now t
 // person does not see it twice.
 func (s *store) again(number int64, now time.Time) (note Note, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
-		if note, err = s.note(tx, `number=? AND mine=1 AND status=?`, number, Failed); err != nil {
+		if note, err = s.note(tx, `number=? AND mine=1 AND status=? AND type NOT IN ('call','call-state')`, number, Failed); err != nil {
 			return err
 		}
 		if p, _, err := findPerson(tx, note.Peer); err != nil || p.blocked || !p.friend {
@@ -678,7 +691,7 @@ func (s *store) again(number int64, now time.Time) (note Note, err error) {
 		if _, err := tx.Exec(`UPDATE messages SET status=? WHERE number=?`, Waiting, number); err != nil {
 			return err
 		}
-		return queueText(tx, note.Peer, note.ID, note.Time, now)
+		return queueText(tx, note.Peer, note.ID, note.Time, now.Add(network.MessageTTL).UnixMilli())
 	})
 	return note, err
 }
@@ -860,12 +873,38 @@ func (s *store) failExpired(now time.Time) (notes []Note, err error) {
 		if notes, err = scanAll(rows, err, scanNote); err != nil {
 			return err
 		}
-		for i := range notes {
-			notes[i].Status = Failed
-			if _, err := tx.Exec(`UPDATE messages SET status=? WHERE number=?`, Failed, notes[i].Number); err != nil {
+		expired := notes[:0]
+		for _, note := range notes {
+			if note.Type == network.MessageCall {
+				call, err := network.ParseCall(note.Text)
+				if err != nil {
+					return err
+				}
+				// Repair pending invitations from older clients on expiry.
+				if call.State == "accepted" || call.State == "ended" {
+					if err := markDelivered(tx, &note); err != nil {
+						return err
+					}
+					continue
+				}
+				if call.State != "ringing" {
+					continue
+				}
+				updated, err := s.applyCallUpdate(tx, note.Peer, network.CallUpdate{ID: note.ID, Caller: true, State: "missed"}, true)
+				if err != nil {
+					return err
+				}
+				if updated != nil {
+					note = *updated
+				}
+			}
+			note.Status = Failed
+			if _, err := tx.Exec(`UPDATE messages SET status=? WHERE number=?`, Failed, note.Number); err != nil {
 				return err
 			}
+			expired = append(expired, note)
 		}
+		notes = expired
 		_, err = tx.Exec(`DELETE FROM outbox WHERE expires<=?`, now.UnixMilli())
 		return err
 	})
@@ -885,6 +924,10 @@ type received struct {
 
 // receive saves a message. After it the server may delete its copy.
 func (s *store) receive(m network.Message, now time.Time) (r received, err error) {
+	return s.receiveWithDecision(m, now, nil)
+}
+
+func (s *store) receiveWithDecision(m network.Message, now time.Time, decision *network.CallUpdate) (r received, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
 		p, known, err := findPerson(tx, m.From)
 		if err != nil {
@@ -911,7 +954,7 @@ func (s *store) receive(m network.Message, now time.Time) (r received, err error
 		}
 		if !repeated {
 			if !p.friend {
-				if m.Type == network.MessageReaction {
+				if m.Type == network.MessageReaction || m.Type == network.MessageCall || m.Type == network.MessageCallState {
 					r.dropped = "a stranger has reacted to a message"
 					return nil
 				}
@@ -932,10 +975,19 @@ func (s *store) receive(m network.Message, now time.Time) (r received, err error
 			sent := min(m.Sent, now.UnixMilli())
 			// A reaction leaves its number, so that a copy does not count.
 			if _, err := tx.Exec(`INSERT INTO messages(peer, mine, id, type, text, files, time, read) VALUES(?,0,?,?,?,?,?,?)`,
-				m.From[:], m.ID[:], m.Type, m.Text, string(files), sent, m.Type == network.MessageReaction); err != nil {
+				m.From[:], m.ID[:], m.Type, m.Text, string(files), sent, m.Type == network.MessageReaction || m.Type == network.MessageCallState); err != nil {
 				return err
 			}
-			if m.Type == network.MessageReaction {
+			if m.Type == network.MessageCallState {
+				update, err := network.ParseCallUpdate(m.Text)
+				if err != nil {
+					return err
+				}
+				r.reacted, err = s.applyCallUpdate(tx, m.From, update, !update.Caller)
+				if err != nil {
+					return err
+				}
+			} else if m.Type == network.MessageReaction {
 				if err := putReaction(tx, m.From, false, *m.Reaction, sent); err != nil {
 					return err
 				}
@@ -951,6 +1003,16 @@ func (s *store) receive(m network.Message, now time.Time) (r received, err error
 					return err
 				}
 				r.note = &note
+				if m.Type == network.MessageCall {
+					if err := s.applyEarlierUpdates(tx, &note); err != nil {
+						return err
+					}
+					if decision != nil {
+						if err := s.applyDeviceDecision(tx, &note, *decision); err != nil {
+							return err
+						}
+					}
+				}
 			}
 		}
 		if !p.friend {
@@ -978,11 +1040,17 @@ func roomForRequest(tx *sql.Tx, from network.ID) (full string, err error) {
 	return "", err
 }
 
+func markDelivered(tx *sql.Tx, note *Note) error {
+	if _, err := tx.Exec(`DELETE FROM outbox WHERE peer=? AND receipt=0 AND id=?`, note.Peer[:], note.ID[:]); err != nil {
+		return err
+	}
+	note.Status = Delivered
+	_, err := tx.Exec(`UPDATE messages SET status=? WHERE number=?`, Delivered, note.Number)
+	return err
+}
+
 func (s *store) confirmed(tx *sql.Tx, receipt network.Message, r *received) error {
 	for _, id := range receipt.IDs {
-		if _, err := tx.Exec(`DELETE FROM outbox WHERE peer=? AND receipt=0 AND id=?`, receipt.From[:], id[:]); err != nil {
-			return err
-		}
 		note, err := s.note(tx, `peer=? AND mine=1 AND id=? AND status<>?`, receipt.From[:], id[:], Delivered)
 		if errors.Is(err, ErrNoMessage) {
 			continue
@@ -990,8 +1058,7 @@ func (s *store) confirmed(tx *sql.Tx, receipt network.Message, r *received) erro
 		if err != nil {
 			return err
 		}
-		note.Status = Delivered
-		if _, err := tx.Exec(`UPDATE messages SET status=? WHERE number=?`, Delivered, note.Number); err != nil {
+		if err := markDelivered(tx, &note); err != nil {
 			return err
 		}
 		r.delivered = append(r.delivered, note)

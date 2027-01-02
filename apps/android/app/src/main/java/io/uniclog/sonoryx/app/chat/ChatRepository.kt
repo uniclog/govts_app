@@ -2,6 +2,7 @@ package io.uniclog.sonoryx.app.chat
 
 import android.util.Log
 import io.uniclog.sonoryx.Client
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.voice.State
 import io.uniclog.sonoryx.app.voice.Status
 import kotlinx.coroutines.CoroutineScope
@@ -171,7 +172,7 @@ class ChatRepository(
         val upTo = t.newestId
         if (upTo == "0") return
         if (target.kind == "direct") _dialogs.update { list -> list.map { if (it.userId == target.id) it.copy(unread = 0, readId = upTo) else it } }
-        scope.launch { lock.withLock { runCatching { request(ChatRequest("read", target, cursor = upTo)) } } }
+        scope.launch { lock.withLock { bestEffort("Mark chat as read") { request(ChatRequest("read", target, cursor = upTo)) } } }
     }
 
     fun loadDialogs() {

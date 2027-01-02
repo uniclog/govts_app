@@ -48,8 +48,6 @@ const (
 	MaxText = network.MaxText
 	// MaxName is how many bytes a name may have.
 	MaxName = network.MaxSenderName
-	// MaxServers is how many servers a user may be attached to.
-	MaxServers = network.MaxUserDiscovery
 	// MinPassword is how many characters the password of a copy needs.
 	MinPassword = client.MinBackupPassword
 )
@@ -57,8 +55,9 @@ const (
 // Problems of a server that the user can do something about. Any other text
 // in Server.Problem is an error for the log.
 const (
-	ProblemNoAccount = wire.CodeNoAccount // connect to the voice space first
-	ProblemBanned    = wire.CodeBanned    // choose another server
+	ProblemNoAccount      = wire.CodeNoAccount           // connect to the voice space first
+	ProblemBanned         = wire.CodeBanned              // choose another server
+	ProblemRecordTooLarge = client.ProblemRecordTooLarge // remove a server before adding another
 )
 
 // Config sets up a Client.
@@ -95,6 +94,7 @@ const TypeText = "text"
 
 // Message is a message in the history.
 type Message struct {
+	Call *Call `json:"call,omitempty"`
 	// Number is unique on this device and grows with every message.
 	Number   int64  `json:"number"`
 	ClientID string `json:"clientId,omitempty"`
@@ -139,6 +139,7 @@ type Contact struct {
 
 // Server is one of the user's servers.
 type Server struct {
+	VoiceAddress string `json:"voiceAddress,omitempty"`
 	// Server is the whole form, "sono-relay:host:port#key".
 	Server  string `json:"server"`
 	Address string `json:"address"`
@@ -146,7 +147,7 @@ type Server struct {
 	Chosen  bool `json:"chosen"`
 	Mailbox bool `json:"mailbox"`
 	Online  bool `json:"online"`
-	// Problem is ProblemNoAccount, ProblemBanned or the text of an error.
+	// Problem is a server problem code or the text of an error.
 	Problem string `json:"problem,omitempty"`
 }
 
@@ -154,10 +155,10 @@ type Server struct {
 type State struct {
 	// Online means that messages can be sent now.
 	Online bool `json:"online"`
-	// Replaced means that the key works on another device and this one has
-	// stopped. TakeOver returns it here.
+	// Replaced reports a displaced legacy session or duplicate device ID.
+	// TakeOver retries this device.
 	Replaced bool `json:"replaced"`
-	// Mailboxes counts selected servers that keep mail, up to two.
+	// Mailboxes counts selected servers that keep mail and are in the account record.
 	Mailboxes int      `json:"mailboxes"`
 	Servers   []Server `json:"servers"`
 }
@@ -255,7 +256,7 @@ func (c *Client) State() State {
 	state := c.core.State()
 	view := State{Online: state.Online, Replaced: state.Replaced, Mailboxes: state.Mailboxes, Servers: []Server{}}
 	for _, s := range state.Servers {
-		view.Servers = append(view.Servers, Server{Server: s.Relay.String(), Address: s.Addr, Chosen: s.Home, Mailbox: s.Mailbox, Online: s.Online, Problem: s.Problem})
+		view.Servers = append(view.Servers, Server{Server: s.Relay.String(), Address: s.Addr, Chosen: s.Home, Mailbox: s.Mailbox, Online: s.Online, Problem: s.Problem, VoiceAddress: s.VoiceAddress})
 	}
 	return view
 }
@@ -280,8 +281,7 @@ var ErrNoMailbox = client.ErrNoMailbox
 
 // Register is AddServer that waits for the outcome. If the server does not
 // answer until the end of ctx or refuses, it is not added. The error is then
-// ErrRegister, with ProblemNoAccount or ProblemBanned after a colon if that is
-// the reason.
+// ErrRegister, followed by a colon and the server problem code when available.
 func (c *Client) Register(ctx context.Context, server string) error {
 	c.serversMu.Lock()
 	defer c.serversMu.Unlock()
@@ -303,7 +303,7 @@ func (c *Client) RemoveServer(server string) error {
 	return c.core.RemoveServer(relay.ID)
 }
 
-// TakeOver makes this the device where the key works; see State.Replaced.
+// TakeOver retries a displaced session; see State.Replaced.
 func (c *Client) TakeOver() error { return c.core.TakeOver() }
 
 // Contacts returns everybody, those with the newest messages first.
@@ -490,6 +490,13 @@ func (c *Client) Backup(password string) ([]byte, error) { return c.core.Backup(
 
 func messageFrom(n client.Note) Message {
 	message := Message{Number: n.Number, ClientID: n.ClientID, Contact: network.FormatContact(n.Peer), Mine: n.Mine, Type: string(n.Type), Text: n.Text, TimeMS: n.Time, Status: MessageStatus(n.Status), Read: n.Read, Files: []File{}, Reactions: []Reaction{}}
+	if n.Type == network.MessageCall {
+		message.Text = ""
+		if call, err := network.ParseCall(n.Text); err == nil {
+			id, _ := call.ID.MarshalText()
+			message.Call = &Call{ID: string(id), Server: call.Server.String(), Address: call.Address, Expires: call.Expires, State: call.State}
+		}
+	}
 	for _, f := range n.Files {
 		message.Files = append(message.Files, File{Name: f.Name, Size: f.Size})
 	}

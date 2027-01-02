@@ -60,20 +60,21 @@ rollback_on_exit() {
   echo 'Web gateway startup failed. Restoring the previous release.' >&2
   if [[ -n "$previous" ]]; then
     switch_release "$previous"
-    sudo systemctl reset-failed "$service"
-    sudo systemctl restart "$service"
+    sudo /usr/bin/systemctl reset-failed "$service"
+    sudo /usr/bin/systemctl restart "$service"
   else
-    sudo systemctl stop "$service"
+    sudo /usr/bin/systemctl stop "$service"
     rm -- "$root/current"
   fi
 }
 
-sudo -v
+# Check the specific permission before switching, including on NOPASSWD hosts.
+sudo -l /usr/bin/systemctl restart "$service" >/dev/null
 trap rollback_on_exit EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 switch_release "$release"
-sudo systemctl restart "$service"
+sudo /usr/bin/systemctl restart "$service"
 trap - EXIT HUP INT TERM
 printf 'Web release deployed: component=%s gateway=%s (%s)\n' "$component" "$version" "$release"

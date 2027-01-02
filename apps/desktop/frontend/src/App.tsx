@@ -20,6 +20,7 @@ import {ConnectionStatsPopup} from "./features/connection/ConnectionStatsPopup";
 import {ServerSwitcher} from "./features/connection/ServerSwitcher";
 import {WindowControls} from "./components/WindowControls";
 import {ChatPanel} from "./features/chat/ChatPanel";
+import {FriendCallWindow} from "./features/chat/FriendCall";
 import {MessagesPane} from "./features/chat/MessagesPane";
 import {FriendsContext, isContact, personOf, useFriends, type Friends, type Person} from "./features/chat/friends";
 import {ChatStore} from "./features/chat/chatStore";
@@ -79,7 +80,7 @@ const emptyView: ClientViewDTO = {
     muteOnAway: true,
     deafenOnAway: false,
     soundCues: null,
-    announcements: {join: true, leave: true, away: true, returned: true, voice: "female", language: ""},
+    announcements: {join: false, leave: false, away: false, returned: false, voice: "female", language: ""},
 };
 
 function App() {
@@ -122,6 +123,8 @@ function App() {
         remember({...loadAppearance(), ...patch});
     };
     const params = new URLSearchParams(window.location.search);
+    const callID = params.get("call");
+    if (callID) return <FriendCallWindow id={callID}/>;
     const streamID = params.get("screen");
     if (screenEnabled && streamID) return <><ScreenViewerWindow streamID={streamID} ownerName={params.get("owner") || m.screen.participant}/><MediaTrustDialog/></>;
     return <MainApp appearance={appearance} setTheme={setTheme} updateAppearance={updateAppearance}/>;
@@ -167,7 +170,11 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     useEffect(() => () => { chatStoreRef.current?.dispose(); chatStoreRef.current = null; }, []);
     // A stranger's text is not shown before the user accepts them.
     const friends = useFriends(chatStore, view.connectionStatus === "connected", (messages, store) => {
-        const known = messages.filter((message) => store.dialogs.find((d) => d.userId === message.senderId)?.state !== "blocked");
+        const known = messages.filter((message) => {
+            const state = store.dialogs.find((d) => d.userId === message.senderId)?.state;
+            if (message.call) return false;
+            return state !== "blocked";
+        });
         const latest = known[known.length - 1];
         if (!latest) return;
         const request = store.dialogs.find((d) => d.userId === latest.senderId)?.state !== "friend";

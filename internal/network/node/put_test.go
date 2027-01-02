@@ -179,6 +179,110 @@ func TestForgedAnswerIsNotBelieved(t *testing.T) {
 	}
 }
 
+func TestFirstAckFreesMailboxBeforeSlowDeviceDrains(t *testing.T) {
+	n := mailNode(t, 1)
+	user := openFor(t, n, 9)
+	connect := func() *session {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		t.Cleanup(func() { cancel(nil) })
+		return &session{key: user, device: network.NewNoteID(), ctx: ctx, cancel: cancel, mail: true,
+			queue: make(chan outgoingFrame, userQueueSize), unacked: map[network.MsgID]bool{}}
+	}
+	fast, slow := connect(), connect()
+	n.mu.Lock()
+	n.sessions[user] = map[network.NoteID]*session{fast.device: fast, slow.device: slow}
+	n.mu.Unlock()
+	t.Cleanup(func() {
+		n.mu.Lock()
+		delete(n.sessions, user)
+		n.mu.Unlock()
+	})
+	ack := func(s *session, expected network.MsgID) {
+		t.Helper()
+		if len(s.queue) == 0 || (<-s.queue).body.(wire.Mail).Msg != expected {
+			t.Fatal("missing or out-of-order delivery")
+		}
+		body, err := json.Marshal(wire.Ack{Msg: expected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := wire.NewRequestID()
+		n.handleUser(s, wire.Frame{Type: "ack", ID: req[:], Body: body})
+	}
+	var ids []network.MsgID
+	for i := range mailWindow + 5 {
+		m := letter(user, string(rune(i+1)))
+		code, err := n.keepMail(network.Put{To: user, Msg: m.msg, Expires: m.expires}, m.ciphertext, n.id)
+		if err != nil || code != network.ReplyStored {
+			t.Fatalf("store message %d: %s, %v", i, code, err)
+		}
+		ids = append(ids, m.msg)
+		ack(fast, m.msg)
+	}
+	if mailCount(t, n) != 0 || len(slow.queue) != mailWindow {
+		t.Fatal("the slow device held the mailbox or exceeded its window")
+	}
+	for _, id := range ids {
+		ack(slow, id)
+	}
+	if len(slow.queue) != 0 || len(slow.pending) != 0 {
+		t.Fatal("duplicate delivery")
+	}
+}
+
+func TestSecondDeviceStartsWithPendingMail(t *testing.T) {
+	n := mailNode(t, 1)
+	user := openFor(t, n, 9)
+	var ids []network.MsgID
+	for i := range mailWindow + 5 {
+		m := letter(user, string(rune(i+1)))
+		code, err := n.keepMail(network.Put{To: user, Msg: m.msg, Expires: m.expires}, m.ciphertext, n.id)
+		if err != nil || code != network.ReplyStored {
+			t.Fatalf("store message %d: %s, %v", i, code, err)
+		}
+		ids = append(ids, m.msg)
+	}
+	t.Cleanup(func() {
+		n.mu.Lock()
+		delete(n.sessions, user)
+		n.mu.Unlock()
+	})
+	start := func() *session {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		t.Cleanup(func() { cancel(nil) })
+		s := &session{key: user, device: network.NewNoteID(), ctx: ctx, cancel: cancel,
+			queue: make(chan outgoingFrame, userQueueSize), unacked: map[network.MsgID]bool{}}
+		n.mu.Lock()
+		if n.sessions[user] == nil {
+			n.sessions[user] = make(map[network.NoteID]*session)
+		}
+		n.sessions[user][s.device] = s
+		n.mu.Unlock()
+		if _, _, err := n.command(s, wire.Frame{Type: "mail_start"}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	first, second := start(), start()
+	if _, _, err := n.command(second, wire.Frame{Type: "mailbox_close"}); err == nil {
+		t.Fatal("one device was allowed to delete the shared mailbox")
+	}
+	for _, s := range []*session{second, first} {
+		for i, id := range ids {
+			if len(s.queue) == 0 || (<-s.queue).body.(wire.Mail).Msg != id {
+				t.Fatalf("device missed message %d", i)
+			}
+			body, err := json.Marshal(wire.Ack{Msg: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := n.command(s, wire.Frame{Type: "ack", Body: body}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestSlowClientRecoversMailAfterQueueOverflow(t *testing.T) {
 	n := mailNode(t, 1)
 	user := openFor(t, n, 9)

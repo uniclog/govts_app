@@ -118,6 +118,29 @@ func TestStrangersDoNotChangeTheAddress(t *testing.T) {
 	}
 }
 
+func TestVoiceAddressNeedsSeparateConfirmation(t *testing.T) {
+	n := newNode(t, 1)
+	n.voicePort = 9011
+	https := netip.MustParseAddrPort("8.8.8.8:9002")
+	peer := network.ID{1}
+	n.confirmations[peer] = confirmation{addr: https, at: time.Now(), ok: true, chosen: true}
+	n.refreshOwn()
+	if len(n.own.Voice) != 0 {
+		t.Fatal("HTTPS availability was used as UDP confirmation")
+	}
+	n.confirmations[peer] = confirmation{addr: https, at: time.Now(), ok: true, chosen: true, voice: true}
+	n.refreshOwn()
+	record, err := network.OpenServer(n.ownSigned, time.Now())
+	if err != nil || !slices.Equal(record.Voice, []netip.AddrPort{netip.MustParseAddrPort("8.8.8.8:9011")}) {
+		t.Fatalf("signed voice address: %v %v", record.Voice, err)
+	}
+	n.confirmations[peer] = confirmation{addr: https, at: time.Now().Add(-2 * confirmationFor), ok: true, chosen: true, voice: true}
+	n.refreshOwn()
+	if len(n.own.Voice) != 0 {
+		t.Fatal("stale UDP address advertised")
+	}
+}
+
 func TestServerWithAClosedPort(t *testing.T) {
 	relay, _, address := localServer(t, 1, true)
 	grey, server, _ := localServer(t, 2, false, address)

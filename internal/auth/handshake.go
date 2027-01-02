@@ -18,10 +18,19 @@ const InitFixedSize = 1 + 32 + 32 + 16
 const ChallengeSize = 32 + 32 + 16 + ed25519.SignatureSize
 
 type Init struct {
+	// CallMode selects the encrypted call credential in AuthFinish.
+	CallMode  bool
 	Name      string
 	PublicKey [32]byte
 	Ephemeral [32]byte
 	Nonce     [16]byte
+}
+
+type Call struct {
+	ID       [16]byte
+	Peer     [32]byte
+	Guest    bool
+	Previous uint64
 }
 
 type Challenge struct {
@@ -32,8 +41,15 @@ type Challenge struct {
 }
 
 func NewInit(name string, private ed25519.PrivateKey) (Init, *ecdh.PrivateKey, error) {
+	if len(private) != ed25519.PrivateKeySize {
+		return Init{}, nil, errors.New("invalid authentication identity")
+	}
+	return NewInitForKey(name, [32]byte(private.Public().(ed25519.PublicKey)))
+}
+
+func NewInitForKey(name string, public [32]byte) (Init, *ecdh.PrivateKey, error) {
 	var init Init
-	if len(name) == 0 || len(name) > 64 || len(private) != ed25519.PrivateKeySize {
+	if len(name) == 0 || len(name) > 64 || public == ([32]byte{}) {
 		return init, nil, errors.New("invalid authentication identity")
 	}
 	ephemeral, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -41,7 +57,7 @@ func NewInit(name string, private ed25519.PrivateKey) (Init, *ecdh.PrivateKey, e
 		return init, nil, err
 	}
 	init.Name = name
-	copy(init.PublicKey[:], private.Public().(ed25519.PublicKey))
+	init.PublicKey = public
 	copy(init.Ephemeral[:], ephemeral.PublicKey().Bytes())
 	if _, err := rand.Read(init.Nonce[:]); err != nil {
 		return Init{}, nil, err
@@ -55,15 +71,26 @@ func (i Init) Encode() []byte {
 	payload = append(payload, i.PublicKey[:]...)
 	payload = append(payload, i.Ephemeral[:]...)
 	payload = append(payload, i.Nonce[:]...)
-	return append(payload, i.Name...)
+	payload = append(payload, i.Name...)
+	if i.CallMode {
+		return append(payload, 1)
+	}
+	return payload
 }
 
 func DecodeInit(payload []byte) (Init, error) {
 	var init Init
-	if len(payload) < InitFixedSize || len(payload) != InitFixedSize+int(payload[0]) || payload[0] == 0 || payload[0] > 64 {
+	if len(payload) < InitFixedSize || payload[0] == 0 || payload[0] > 64 {
 		return init, errors.New("invalid authentication init")
 	}
-	init.Name = string(payload[81:])
+	end := InitFixedSize + int(payload[0])
+	if len(payload) != end {
+		if len(payload) != end+1 || payload[end] != 1 {
+			return init, errors.New("invalid call authentication")
+		}
+		init.CallMode = true
+	}
+	init.Name = string(payload[81:end])
 	copy(init.PublicKey[:], payload[1:33])
 	copy(init.Ephemeral[:], payload[33:65])
 	copy(init.Nonce[:], payload[65:81])

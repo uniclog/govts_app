@@ -202,7 +202,7 @@ func (s *store) add(b Backup, owner network.ID, now time.Time) error {
 			return err
 		}
 		for _, v := range b.Servers {
-			if v.ID.IsZero() || v.Addr == "" || homes >= network.MaxUserDiscovery {
+			if v.ID.IsZero() || v.Addr == "" {
 				continue
 			}
 			result, err := tx.Exec(`INSERT INTO servers(id, addr, home) VALUES(?,?,?) ON CONFLICT DO NOTHING`, v.ID[:], v.Addr, homes+1)

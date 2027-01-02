@@ -39,21 +39,23 @@ type (
 		Versions []int `json:"versions"`
 	}
 	ClientWelcome struct {
-		Version int            `json:"version"`
-		Record  network.Signed `json:"record"`
-		Sig     []byte         `json:"sig"`
+		MultiDevice bool           `json:"multi_device,omitempty"`
+		Version     int            `json:"version"`
+		Record      network.Signed `json:"record"`
+		Sig         []byte         `json:"sig"`
 	}
 	ClientAuth struct {
 		Key network.ID `json:"key"`
 		Sig []byte     `json:"sig"`
-		// Version is that of the user's own record, or zero if this device has
-		// none. When the server knows a newer one, the key works on another
-		// device, and this one must not take the connection from it.
+		// Device is local to this installation. It is not part of the backup.
+		Device *network.NoteID `json:"device,omitempty"`
+		// Legacy nodes use Version to detect a displaced device.
 		Version int64 `json:"version,omitempty"`
 	}
 	// ClientReady tells what the server keeps for the user.
 	ClientReady struct {
 		Attached bool `json:"attached"`
+		Shared   bool `json:"shared,omitempty"`
 		// MailboxUntil is zero when there is no mailbox.
 		MailboxUntil int64           `json:"mailbox_until,omitempty"`
 		Record       *network.Signed `json:"record,omitempty"`

@@ -53,6 +53,7 @@ type Hub struct {
 	voicePool                                     *voiceflow.Pool
 	mu                                            sync.RWMutex
 	sessions                                      map[uint64]*Session
+	calls                                         map[[16]byte]*directCall
 	screenStreams                                 map[domain.StreamID]domain.ScreenStream
 	streamByOwner                                 map[uint64]domain.StreamID
 	channels                                      map[domain.ChannelID]*domain.Channel
@@ -109,6 +110,7 @@ func newHubWithServerInfo(newSessionID sessionIDGenerator, info domain.ServerInf
 
 	hub := &Hub{
 		sessions:      make(map[uint64]*Session),
+		calls:         make(map[[16]byte]*directCall),
 		screenStreams: make(map[domain.StreamID]domain.ScreenStream),
 		streamByOwner: make(map[uint64]domain.StreamID),
 		channels:      make(map[domain.ChannelID]*domain.Channel),
@@ -167,19 +169,34 @@ func (h *Hub) Add(s *Session) {
 }
 
 func (h *Hub) Remove(id uint64) (Session, bool) {
+	session, _, ok := h.removeSession(id)
+	return session, ok
+}
+
+func (h *Hub) removeSession(id uint64) (Session, *Session, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	session, ok := h.sessions[id]
 	if !ok {
-		return Session{}, false
+		return Session{}, nil, false
+	}
+	if session.call != nil {
+		var peer *Session
+		for _, other := range session.call.sessions {
+			if other != id {
+				peer = cloneSession(h.sessions[other])
+			}
+		}
+		h.endCallLocked(session.call)
+		return *cloneSession(session), peer, true
 	}
 	delete(h.sessions, id)
 	h.stopScreenShareByOwnerLocked(id)
 	h.revision++
 	h.emitLocked(domain.StateEvent{Kind: domain.ParticipantLeft, SessionID: id})
 	log.Printf("session removed: id=%d name=%q addr=%v reason=explicit_removal", id, session.Name, session.Addr)
-	return *cloneSession(session), true
+	return *cloneSession(session), nil, true
 }
 
 func (h *Hub) Get(id uint64) (Session, bool) {
@@ -215,13 +232,19 @@ func (h *Hub) JoinChannelWithRevision(id uint64, channelID domain.ChannelID) (do
 	if err := h.joinChannelLocked(id, channelID); err != nil {
 		return 0, err
 	}
-	return h.revision, nil
+	return h.sessionRevisionLocked(h.sessions[id]), nil
 }
 
 func (h *Hub) joinChannelLocked(id uint64, channelID domain.ChannelID) error {
 	session, ok := h.sessions[id]
 	if !ok {
 		return ErrSessionNotFound
+	}
+	if session.call != nil {
+		if session.ChannelID != channelID {
+			return ErrChannelForbidden
+		}
+		return nil
 	}
 	channel, ok := h.channels[channelID]
 	if !ok {
@@ -276,7 +299,7 @@ func (h *Hub) Count() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	return len(h.sessions)
+	return h.publicCountLocked()
 }
 
 func (h *Hub) Revision() domain.StateRevision {
@@ -304,6 +327,9 @@ func (h *Hub) Inspect() OperationalSnapshot {
 
 	sessions := make([]Session, 0, len(h.sessions))
 	for _, session := range h.sessions {
+		if session.call != nil {
+			continue
+		}
 		sessions = append(sessions, *cloneSession(session))
 	}
 	sortSessionsByID(sessions)
@@ -317,10 +343,20 @@ func (h *Hub) Inspect() OperationalSnapshot {
 }
 
 func (h *Hub) ClientSnapshot() domain.ServerSnapshot {
+	return h.clientSnapshotFor(0)
+}
+
+func (h *Hub) clientSnapshotFor(id uint64) domain.ServerSnapshot {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if s := h.sessions[id]; s != nil && s.call != nil {
+		return h.callSnapshotLocked(s.call)
+	}
 	participants := make([]domain.Participant, 0, len(h.sessions))
 	for _, session := range h.sessions {
+		if session.call != nil {
+			continue
+		}
 		participants = append(participants, participantFromSession(session))
 	}
 	sort.Slice(participants, func(i, j int) bool { return participants[i].SessionID < participants[j].SessionID })
@@ -334,6 +370,9 @@ func (h *Hub) Participants() []domain.Participant {
 
 	participants := make([]domain.Participant, 0, len(h.sessions))
 	for _, session := range h.sessions {
+		if session.call != nil {
+			continue
+		}
 		participants = append(participants, participantFromSession(session))
 	}
 	sort.Slice(participants, func(i int, j int) bool {

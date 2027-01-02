@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from "react";
-import type {AnnouncementsDTO, AudioDeviceDTO, AudioDevicesDTO, ClientViewDTO} from "../../api";
+import type {AudioDeviceDTO, AudioDevicesDTO, ClientViewDTO} from "../../api";
 import {desktopAPI} from "../../api";
 import {Icon} from "../../components/Icon";
 import {Select, type SelectOption} from "../../components/Select";
@@ -11,7 +11,7 @@ import {InterfaceSettings} from "./InterfaceSettings";
 import {HotkeySettings} from "./HotkeySettings";
 import {loadReduceMotion, saveReduceMotion} from "./motion";
 import {loadMemberPopups, saveMemberPopups} from "../chat/memberPopups";
-import {AudioWaveform, PreviewButton, SensitivitySlider, SoundPackPreview} from "./AudioPreview";
+import {AudioWaveform, SensitivitySlider, SoundPackPreview} from "./AudioPreview";
 
 function vadModeOptions(m: Messages): SelectOption[] {
     return [
@@ -240,7 +240,7 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                                    onChange={async (value) => { saveReduceMotion(value); setReduceMotion(value); }}/>
                 </section>
                 <section className="settings-card"><h3>{m.settings.sounds}</h3>
-                    <Select id="sound-pack" label={m.settings.soundPack} hint={m.settings.soundPackHint}
+                    <Select id="sound-pack" label={m.settings.soundPack}
                             value={view.soundPack || "soft"}
                             options={[
                                 {value: "short", label: m.settings.packShort},
@@ -265,7 +265,7 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                             onChange={(value) => invoke(() => desktopAPI.setSoundCue(id, value))}/>)}
                     </div>
                 </section>
-                <AnnouncementSettings view={view} invoke={invoke}/></>}
+                </>}
                 {section === "behavior" && <><section className="settings-card"><h3>{m.settings.window}</h3>
                     <SettingToggle title={m.settings.tray}
                                    description={m.settings.trayHint}
@@ -330,47 +330,4 @@ function SettingToggle({title, description, checked, disabled, onChange}: {
         <label className="switch"><input type="checkbox" checked={checked} disabled={disabled}
                                          onChange={(event) => void onChange(event.target.checked)}/><span/></label>
     </div>;
-}
-
-const defaultAnnouncements: AnnouncementsDTO = {join: true, leave: true, away: true, returned: true, voice: "female", language: ""};
-
-// AnnouncementSettings: the join and leave tones of other participants and the
-// spoken join, leave, away and return phrases that follow them. Everything
-// plays at the common sound volume; each tone and phrase has its own switch.
-function AnnouncementSettings({view, invoke}: {
-    view: ClientViewDTO;
-    invoke: (operation: () => Promise<unknown>) => Promise<void>;
-}) {
-    const {m} = useLocale();
-    const current = view.announcements ?? defaultAnnouncements;
-    const apply = (patch: Partial<AnnouncementsDTO>) => invoke(() => desktopAPI.setAnnouncements({...current, ...patch}));
-    const cue = (id: "user-join" | "user-leave", title: string) => <SettingToggle
-        title={title} description={m.settings.announce.cueHint}
-        checked={view.soundCues?.[id] !== false}
-        onChange={(value) => invoke(() => desktopAPI.setSoundCue(id, value))}/>;
-    return <section className="settings-card"><h3>{m.settings.announce.title}</h3>
-        <p className="device-hint">{m.settings.announce.hint}</p>
-        {cue("user-join", m.settings.announce.joinCue)}
-        {cue("user-leave", m.settings.announce.leaveCue)}
-        <SettingToggle title={m.settings.announce.join} description={m.settings.announce.joinHint}
-                       checked={current.join} onChange={(join) => apply({join})}/>
-        <SettingToggle title={m.settings.announce.leave} description={m.settings.announce.leaveHint}
-                       checked={current.leave} onChange={(leave) => apply({leave})}/>
-        <SettingToggle title={m.settings.announce.away} description={m.settings.announce.awayHint}
-                       checked={current.away} onChange={(away) => apply({away})}/>
-        <SettingToggle title={m.settings.announce.returned} description={m.settings.announce.returnedHint}
-                       checked={current.returned} onChange={(returned) => apply({returned})}/>
-        <Select id="announce-voice" label={m.settings.announce.voice} value={current.voice}
-                options={[{value: "female", label: m.settings.announce.female}, {value: "male", label: m.settings.announce.male}]}
-                onChange={(voice) => void apply({voice})}/>
-        <Select id="announce-language" label={m.settings.announce.language} value={current.language}
-                options={[
-                    {value: "", label: m.settings.announce.languageAuto},
-                    {value: "ru", label: "Русский"},
-                    {value: "en", label: "English"},
-                    {value: "ky", label: "Кыргызча"},
-                ]}
-                onChange={(language) => void apply({language})}/>
-        <PreviewButton start={() => desktopAPI.previewAnnouncements()} label={m.settings.announce.preview} stopLabel={m.settings.previewPackStop}/>
-    </section>;
 }

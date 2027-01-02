@@ -39,7 +39,12 @@ const (
 )
 
 type announceBody struct {
-	Record network.Signed `json:"record"`
+	Record    network.Signed `json:"record"`
+	VoicePort uint16         `json:"voicePort,omitempty"`
+}
+
+type announceResult struct {
+	Voice bool `json:"voice,omitempty"`
 }
 
 type peersListBody struct {
@@ -49,9 +54,10 @@ type peersListBody struct {
 
 // confirmation is what one server said about our address.
 type confirmation struct {
-	addr netip.AddrPort
-	ok   bool
-	at   time.Time
+	addr  netip.AddrPort
+	voice bool
+	ok    bool
+	at    time.Time
 	// chosen is true for a server we chose to connect to. Anyone can connect
 	// to us, so what the others say counts only when there is no such server.
 	chosen bool
@@ -75,6 +81,17 @@ func (n *Node) ownRecord(addrs []netip.AddrPort) (network.Signed, network.Server
 	record := network.Server{
 		ID: n.id, Addrs: addrs, Roles: roles, Version: n.version,
 		Issued: now.UnixMilli(), Expires: now.Add(network.ServerTTL).UnixMilli(),
+	}
+	for _, addr := range addrs {
+		if n.voicePort == 0 || !network.IsPublic(addr.Addr()) {
+			continue
+		}
+		for _, c := range n.confirmations {
+			if c.addr == addr && c.voice && now.Sub(c.at) <= confirmationFor {
+				record.Voice = append(record.Voice, netip.AddrPortFrom(addr.Addr(), n.voicePort))
+				break
+			}
+		}
 	}
 	n.mu.Unlock()
 	signed, err := network.SignServer(n.key, record, now)
@@ -152,13 +169,13 @@ func (n *Node) announce(p *peer, seenAt netip.Addr) error {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 2*n.timing.handshake)
 	defer cancel()
-	_, err = call[struct{}](ctx, n, p, "announce", announceBody{Record: signed}, "announced")
+	result, err := call[announceResult](ctx, n, p, "announce", announceBody{Record: signed, VoicePort: n.voicePort}, "announced")
 	var refused *refusal
 	if err != nil && (!errors.As(err, &refused) || refused.Code != codeUnreachable) {
 		return err
 	}
 	n.mu.Lock()
-	n.confirmations[p.id] = confirmation{addr: addr, ok: err == nil, at: time.Now(), chosen: p.outgoing}
+	n.confirmations[p.id] = confirmation{addr: addr, ok: err == nil, voice: err == nil && result.Voice, at: time.Now(), chosen: p.outgoing}
 	before, now := len(n.own.Addrs) > 0, len(n.confirmedAddrs(time.Now())) > 0
 	first := !n.addressKnown
 	n.addressKnown = true
@@ -246,7 +263,7 @@ func (n *Node) handleAnnounce(p *peer, frame wire.Frame) {
 		p.refuse(id, codeUnreachable, "the address is not the one of this connection")
 		return
 	}
-	if p.outgoing { // we have just reached it there
+	if p.outgoing && body.VoicePort == 0 { // we have just reached it there
 		n.mu.Lock()
 		n.known.learn(record, body.Record, now)
 		n.known.proved(p.id, now)
@@ -271,7 +288,10 @@ func (n *Node) handleAnnounce(p *peer, frame wire.Frame) {
 	}
 	n.work(func() {
 		ctx, cancel := context.WithTimeout(p.ctx, n.timing.handshake)
-		err := n.probe(ctx, addr.String(), p.id)
+		var err error
+		if !p.outgoing {
+			err = n.probe(ctx, addr.String(), p.id)
+		}
 		cancel()
 		n.mu.Lock()
 		p.announces = false
@@ -284,7 +304,11 @@ func (n *Node) handleAnnounce(p *peer, frame wire.Frame) {
 			p.refuse(id, codeUnreachable, "nobody proved your key at this address")
 			return
 		}
-		p.post("announced", id, struct{}{})
+		result := announceResult{}
+		if body.VoicePort != 0 && network.IsPublic(p.ip) {
+			result.Voice = verifyVoiceEndpoint(p.ctx, netip.AddrPortFrom(p.ip, body.VoicePort), p.id)
+		}
+		p.post("announced", id, result)
 	})
 }
 

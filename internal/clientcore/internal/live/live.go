@@ -77,11 +77,25 @@ const (
 	NotificationMicUnmuted
 	NotificationSpeakerMuted
 	NotificationSpeakerUnmuted
+	NotificationCallIncoming
+	NotificationCallRinging
+	NotificationCallConnected
+	NotificationCallEnded
 )
 
 const minWakeVolume = float32(0.5)
 
 func (s *State) NotificationSounds() <-chan NotificationSound { return s.notificationSounds }
+
+// PlayCallSound uses the call mixer's playback epoch and the current profile
+// volume, even when the space mixer is paused for the conversation.
+func (s *State) PlayCallSound(kind NotificationSoundKind, pack string, volume float32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if blocked, epoch := s.Audio.PlaybackSnapshot(); !blocked {
+		s.sendNotificationLocked(NotificationSound{Kind: kind, Pack: pack, Volume: volume, PlaybackEpoch: epoch})
+	}
+}
 
 func (s *State) PlayNotification(kind NotificationSoundKind) {
 	s.mu.Lock()

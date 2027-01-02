@@ -98,6 +98,7 @@ type App struct {
 	chatClientIdentity string
 	lastError          string
 	pendingServerKey   *pendingServerKey
+	call               *DirectCall
 }
 
 func New(options Options) *App {
@@ -379,11 +380,20 @@ func (a *App) Disconnect(ctx context.Context) error {
 
 func (a *App) Close(ctx context.Context) error {
 	a.mu.Lock()
+	call := a.call
 	if !a.closed {
 		a.closed = true
 		a.cancelLifetime()
 	}
 	a.mu.Unlock()
+	if call != nil {
+		call.cancel()
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	err := a.Disconnect(ctx)
 	a.fileTransfers.Close()
 	return err
@@ -500,7 +510,16 @@ func (a *App) LastError() string {
 	return a.lastError
 }
 
-func (a *App) SetMuted(value bool) error { return a.state.Audio.SetMuted(value) }
+func (a *App) SetMuted(value bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.call != nil {
+		if err := a.call.state.Audio.SetMuted(value); err != nil {
+			return err
+		}
+	}
+	return a.state.Audio.SetMuted(value)
+}
 
 func (a *App) SetSoundPack(id string) error { return a.state.Audio.SetSoundPack(id) }
 
@@ -676,7 +695,16 @@ func (a *App) Wake(ctx context.Context, target uint64) error {
 	return voiceclient.Attention(ctx, conn, a.state, target)
 }
 
-func (a *App) SetDeafened(value bool) error { return a.state.Audio.SetDeafened(value) }
+func (a *App) SetDeafened(value bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.call != nil {
+		if err := a.call.state.Audio.SetDeafened(value); err != nil {
+			return err
+		}
+	}
+	return a.state.Audio.SetDeafened(value)
+}
 
 // AudioSwitches reads the microphone and speaker switches without building a view.
 func (a *App) AudioSwitches() (muted, deafened bool) {

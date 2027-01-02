@@ -101,6 +101,33 @@ func TestVADResultControlsLocalSpeaking(t *testing.T) {
 	}
 }
 
+func TestCallFocusBlocksSpaceAudioAndDiscardedFrames(t *testing.T) {
+	a := NewAudioControlState(nil)
+	_, _, before := a.Snapshot()
+	_, playback := a.PlaybackSnapshot()
+	a.PauseForCall(true)
+	_, _, during := a.Snapshot()
+	sent, played := false, false
+	send := func() error { sent = true; return nil }
+	play := func() error { played = true; return nil }
+	a.Send(during, send)
+	a.Play(playback, play)
+	a.PauseForCall(false)
+	a.Send(before, send)
+	a.Send(during, send)
+	a.Play(playback, play)
+	if sent || played {
+		t.Fatal("space audio crossed the call boundary")
+	}
+	_, _, after := a.Snapshot()
+	_, current := a.PlaybackSnapshot()
+	a.Send(after, send)
+	a.Play(current, play)
+	if !sent || !played {
+		t.Fatal("space audio did not resume")
+	}
+}
+
 func TestMuteWaitsForSendAndRejectsOldEpochAfterUnmute(t *testing.T) {
 	a := NewAudioControlState(nil)
 	_, _, epoch := a.Snapshot()

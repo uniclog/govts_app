@@ -63,6 +63,7 @@ export type Friends = {
     links: Record<string, string>;
     dialog: (contact: string) => ChatDialogDTO | undefined;
     reload: () => Promise<void>;
+    newKey?: (contact: string) => Promise<void>;
     invite: (userId: string) => Promise<void>;
     // Adds the person who sent an invitation; userId is "" outside the voice server's chat.
     accept: (contact: string, name: string, userId: string, isReply: boolean) => Promise<void>;
@@ -70,6 +71,7 @@ export type Friends = {
 
 export const FriendsContext = createContext<Friends | null>(null);
 export const useFriendsContext = () => useContext(FriendsContext);
+const createKey: ((contact: string) => Promise<FriendsView>) | undefined = desktopAPI.friendsNewKey;
 
 export function useFriends(server: ChatStore | null, connected: boolean, onMessages: (messages: ChatMessageDTO[], store: ChatStore) => void): Friends {
     const [view, setView] = useState<FriendsView>();
@@ -78,8 +80,25 @@ export function useFriends(server: ChatStore | null, connected: boolean, onMessa
     const [, refresh] = useReducer((n: number) => n + 1, 0);
     const handler = useRef(onMessages);
     handler.current = onMessages;
+    const revision = useRef(0);
     const reload = useCallback(async () => {
-        try { setView(await desktopAPI.friends()); } catch { /* The next event asks again. */ }
+        const request = ++revision.current;
+        try {
+            const next = await desktopAPI.friends();
+            if (request === revision.current) setView(next);
+        } catch { /* The next event asks again. */ }
+    }, []);
+    const newKey = useCallback(async (contact: string) => {
+        const next = await createKey!(contact);
+        revision.current++;
+        setView(next);
+        setLinks({});
+        // Invitations and account links belonged to the previous account.
+        try {
+            localStorage.removeItem(invitedKey);
+            localStorage.removeItem(accountsKey);
+            localStorage.removeItem("sonoryx.updateDrafts:" + friendsContext);
+        } catch { /* Storage is optional. */ }
     }, []);
     useEffect(() => {
         void reload();
@@ -128,7 +147,7 @@ export function useFriends(server: ChatStore | null, connected: boolean, onMessa
     }, [server, store, contact]);
     const dialogs = store?.dialogs;
     const dialog = useCallback((id: string) => dialogs?.find((d) => d.userId === id), [dialogs]);
-    return useMemo(() => ({view, store, server, links, dialog, reload, invite, accept}), [view, store, server, links, dialog, reload, invite, accept]);
+    return useMemo(() => ({view, store, server, links, dialog, reload, newKey: createKey ? newKey : undefined, invite, accept}), [view, store, server, links, dialog, reload, newKey, invite, accept]);
 }
 
 // The other side's name is not known to be true, so a long one is cut by the styles only.

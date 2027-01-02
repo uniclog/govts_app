@@ -16,7 +16,7 @@ func TestAppValidatesConnectAndClosesIdempotently(t *testing.T) {
 	if err := app.Connect(ConnectOptions{Server: "127.0.0.1:9000"}); err == nil {
 		t.Fatal("Connect accepted an empty display name")
 	}
-	if err := app.Connect(ConnectOptions{Name: "alice", Server: "invalid"}); err == nil {
+	if err := app.Connect(ConnectOptions{Name: "alice", Server: "invalid address"}); err == nil {
 		t.Fatal("Connect accepted an invalid server")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -48,7 +48,7 @@ func TestAppConnectDisconnectAndReconnectLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(server.LocalAddr().(*net.UDPAddr).Port))
+	address := net.JoinHostPort("localhost", strconv.Itoa(server.LocalAddr().(*net.UDPAddr).Port))
 
 	app := newTestApp(t)
 	connect := func() {
@@ -71,6 +71,42 @@ func TestAppConnectDisconnectAndReconnectLifecycle(t *testing.T) {
 	}
 	if err := app.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCallCuesOutsideVoiceSpace(t *testing.T) {
+	app := newTestApp(t)
+	defer app.Close(context.Background())
+	for _, phase := range []string{"incoming", "ringing", "connected", "ended"} {
+		samples := app.CallCue(phase)
+		if len(samples) == 0 || len(samples) > 48000 {
+			t.Fatalf("%s: expected a short signal, got %d samples", phase, len(samples))
+		}
+		audible := false
+		for _, sample := range samples {
+			if sample != 0 {
+				audible = true
+				break
+			}
+		}
+		if !audible {
+			t.Fatalf("%s: silent signal", phase)
+		}
+	}
+	if err := app.SetSoundCue("call", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.CallCue("ringing")) != 0 {
+		t.Fatal("disabled signal played")
+	}
+	if err := app.SetSoundCue("call", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetDeafened(true); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.CallCue("incoming")) != 0 {
+		t.Fatal("signal played while deafened")
 	}
 }
 

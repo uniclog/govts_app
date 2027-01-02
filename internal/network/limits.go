@@ -20,13 +20,12 @@ const (
 	// clocks of two servers may differ.
 	RootTTL = 15*time.Minute + ClockSkew
 
-	// MaxRecordBody bounds a signed body before it is decoded.
+	// MaxRecordBody bounds a signed body before it is decoded. It is also the
+	// only bound on a user's servers: about forty of them fit.
 	MaxRecordBody = 4096
 
-	MaxServerAddrs   = 2
-	MaxServerRoles   = 8
-	MaxUserDiscovery = 3
-	MaxUserMailbox   = 2
+	MaxServerAddrs = 2
+	MaxServerRoles = 8
 
 	// maxMessageBody and MaxCiphertext fit the longest message with all its
 	// files even when JSON escapes everything it may.

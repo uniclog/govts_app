@@ -27,6 +27,7 @@ const (
 	// then the spoken phrase when it is on.
 	CueUserJoin  = "user-join"
 	CueUserLeave = "user-leave"
+	CueCall      = "call"
 )
 
 // ButtonCues is the stable order of cues the user can switch off: the button
@@ -44,6 +45,7 @@ var ButtonCues = []string{
 	CueChannel,
 	CueUserJoin,
 	CueUserLeave,
+	CueCall,
 }
 
 func KnownCue(id string) bool {

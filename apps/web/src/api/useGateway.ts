@@ -1,3 +1,4 @@
+import { currentWebMessages } from "../i18n/Locale";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError, currentSession } from "./http";
 import { connectChat, endChat, friendsChanged, friendsConnected, setServerName, type ChatPageDTO } from "./chat";
@@ -29,7 +30,7 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
     const failPending = () => {
       for (const request of timers.values()) {
         window.clearTimeout(request.timer);
-        request.reject(new Error("Связь со шлюзом потеряна"));
+        request.reject(new Error(currentWebMessages().gateway.lost));
       }
       timers.clear();
     };
@@ -61,7 +62,7 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
           timers.delete(event.id);
           window.clearTimeout(request.timer);
           if (event.ok) request.resolve(event.page);
-          else request.reject(new Error(event.error ?? "Команда отклонена"));
+          else request.reject(new Error(event.error ?? currentWebMessages().errors.rejected));
           return;
         }
         if (event.type === "events") {
@@ -112,12 +113,12 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
 
   const send = useCallback<Send>((command) => {
     const ws = socket.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Связь со шлюзом потеряна"));
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error(currentWebMessages().gateway.lost));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = window.setTimeout(() => {
         pending.current.delete(id);
-        reject(new Error("Команда не получила ответа"));
+        reject(new Error(currentWebMessages().errors.commandTimeout));
       }, 20000);
       try {
         ws.send(JSON.stringify({ id, ...command }));

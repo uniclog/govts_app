@@ -16,6 +16,7 @@ Read only the relevant notes. Follow source links for details. Replace outdated 
 | Loss, counters, logs, meters | [Diagnostics](diagnostics.md) |
 | Channel chat, direct messages, pins | [Chat](chat.md) |
 | Friends, registration, backups | [Friends](friends.md) |
+| Direct calls between Friends | [Calls](calls.md) |
 | Friends queue, retries, receipts | [Delivery](delivery.md) |
 | Sono-Net nodes, routing, blocks, panel | [Network](network.md) |
 | Uploads, downloads, attachments | [Files](files.md) |

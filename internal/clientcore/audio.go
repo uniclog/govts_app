@@ -15,6 +15,15 @@ type AudioBackend interface {
 	NewSession() audio.Session
 }
 
+type callAudioBackend interface {
+	NewCallSession() audio.Session
+	SetCallFocus(bool)
+}
+
+type callAudioFactory struct{ callAudioBackend }
+
+func (f callAudioFactory) NewSession() audio.Session { return f.NewCallSession() }
+
 type captureAvailability interface {
 	Available() bool
 	SetAvailabilityHandler(func(bool))
@@ -23,6 +32,10 @@ type captureAvailability interface {
 func (a *App) AudioConnectionState() (active, connected, captureAvailable bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.call != nil && !a.closed {
+		state := a.call.state
+		return true, state.ConnectionStatus() == voiceclient.ConnectionConnected, state.Audio.CaptureAvailable()
+	}
 	return a.active && !a.closed, !a.closed && a.state.ConnectionStatus() == voiceclient.ConnectionConnected, a.state.Audio.CaptureAvailable()
 }
 

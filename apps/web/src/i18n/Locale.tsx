@@ -25,6 +25,13 @@ function savedLocale(): string {
   return locales.some((item) => item.id === browser) ? browser : fallbackLocaleId;
 }
 
+// Requests and WebSocket callbacks also need the active language, outside React.
+let activeLocale = savedLocale();
+
+export function currentWebMessages(): WebMessages {
+  return webMessages[activeLocale] ?? webMessages.ru;
+}
+
 const fallback = localeById(fallbackLocaleId);
 const LocaleContext = createContext<LocaleContextValue>({
   locale: fallback.id, htmlLang: fallback.htmlLang, setLocale: () => undefined,
@@ -32,11 +39,12 @@ const LocaleContext = createContext<LocaleContextValue>({
 });
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState(savedLocale);
+  const [locale, setLocaleState] = useState(activeLocale);
   const current = localeById(locale);
   useEffect(() => { document.documentElement.lang = current.htmlLang; }, [current.htmlLang]);
   const setLocale = (id: string) => {
     if (!locales.some((item) => item.id === id)) return;
+    activeLocale = id;
     setLocaleState(id);
     try { localStorage.setItem(storageKey, id); } catch { /* The choice lasts for this page. */ }
   };

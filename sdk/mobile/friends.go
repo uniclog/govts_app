@@ -80,7 +80,7 @@ func (f *Friends) AddServer(server string) error { return f.core.AddServer(serve
 
 func (f *Friends) RemoveServer(server string) error { return f.core.RemoveServer(server) }
 
-// TakeOver makes this the device where the key works.
+// TakeOver retries a displaced session on a legacy node.
 func (f *Friends) TakeOver() error { return f.core.TakeOver() }
 
 // Contacts returns []friends.Contact as JSON.

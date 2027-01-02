@@ -15,23 +15,28 @@ import (
 	"uniclog.io/sonoryx/internal/clientsettings"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/network"
+	"uniclog.io/sonoryx/internal/serveraddr"
 	"uniclog.io/sonoryx/internal/serverstatus"
 	"uniclog.io/sonoryx/sdk/internal/profile"
 )
 
-// Parse parses a server address as Connect does: "IP" (port 9000) or
-// "IP:port", IPv6 as "[IP]:port".
+// Parse parses and resolves an IP or DNS name with an optional port (default
+// 9000), as Connect does. IPv6 with a port uses "[IP]:port".
 func Parse(address string) (netip.AddrPort, error) {
 	return clientcore.ParseServerEndpoint(address)
 }
 
-// Validate checks a server address as Connect will parse it.
+// Validate checks address syntax without performing DNS lookups.
 func Validate(address string) error {
-	_, err := Parse(address)
-	return err
+	return serveraddr.Validate(address)
 }
 
-// Key is how the history names a server: its canonical "IP:port".
+func IsLocalAddress(address string) bool {
+	endpoint, err := Parse(address)
+	return err == nil && !network.IsPublic(endpoint.Addr())
+}
+
+// Key is how the history names a server: its canonical host:port, without DNS.
 func Key(address string) string { return clientsettings.ServerKey(address) }
 
 // Status is a server's public status, readable without connecting.
@@ -46,15 +51,18 @@ type Status struct {
 // list. An unreachable server, or one that keeps its status private (the
 // server option PublicStatus), is not an error: Online is false.
 func Query(ctx context.Context, address string) (Status, error) {
-	endpoint, err := Parse(address)
+	callerCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	endpoint, err := serveraddr.Resolve(ctx, address)
 	if err != nil {
 		return Status{}, err
 	}
 	started := time.Now()
 	count, version, err := serverstatus.QueryDetails(ctx, endpoint)
 	if err != nil {
-		if ctx.Err() != nil {
-			return Status{}, ctx.Err()
+		if callerCtx.Err() != nil {
+			return Status{}, callerCtx.Err()
 		}
 		return Status{}, nil
 	}
@@ -105,10 +113,10 @@ func (c *Client) NetworkAddress(address string) (string, error) {
 		return "", err
 	}
 	for _, s := range c.profile.Read().RecentServers {
-		if s.Address != endpoint.String() {
+		if s.Address != Key(address) {
 			continue
 		}
-		key, err := identity.PinnedKey(c.pins, s.Address)
+		key, err := identity.PinnedKey(c.pins, endpoint.String())
 		if err != nil {
 			return "", err
 		}

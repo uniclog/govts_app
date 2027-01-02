@@ -36,7 +36,7 @@ func HandlePacket(
 	case protocol.PacketVoiceStateRequest, protocol.PacketVoiceStateAck:
 		return HandleVoiceStateControl(hub, packet, addr, time.Now())
 	case protocol.PacketDisconnect:
-		return HandleDisconnectPacket(hub, cache, packet, addr)
+		return HandleDisconnectPacket(hub, cache, packet, addr, conn)
 	case protocol.PacketJoinChannel:
 		return HandleJoinChannelPacket(conn, hub, cache, packet, addr)
 	case protocol.PacketStateSnapshotRequest:
@@ -108,6 +108,9 @@ func ServeUDP(ctx context.Context, conn *udp.ServerPacketConn, hub *Hub, cache *
 			handleServerStatus(conn, hub, &statusLimit, packet, addr)
 			continue
 		}
+		if hub.privatePacketForbidden(packet) {
+			continue
+		}
 		if packet.Type == protocol.PacketChatRequest {
 			if err := chat.enqueue(packet, addr); err != nil {
 				log.Printf("chat request rejected: session_id=%d request_id=%d error=%v", packet.SessionID, packet.RequestID, err)
@@ -150,6 +153,7 @@ func ServeUDP(ctx context.Context, conn *udp.ServerPacketConn, hub *Hub, cache *
 				sample.handle = time.Since(started)
 			}
 		default:
+			hub.confirmCallSession(packet.SessionID)
 			handleErr = HandlePacket(conn, hub, cache, packet, addr)
 		}
 		if authenticator.policyGate != nil {

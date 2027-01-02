@@ -65,12 +65,15 @@ type SettingsStore interface {
 }
 
 // PreviewPipeline is what a native audio backend needs from the client to
-// test the microphone and play sound previews on its own devices.
+// test the microphone, play sound previews and signal calls.
 type PreviewPipeline interface {
 	AudioConnectionState() (active, connected, captureAvailable bool)
 	RunMicrophonePreview(context.Context, func(audio.CodecConfig) (audio.Recorder, error)) error
 	SetMonitor(func([]int16))
 	SoundPreviewSettings() (string, float32)
+	// CallCue returns PCM for local playback or nil when the mixer handles
+	// the cue or the user's sound settings silence it.
+	CallCue(phase string) []int16
 	PlaySoundPreviewInSession(context.Context, string) bool
 	RenderSoundPreview(string, float32) [][]int16
 	PlayAnnouncementPreviewInSession(context.Context) bool

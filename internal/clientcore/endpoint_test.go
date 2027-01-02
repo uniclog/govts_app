@@ -14,7 +14,7 @@ func TestParseServerEndpoint(t *testing.T) {
 			t.Fatalf("parse %q = %v, %v; want %s", input, got, err, want)
 		}
 	}
-	for _, input := range []string{"", "invalid", "192.0.2.1:0", "192.0.2.1:65536", "192.0.2.1:-1", "192.0.2.1:"} {
+	for _, input := range []string{"", "invalid address", "192.0.2.1:0", "192.0.2.1:65536", "192.0.2.1:-1", "192.0.2.1:"} {
 		if _, err := ParseServerEndpoint(input); err == nil {
 			t.Fatalf("accepted %q", input)
 		}

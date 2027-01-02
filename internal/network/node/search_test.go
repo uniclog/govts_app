@@ -30,9 +30,7 @@ func userOn(t testing.TB, keys *network.ChatKeys, version int64, servers ...*Nod
 	record := network.User{Version: version, Since: now.Add(-time.Hour).UnixMilli(), Issued: now.UnixMilli(), Expires: now.Add(network.UserTTL).UnixMilli()}
 	for _, server := range servers {
 		record.Discovery = append(record.Discovery, server.id)
-		if len(record.Mailbox) < network.MaxUserMailbox {
-			record.Mailbox = append(record.Mailbox, server.id)
-		}
+		record.Mailbox = append(record.Mailbox, server.id)
 	}
 	signed, err := network.SignUser(keys, record, now)
 	if err != nil {

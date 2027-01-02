@@ -15,6 +15,12 @@ import (
 const maxFriendUploads = 8
 
 var ErrFriendUpload = errors.New("Файл слишком большой или загрузок слишком много")
+var ErrIncompleteUpload = errors.New("friend-upload-incomplete")
+
+type friendUpload struct {
+	size    int64
+	written int64
+}
 
 // friendsPart is a session's personal messages. The key and the history are
 // kept on the gateway next to the account's other data, as its voice identity
@@ -24,8 +30,7 @@ type friendsPart struct {
 
 	friendsMu     sync.Mutex
 	friendsOpened bool
-	// uploads are the files being written, with the size each may reach.
-	uploads map[string]int64
+	uploads       map[string]friendUpload
 
 	eventsMu sync.Mutex
 	events   []string // kinds of changes the page has not been told about
@@ -101,7 +106,7 @@ func (s *Session) FriendsEvents() []string {
 	return kinds
 }
 
-// BeginFriendUpload starts a file of at most size bytes.
+// BeginFriendUpload starts a file of exactly size bytes.
 func (s *Session) BeginFriendUpload(size, limit int64) (string, error) {
 	client, err := s.Friends.Client()
 	if err != nil {
@@ -123,9 +128,9 @@ func (s *Session) BeginFriendUpload(size, limit int64) (string, error) {
 		return "", err
 	}
 	if s.uploads == nil {
-		s.uploads = map[string]int64{}
+		s.uploads = map[string]friendUpload{}
 	}
-	s.uploads[id] = size
+	s.uploads[id] = friendUpload{size: size}
 	return id, nil
 }
 
@@ -135,19 +140,29 @@ func (s *Session) WriteFriendUpload(id string, offset int64, data []byte) error 
 		return err
 	}
 	s.friendsMu.Lock()
-	size, ok := s.uploads[id]
-	s.friendsMu.Unlock()
-	if !ok || offset < 0 || offset > size-int64(len(data)) {
+	defer s.friendsMu.Unlock()
+	upload, ok := s.uploads[id]
+	if !ok || offset != upload.written || int64(len(data)) > upload.size-upload.written {
 		return ErrFriendUpload
 	}
-	return client.WriteUpload(id, offset, data)
+	if err := client.WriteUpload(id, offset, data); err != nil {
+		return err
+	}
+	upload.written += int64(len(data))
+	s.uploads[id] = upload
+	return nil
 }
 
 func (s *Session) FinishFriendUpload(contact, id, name string) (friendchat.Task, error) {
-	if !s.forgetUpload(id) {
+	upload, ok := s.forgetUpload(id)
+	if !ok {
 		return friendchat.Task{}, ErrFriendUpload
 	}
-	task, err := s.Friends.FinishUpload(contact, id, name)
+	var task friendchat.Task
+	err := ErrIncompleteUpload
+	if upload.written == upload.size {
+		task, err = s.Friends.FinishUpload(contact, id, name)
+	}
 	if err != nil {
 		if client, open := s.Friends.Client(); open == nil {
 			_ = client.CancelUpload(id)
@@ -161,16 +176,16 @@ func (s *Session) CancelFriendUpload(id string) error {
 	if err != nil {
 		return err
 	}
-	if !s.forgetUpload(id) {
+	if _, ok := s.forgetUpload(id); !ok {
 		return ErrFriendUpload
 	}
 	return client.CancelUpload(id)
 }
 
-func (s *Session) forgetUpload(id string) bool {
+func (s *Session) forgetUpload(id string) (friendUpload, bool) {
 	s.friendsMu.Lock()
 	defer s.friendsMu.Unlock()
-	_, ok := s.uploads[id]
+	upload, ok := s.uploads[id]
 	delete(s.uploads, id)
-	return ok
+	return upload, ok
 }

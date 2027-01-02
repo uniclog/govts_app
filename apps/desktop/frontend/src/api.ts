@@ -1,8 +1,8 @@
 import {Browser, Call, Events} from "@wailsio/runtime";
 import {Service} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
 
-export type FriendsServer = {server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string};
-export type FriendsServerChoice = {server: string; address: string; alias: string};
+export type FriendsServer = {server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string; voiceAddress?: string};
+export type FriendsServerChoice = {server: string; address: string; alias: string; local?: boolean};
 export type FriendsView = {available: boolean; error?: string; contact: string; online: boolean; replaced: boolean; servers: FriendsServer[]; backupMs: number};
 export type FileTask = {id: string; direction: string; target: {kind: "channel" | "direct"; id: string}; name: string; size: number; offset: number; attachmentId: string; state: string; error?: string};
 export type FileAttachment = {id: string; name: string; size: number; sha256: string; deleted: boolean};
@@ -117,9 +117,19 @@ export const desktopAPI = {
     friends: (): Promise<FriendsView> => friendsCall("Friends"),
     friendsServers: (): Promise<FriendsServerChoice[]> => friendsCall("FriendsServers"),
     friendsMultipleServers: true,
+    friendCalls: {
+        open: (contact: string): Promise<void> => friendsCall("OpenFriendCall", contact),
+        target: (id: string): Promise<{name: string; contact: string; messageId?: string; expires?: number; address?: string}> => friendsCall("FriendCallTarget", id),
+        cue: (id: string, phase: string): Promise<void> => friendsCall("FriendCallCue", id, phase),
+        start: (id: string, address: string): Promise<void> => friendsCall("StartFriendCall", id, address),
+        view: (id: string): Promise<import("../bindings/uniclog.io/sonoryx/internal/friendchat").CallView> => friendsCall("FriendCall", id),
+        mute: (id: string, muted: boolean): Promise<void> => friendsCall("MuteFriendCall", id, muted),
+        end: (id: string): Promise<void> => friendsCall("EndFriendCall", id),
+    },
     friendsAddServer: (address: string): Promise<void> => friendsCall("FriendsAddServer", address),
     friendsRemoveServer: (server: string): Promise<void> => friendsCall("FriendsRemoveServer", server),
     friendsTakeOver: (): Promise<void> => friendsCall("FriendsTakeOver"),
+    friendsNewKey: (contact: string): Promise<FriendsView> => friendsCall("FriendsNewKey", contact),
     friendsContact: (action: "add" | "rename" | "remove" | "block" | "unblock", contact: string, name = ""): Promise<void> => friendsCall("FriendsContact", action, contact, name),
     // Accounts of the voice server whose contact the user has: account ID to contact.
     friendsOnServer: (context: string): Promise<Record<string, string> | null> => friendsCall("FriendsOnServer", context),

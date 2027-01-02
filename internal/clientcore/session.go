@@ -25,13 +25,23 @@ func runSession(parent context.Context, conn *udp.ClientPacketConn, state *voice
 			stop()
 		}
 	}
+	sessionID := state.SessionID()
+	// Free the place on the server on every exit, including a failed start.
+	// After a lost connection the client resumes the session instead.
+	defer func() {
+		if parent.Err() == nil && errors.Is(runErr, voiceclient.ErrConnectionLost) {
+			return
+		}
+		if err := voiceclient.Disconnect(conn, sessionID); err != nil {
+			logger.Printf("send disconnect: %v", err)
+		}
+	}()
 	defer stopSession()
 	if backend == nil {
 		return errAudioBackendRequired
 	}
 	streams := backend.NewSession()
 	noticeOutput = &lockedOutput{writer: noticeOutput}
-	sessionID := state.SessionID()
 	oldSnapshot := state.Snapshot()
 	audioCh := make(chan audio.Frame)
 	pcmCh := make(chan audio.PCMFrame)
@@ -208,16 +218,12 @@ func runSession(parent context.Context, conn *udp.ClientPacketConn, state *voice
 	if onReady != nil {
 		onReady()
 	}
-	runtimeErr := supervisor.Wait(func() error {
+	return supervisor.Wait(func() error {
 		recorderErr := recorder.Close()
 		playerErr := player.Close()
 		playerClosed = true
 		return errors.Join(wrapError("close audio recorder", recorderErr), wrapError("close audio player", playerErr))
 	})
-	if !errors.Is(runtimeErr, voiceclient.ErrConnectionLost) {
-		runtimeErr = errors.Join(runtimeErr, wrapError("send disconnect", voiceclient.Disconnect(conn, sessionID)))
-	}
-	return runtimeErr
 }
 
 // rejoinPreviousChannel returns a reconnecting client to the channel it was in

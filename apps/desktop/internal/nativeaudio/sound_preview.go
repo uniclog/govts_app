@@ -16,6 +16,37 @@ func (d *Controller) PreviewSoundPack() error {
 		100*time.Millisecond)
 }
 
+// PlayCallCue plays one short signal, independently of the settings preview.
+func (d *Controller) PlayCallCue(ctx context.Context, phase string) {
+	if ctx.Err() != nil || d.ctx.Err() != nil || d.pipeline == nil {
+		return
+	}
+	d.StopSoundPreview()
+	samples := d.pipeline.CallCue(phase)
+	if len(samples) == 0 {
+		return
+	}
+	d.soundPreviewRun.Lock()
+	defer d.soundPreviewRun.Unlock()
+	if ctx.Err() != nil || d.ctx.Err() != nil {
+		return
+	}
+	config := audio.DefaultCodecConfig()
+	player, err := NewMalgoPlayer(config, d.DeviceSelection().PlaybackID)
+	if err != nil {
+		d.logger.Printf("call cue: %v", err)
+		return
+	}
+	defer player.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(d.ctx, cancel)
+	defer stop()
+	if err := writePreviewPCM(ctx, player, samples, config.SamplesPerFrame*config.Channels); err != nil && !errors.Is(err, context.Canceled) {
+		d.logger.Printf("call cue playback: %v", err)
+	}
+}
+
 // PreviewAnnouncements speaks every phrase in the selected voice and
 // language, at the common sound volume.
 func (d *Controller) PreviewAnnouncements() error {

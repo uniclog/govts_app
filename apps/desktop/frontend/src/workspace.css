@@ -292,6 +292,10 @@
 .audio-control-island .screen-share-button.sharing { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .screen-share-dialog { width: min(880px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 24px; border: 1px solid var(--line); border-radius: 16px; color: var(--text); background: var(--card); box-shadow: 0 20px 70px color-mix(in srgb, var(--shadow) 40%, transparent); overflow-y: auto; }
 .link-confirm { width: min(400px, calc(100vw - 32px)); margin: auto; padding: 22px 22px 18px; border: 1px solid var(--line); border-radius: 18px; color: var(--text); background: var(--card); box-shadow: 0 24px 70px color-mix(in srgb, var(--shadow) 42%, transparent); text-align: center; }
+.key-confirm p { margin: 0 0 18px; color: var(--text); font-size: .875rem; line-height: 1.55; text-align: left; overflow-wrap: anywhere; }
+.key-confirm .screen-dialog-actions { flex-wrap: wrap; }
+.key-confirm .friend-error { color: var(--danger); }
+.friend-notice .friend-key-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .link-confirm::backdrop { background: var(--overlay); }
 .media-trust-dialog { max-height: calc(100vh - 32px); overflow-y: auto; }
 .media-trust-dialog code { white-space: pre-wrap; }
@@ -641,6 +645,42 @@ button.message-status { cursor: pointer; }
 .friend-button.is-primary { color: var(--on-accent, var(--text)); background: var(--accent-blue); }
 .friend-button.is-danger { color: var(--danger, #d64545); }
 .friend-button svg { width: 14px; height: 14px; }
+.contact-heading { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; text-align: left; cursor: pointer; }
+
+.contact-heading:hover strong, .contact-heading[aria-expanded="true"] strong { color: var(--accent-blue); }
+.chat-heading:has(.call-button) { container-type: inline-size; }
+.chat-heading .call-button { min-height: 34px; font-size: .8125rem; white-space: nowrap; }
+.chat-heading .call-button svg { width: 21px; height: 21px; transform: rotate(135deg); }
+@container (max-width: 290px) {
+    .contact-heading + span { display: none; }
+    .chat-heading .call-button { margin-inline: -4px; }
+}
+.contact-card { width: min(280px, calc(100vw - 16px)); min-width: 0; }
+.contact-card-header { display: flex; gap: 9px; align-items: center; min-width: 0; padding: 10px 6px 14px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.contact-card-header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; }
+.call-history { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 8px 4px; font-size: .75rem; color: var(--muted); }
+.call-history time { font-size: .6875rem; }
+.call-history svg { width: 16px; height: 16px; transform: rotate(135deg); }
+.call-window { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: start; gap: 12px; height: 100dvh; padding: clamp(24px, 12vh, 60px) 24px 20px; overflow: auto; background: var(--window); color: var(--text); text-align: center; }
+.call-window > strong, .call-window > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-window > strong { font-size: 1.25rem; }
+.call-window > small { min-height: 1rem; color: var(--muted); font-size: .75rem; }
+.call-notice { margin: 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.call-window [role="status"] { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.call-window [role="alert"] { color: var(--danger); font-size: .875rem; font-weight: 600; }
+.call-avatar { display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; color: #26302c; background: var(--avatar-colour); font-size: 2rem; font-weight: 600; }
+.call-window .friend-servers { margin-top: 10px; max-height: 160px; overflow-y: auto; }
+.call-window .friend-server { padding: 12px; }
+.call-window .friend-server strong { font-size: .875rem; }
+.call-window .friend-server small { font-size: .75rem; overflow-wrap: anywhere; }
+.call-retry, .call-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 14px; }
+.call-retry .friend-button { min-height: 38px; font-size: .8125rem; }
+.call-actions { gap: 32px; }
+.call-actions .friend-button { width: 56px; height: 56px; border-radius: 50%; }
+.call-actions svg { width: 28px; height: 28px; }
+.call-actions .call-accept { background: #168163; color: white; }
+.call-actions .call-accept svg { transform: rotate(135deg); }
+.call-actions .call-end, .call-actions [aria-pressed="true"] { background: #cf3947; color: white; }
 .friend-notice, .friend-choice, .friend-request, .invite-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border-radius: 12px; background: var(--window); font-size: .75rem; line-height: 1.45; }
 .friend-choice { overflow-y: auto; }
 .friend-choice h3 { margin: 0; font-size: .8125rem; }

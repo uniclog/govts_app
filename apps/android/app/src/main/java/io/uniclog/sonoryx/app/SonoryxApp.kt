@@ -38,10 +38,10 @@ class SonoryxApp : Application() {
         files = io.uniclog.sonoryx.app.files.FileRepository(this, voice.client, scope)
         voice.onFilesChanged = files::onTasks
         screen = io.uniclog.sonoryx.app.screen.ScreenRepository(this, voice.client, voice.state, scope)
-        runCatching { files.refresh() }
+        bestEffort("Refresh files") { files.refresh() }
         // Another server or account has its own queue.
         scope.launch {
-            voice.state.map { it.status to it.userId }.distinctUntilChanged().collect { runCatching { files.refresh() } }
+            voice.state.map { it.status to it.userId }.distinctUntilChanged().collect { bestEffort("Refresh files") { files.refresh() } }
         }
 
         // Presence: someone entered our channel while the app is in the background.

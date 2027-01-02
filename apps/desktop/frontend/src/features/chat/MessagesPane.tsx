@@ -8,7 +8,10 @@ import {ChatPanel} from "./ChatPanel";
 import type {ChatTarget} from "./chatStore";
 import {DialogList} from "./DialogList";
 import {personOf, type Friends, type Person} from "./friends";
-import {FriendsDialog, ServerChoice} from "./FriendsDialog";
+import {FriendsDialog, KeyConfirmation, ServerChoice} from "./FriendsDialog";
+import {avatarStyle} from "../../components/avatar";
+
+const callAPI: {open: (contact: string) => Promise<void>} | undefined = desktopAPI.friendCalls;
 
 // All conversations of the user, before joining a voice server and on it.
 export function MessagesPane({friends, participants, active, connected, localName, person: chosen, onPerson}: {
@@ -18,6 +21,7 @@ export function MessagesPane({friends, participants, active, connected, localNam
 }) {
     const {m} = useLocale();
     const [managing, setManaging] = useState<"friends" | "servers">();
+    const [confirm, setConfirm] = useState<"takeOver" | "newKey">();
     const [error, setError] = useState("");
     // Somebody of the server may have become a friend while the chat is open.
     const person = chosen && !chosen.contact ? personOf(friends, chosen.userId, chosen.name) : chosen;
@@ -35,14 +39,23 @@ export function MessagesPane({friends, participants, active, connected, localNam
     const ready = !!view?.available && view.servers.some((server) => server.chosen);
     const store = person?.contact ? friends.store : friends.server;
     const online = !!userId && participants.some((p) => p.userId === userId);
+    const confirmKey = async () => {
+        if (confirm === "newKey") {
+            await friends.newKey!(view!.contact);
+            setManaging("friends");
+        } else {
+            await desktopAPI.friendsTakeOver();
+            await friends.reload();
+        }
+    };
     const invitable = !!person && !person.contact && !!view?.available;
     return <>
         {error && <div className="chat-error" role="alert">{error}<button onClick={() => setError("")}>{m.friends.close}</button></div>}
         {person && store && !gone ? <ChatPanel key={`${store.context}:${target.id}`} store={store} target={target} earlier={earlier} localName={localName}
                 title={dialog?.displayName ?? participants.find((p) => p.userId === userId)?.displayName ?? person.name}
                 online={userId ? online : undefined} active={active} connected={person.contact ? true : connected} onBack={() => onPerson(null)}
-                actions={dialog?.state === "friend" ? <FriendMenu key={person.contact} contact={person.contact} name={dialog.displayName} run={run} onRemoved={() => friends.store?.forgetContact(person.contact)} onRenamed={() => void friends.store?.latest(target)}/>
-                    : invitable ? <button className="chat-back" type="button" title={m.friends.addShort} aria-label={m.friends.addShort} disabled={!connected} onClick={() => ready ? void run(() => friends.invite(userId)) : setManaging("servers")}><Icon name="userPlus"/></button> : undefined}
+                contactHeader={dialog?.state === "friend" ? <FriendMenu online={userId ? online : undefined} disabled={!ready || !!view?.replaced} key={person.contact} contact={person.contact} name={dialog.displayName} run={run} onRemoved={() => friends.store?.forgetContact(person.contact)} onRenamed={() => void friends.store?.latest(target)}/> : undefined}
+                actions={invitable ? <button className="chat-back" type="button" title={m.friends.addShort} aria-label={m.friends.addShort} disabled={!connected} onClick={() => ready ? void run(() => friends.invite(userId)) : setManaging("servers")}><Icon name="userPlus"/></button> : undefined}
                 footer={dialog?.state === "request" ? <div className="friend-request">
                     <strong>{m.friends.requestFrom(dialog.displayName)}</strong><small>{m.friends.requestHint}</small>
                     <div><button className="friend-button is-primary" type="button" onClick={() => void run(() => desktopAPI.friendsContact("add", person.contact))}>{m.friends.accept}</button>
@@ -54,43 +67,65 @@ export function MessagesPane({friends, participants, active, connected, localNam
                     <button className="friend-tool" type="button" title={m.friends.choose} aria-label={m.friends.choose} onClick={() => setManaging("servers")}><Icon name="server"/></button>
                     <button className="friend-tool" type="button" title={m.friends.manage} aria-label={m.friends.manage} onClick={() => setManaging("friends")}><Icon name="userPlus"/></button>
                 </>}>
-                {view?.replaced ? <div className="friend-notice" role="status"><span>{m.friends.replaced}</span><button className="friend-button is-primary" type="button" onClick={() => void run(desktopAPI.friendsTakeOver)}>{m.friends.takeOver}</button></div>
+                {view?.replaced ? <div className="friend-notice" role="status">
+                    <span>{m.friends.replaced}</span>
+                    <div className="friend-key-actions">
+                        <button className="friend-button is-primary" type="button" onClick={() => setConfirm("takeOver")}>{m.friends.takeOver}</button>
+                        {friends.newKey && <button type="button" className="friend-button" onClick={() => setConfirm("newKey")}>{m.friends.newKey}</button>}
+                    </div>
+                </div>
                     : view && !view.available ? <div className="friend-notice" role="alert">{errorText(view.error, m)}</div>
                     : view && !ready && !(connected && friends.server?.dialogs.length) ? <ServerChoice view={view} onChanged={friends.reload}/> : null}
             </DialogList>}
+        {confirm && view && <KeyConfirmation action={confirm} onConfirm={confirmKey} onClose={() => setConfirm(undefined)}/>}
         {managing && view && <FriendsDialog friends={friends} view={view} serversOnly={managing === "servers"} onClose={() => setManaging(undefined)}/>}
     </>;
 }
 
-function FriendMenu({contact, name, run, onRemoved, onRenamed}: {contact: string; name: string; run: (operation: () => Promise<unknown>) => Promise<void>; onRemoved: () => void; onRenamed: () => void}) {
+function FriendMenu({contact, name, disabled, online, run, onRemoved, onRenamed}: {online?: boolean; disabled: boolean; contact: string; name: string; run: (operation: () => Promise<unknown>) => Promise<void>; onRemoved: () => void; onRenamed: () => void}) {
     const {m} = useLocale();
     const [open, setOpen] = useState<{x: number; y: number}>();
     const [asking, setAsking] = useState<"rename" | "remove" | "block">();
     const [draft, setDraft] = useState(name);
+    const heading = useRef<HTMLButtonElement>(null);
     const button = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null), dialog = useRef<HTMLDialogElement>(null);
     useEffect(() => {
         if (!open) return;
-        menu.current?.querySelector("button")?.focus();
-        const outside = (event: Event) => { if (!menu.current?.contains(event.target as Node) && !button.current?.contains(event.target as Node)) setOpen(undefined); };
+        menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+        const outside = (event: Event) => { if (!menu.current?.contains(event.target as Node) && !button.current?.contains(event.target as Node) && !heading.current?.contains(event.target as Node)) setOpen(undefined); };
         const close = () => setOpen(undefined);
         window.addEventListener("pointerdown", outside); window.addEventListener("resize", close); window.addEventListener("blur", close);
         return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("resize", close); window.removeEventListener("blur", close); };
     }, [open]);
     useEffect(() => { if (asking) dialog.current?.showModal(); }, [asking]);
     const ask = (action: "rename" | "remove" | "block") => { setOpen(undefined); setDraft(name); setAsking(action); };
+    const toggle = () => {
+        const box = button.current!.getBoundingClientRect();
+        setOpen(open ? undefined : {x: Math.max(8, box.right - 280), y: box.bottom + 4});
+    };
     return <>
-        <button ref={button} className="chat-back" type="button" title={m.friends.actions} aria-label={m.friends.actions} aria-haspopup="menu" aria-expanded={!!open} onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            setOpen(open ? undefined : {x: Math.max(8, box.right - 200), y: box.bottom + 4});
-        }}><Icon name="more"/></button>
-        {open && createPortal(<div ref={menu} className="chat-context-menu" role="menu" aria-label={m.friends.actions} style={{left: open.x, top: open.y}} onKeyDown={(event) => {
+        <button ref={heading} className="contact-heading" type="button" title={name} aria-haspopup="menu" aria-expanded={!!open} onClick={toggle}>
+            <strong>{name}</strong>
+        </button>
+        {online !== undefined && <span>{online ? m.chat.online : m.chat.offline}</span>}
+        {callAPI && <button type="button" className="friend-button is-primary call-button" disabled={disabled}
+            onClick={() => void run(() => callAPI.open(contact))}>
+            <Icon name="hangup"/>{m.calls.start}
+        </button>}
+        <button ref={button} className="chat-back" type="button" title={m.friends.actions} aria-label={m.friends.actions}
+            aria-haspopup="menu" aria-expanded={!!open} onClick={toggle}><Icon name="more"/></button>
+        {open && createPortal(<div ref={menu} className="chat-context-menu contact-card" role="menu" aria-label={m.friends.actions} style={{left: open.x, top: open.y}} onKeyDown={(event) => {
             if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); setOpen(undefined); button.current?.focus(); }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
-                const items = [...event.currentTarget.querySelectorAll("button")], at = items.indexOf(document.activeElement as HTMLButtonElement);
+                const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")], at = items.indexOf(document.activeElement as HTMLButtonElement);
                 items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
             }
         }}>
+            <div className="contact-card-header">
+                <span className="dialog-avatar" style={avatarStyle(name)} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
+                <strong title={name}>{name}</strong>
+            </div>
             <button type="button" role="menuitem" onClick={() => ask("rename")}>{m.friends.rename}</button>
             <button type="button" role="menuitem" onClick={() => ask("block")}>{m.friends.block}</button>
             <button type="button" role="menuitem" className="is-danger" onClick={() => ask("remove")}>{m.friends.remove}</button>

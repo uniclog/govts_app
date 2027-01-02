@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -52,22 +52,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.ui.components.BrandMark
 import io.uniclog.sonoryx.app.ui.components.SectionLabel
 import io.uniclog.sonoryx.app.ui.components.StatusDot
 import io.uniclog.sonoryx.app.ui.components.SxCard
+import io.uniclog.sonoryx.app.ui.components.PasswordField
 import io.uniclog.sonoryx.app.ui.components.SxField
 import io.uniclog.sonoryx.app.ui.components.ActionRow
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
@@ -89,7 +88,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
     var servers by remember { mutableStateOf(voice.servers()) }
     var name by rememberSaveable { mutableStateOf(saved.displayName) }
     var address by rememberSaveable { mutableStateOf(servers.firstOrNull()?.address.orEmpty()) }
-    var password by rememberSaveable { mutableStateOf("") }
+    val password = rememberTextFieldState()
     var localError by rememberSaveable { mutableStateOf("") }
     var micDenied by rememberSaveable { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
@@ -109,7 +108,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
         localError = ""
         starting = true
         scope.launch {
-            runCatching { voice.connect(name.trim(), address.trim(), password) }
+            runCatching { voice.connect(name.trim(), address.trim(), password.text.toString()) }
                 .onFailure { localError = it.message.orEmpty() }
             starting = false
         }
@@ -157,11 +156,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
 
                 Spacer(Modifier.height(28.dp))
                 Text(
-                    buildAnnotatedString {
-                        append(stringResource(R.string.login_hero_one))
-                        append("\n")
-                        withStyle(SpanStyle(color = colors.accent)) { append(stringResource(R.string.login_hero_two)) }
-                    },
+                    stringResource(R.string.login_title),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -173,7 +168,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SxField(
                             value = address, onValueChange = { address = it }, label = stringResource(R.string.login_address),
-                            placeholder = "192.0.2.1:9000", leading = SxIcons.Server,
+                            placeholder = "voice.example.org:9000", leading = SxIcons.Server,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                         )
                         SxField(
@@ -181,12 +176,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
                             placeholder = stringResource(R.string.login_name_placeholder), leading = SxIcons.Users,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         )
-                        SxField(
-                            value = password, onValueChange = { password = it }, label = stringResource(R.string.login_password),
-                            leading = SxIcons.Lock, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { connect() }),
-                        )
+                        PasswordField(password, stringResource(R.string.login_password), onGo = { connect() })
 
                         val error = localError.ifEmpty { lastError }
                         AnimatedVisibility(error.isNotEmpty()) {
@@ -259,12 +249,12 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = colors.line)
             ActionRow(SxIcons.Star, stringResource(if (server.favorite) R.string.server_unfavorite else R.string.server_favorite), onClick = {
-                scope.launch { runCatching { voice.setServerFavorite(server.address, !server.favorite) }; servers = voice.servers() }
+                scope.launch { bestEffort("Update favorite") { voice.setServerFavorite(server.address, !server.favorite) }; servers = voice.servers() }
                 menuFor = null
             })
             ActionRow(SxIcons.Edit, stringResource(R.string.server_rename), onClick = { renaming = server; menuFor = null })
             ActionRow(SxIcons.Trash, stringResource(R.string.server_delete), tint = colors.dangerText, onClick = {
-                scope.launch { runCatching { voice.deleteServer(server.address) }; servers = voice.servers() }
+                scope.launch { bestEffort("Delete server") { voice.deleteServer(server.address) }; servers = voice.servers() }
                 menuFor = null
             })
             Spacer(Modifier.height(24.dp))
@@ -280,7 +270,7 @@ fun LoginScreen(voice: VoiceRepository, onSettings: () -> Unit) {
             text = { SxField(alias, { alias = it }, stringResource(R.string.server_alias), placeholder = server.address) },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { runCatching { voice.setServerAlias(server.address, alias.trim()) }; servers = voice.servers() }
+                    scope.launch { bestEffort("Rename server") { voice.setServerAlias(server.address, alias.trim()) }; servers = voice.servers() }
                     renaming = null
                 }) { Text(stringResource(R.string.action_save)) }
             },
@@ -334,7 +324,7 @@ private fun RecentServerCard(
                         status?.online == true -> colors.accent to buildString {
                             append(stringResource(R.string.server_online))
                             append(" · ")
-                            append(stringResource(R.string.server_people, status.participants))
+                            append(pluralStringResource(R.plurals.people_online, status.participants, status.participants))
                             if (status.pingMs > 0) append(" · ${status.pingMs.toInt()} ms")
                         }
                         else -> colors.danger to stringResource(R.string.server_offline)

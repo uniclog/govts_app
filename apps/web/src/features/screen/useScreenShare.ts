@@ -1,3 +1,4 @@
+import { currentWebMessages } from "../../i18n/Locale";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError, messageFor, post, request } from "../../api/http";
 import { localOffer } from "../../api/webrtc";
@@ -18,7 +19,7 @@ async function signalMedia<T>(path: "publish" | "subscribe", data: unknown): Pro
     return await post<T>("/api/media/" + path, data, AbortSignal.timeout(22000));
   } catch (reason) {
     if (reason instanceof DOMException && reason.name === "TimeoutError") {
-      throw new Error("Шлюз не ответил на запрос демонстрации экрана");
+      throw new Error(currentWebMessages().errors.screenTimeout);
     }
     throw reason;
   }
@@ -119,7 +120,7 @@ export function useScreenShare(scope: string, iceServers: RTCIceServer[]) {
       const [video] = capture.getVideoTracks();
       if (!video) {
         capture.getTracks().forEach((track) => track.stop());
-        throw new Error("Браузер не предоставил видео экрана");
+        throw new Error(currentWebMessages().errors.noVideo);
       }
       let pc: RTCPeerConnection;
       try { pc = new RTCPeerConnection({ iceServers }); }
@@ -141,7 +142,7 @@ export function useScreenShare(scope: string, iceServers: RTCIceServer[]) {
       await pc.setRemoteDescription(answer.answer);
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "failed" && publisher.current === active) {
-          setError("Соединение демонстрации потеряно");
+          setError(currentWebMessages().errors.screenLost);
           stop();
         }
       };
@@ -199,11 +200,11 @@ export function useScreenShare(scope: string, iceServers: RTCIceServer[]) {
         setError(message);
         closeView();
       };
-      const timer = window.setTimeout(() => failView("Не удалось установить медиасоединение с трансляцией"), 20000);
+      const timer = window.setTimeout(() => failView(currentWebMessages().errors.screenFailed), 20000);
       controller.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
       const onConnectionChange = () => {
         if (pc.connectionState === "connected") window.clearTimeout(timer);
-        else if (pc.connectionState === "failed") failView("Соединение с трансляцией потеряно");
+        else if (pc.connectionState === "failed") failView(currentWebMessages().errors.screenLost);
       };
       pc.onconnectionstatechange = onConnectionChange;
       onConnectionChange();

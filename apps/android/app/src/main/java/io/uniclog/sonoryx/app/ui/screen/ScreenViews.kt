@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -45,6 +46,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.uniclog.sonoryx.app.bestEffort
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.SonoryxApp
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
@@ -58,11 +60,12 @@ import org.webrtc.VideoTrack
 @Composable
 fun rememberShareScreen(app: SonoryxApp): () -> Unit {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val ui by app.screen.ui.collectAsStateWithLifecycle()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
-            val metrics = context.resources.displayMetrics
+            val metrics = resources.displayMetrics
             app.screen.share(data, metrics.widthPixels, metrics.heightPixels)
         }
     }
@@ -152,7 +155,7 @@ private fun VideoView(app: SonoryxApp, track: VideoTrack, modifier: Modifier) {
     DisposableEffect(renderer) { onDispose { renderer.release() } }
     DisposableEffect(track, renderer) {
         track.addSink(renderer)
-        onDispose { runCatching { track.removeSink(renderer) } }
+        onDispose { bestEffort("Remove video sink") { track.removeSink(renderer) } }
     }
     AndroidView(factory = { renderer }, modifier = modifier)
 }

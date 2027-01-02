@@ -27,6 +27,11 @@ func (h *Hub) setAudioStateLocked(id uint64, muted, deafened bool) error {
 	}
 	session.Muted = muted
 	session.Deafened = deafened
+	if session.call != nil {
+		session.call.revision++
+		h.invalidateVoiceStatesLocked(domain.StateEvent{Kind: domain.ParticipantAudio, SessionID: id})
+		return nil
+	}
 	h.revision++
 	h.emitLocked(domain.StateEvent{Kind: domain.ParticipantAudio, SessionID: id, Muted: muted, Deafened: deafened})
 	return nil

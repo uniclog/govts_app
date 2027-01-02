@@ -33,7 +33,9 @@ type Server struct {
 	ID ID `json:"id"`
 	// Addrs has at most one IPv4 and one IPv6 address. It is empty when the
 	// server cannot be reached from outside.
-	Addrs   []netip.AddrPort `json:"addrs"`
+	Addrs []netip.AddrPort `json:"addrs"`
+	// Voice contains only UDP endpoints confirmed by a neighbouring node.
+	Voice   []netip.AddrPort `json:"voice,omitempty"`
 	Roles   []Role           `json:"roles"`
 	Version int64            `json:"version"`
 	Issued  int64            `json:"issued"`
@@ -52,6 +54,14 @@ func (s Server) check(now time.Time) error {
 	}
 	if len(s.Addrs) > MaxServerAddrs {
 		return invalid("too many addresses")
+	}
+	if len(s.Voice) > MaxServerAddrs {
+		return invalid("too many voice addresses")
+	}
+	for _, addr := range s.Voice {
+		if !addr.IsValid() || addr.Port() == 0 || !IsPublic(addr.Addr()) || addr.Addr().Is4In6() || addr.Addr().Zone() != "" {
+			return invalid("wrong voice address")
+		}
 	}
 	for i, addr := range s.Addrs {
 		ip := addr.Addr()
@@ -109,10 +119,10 @@ func (u User) check(now time.Time) error {
 	if u.Enc.IsZero() {
 		return invalid("no encryption key")
 	}
-	if err := checkIDs(u.Discovery, MaxUserDiscovery); err != nil {
+	if err := checkIDs(u.Discovery); err != nil {
 		return err
 	}
-	if err := checkIDs(u.Mailbox, MaxUserMailbox); err != nil {
+	if err := checkIDs(u.Mailbox); err != nil {
 		return err
 	}
 	if u.Since <= 0 || u.Since > u.Issued {

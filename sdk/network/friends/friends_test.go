@@ -114,6 +114,41 @@ func checkRestored(t *testing.T, config Config, me, friend string) {
 	must(t, c.Close())
 }
 
+func TestNewKeyArchivesPreviousIdentity(t *testing.T) {
+	dir, _, oldContact, friend := userWithFriend(t)
+	config := Config{DataDir: dir}
+	queue := filepath.Join(dir, "friends-files")
+	must(t, os.MkdirAll(queue, 0o700))
+	must(t, os.WriteFile(filepath.Join(queue, "pending"), []byte("old transfer"), 0o600))
+	must(t, NewKey(config))
+	current := open(t, config)
+	if current.Contact() == oldContact || len(current.State().Servers) != 0 {
+		t.Fatal("new identity reused the previous registration")
+	}
+	people, err := current.Contacts()
+	must(t, err)
+	if len(people) != 0 {
+		t.Fatal("new identity inherited a contact")
+	}
+	archives, err := filepath.Glob(filepath.Join(dir, "before-new-key-*"))
+	must(t, err)
+	if len(archives) != 1 {
+		t.Fatalf("archives: %v", archives)
+	}
+	old := open(t, Config{DataDir: archives[0]})
+	if old.Contact() != oldContact {
+		t.Fatal("old key was lost")
+	}
+	history, err := old.History(friend, 0, 10)
+	must(t, err)
+	if len(history) != 1 || history[0].Text != "hello" {
+		t.Fatal("old conversation was lost")
+	}
+	if _, err := os.Stat(filepath.Join(archives[0], "friends-files", "pending")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRestoreOverAnotherKey(t *testing.T) {
 	_, copied, me, friend := userWithFriend(t)
 	dir, _, _, _ := userWithFriend(t)

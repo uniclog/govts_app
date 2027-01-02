@@ -8,6 +8,23 @@ import (
 	"uniclog.io/sonoryx/sdk/sound"
 )
 
+func TestDesktopUsesShortSoundsForExistingProfiles(t *testing.T) {
+	s := friendsService(t)
+	if err := s.SetAnnouncements(AnnouncementsDTO{Join: true, Leave: true, Away: true, Returned: true, Voice: "male", Language: "ky"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSoundCue("user-leave", false); err != nil {
+		t.Fatal(err)
+	}
+	ConfigureAudio(s, nil)
+	if got := s.sdk.Sound().Announcements(); got != (sound.Announcements{Voice: "male", Language: "ky"}) {
+		t.Fatalf("spoken announcements: %+v", got)
+	}
+	if s.Snapshot().SoundCues["user-leave"] {
+		t.Fatal("migration enabled a muted event")
+	}
+}
+
 func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	dir := t.TempDir()
 	first := newHostedService(t, dir)

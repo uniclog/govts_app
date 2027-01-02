@@ -6,10 +6,10 @@ import {errorText} from "../../locales";
 import {useLocale} from "@client/locale";
 import {isContact, type Friends} from "./friends";
 
-const maxServers = 3;
 const minPassword = 8;
 
 function problemText(problem: string | undefined, online: boolean, m: ReturnType<typeof useLocale>["m"]) {
+    if (problem === "record_too_large") return m.errors["registration failed: record_too_large"];
     return online ? "" : problem === "no_account" ? m.friends.noAccount : problem === "banned" ? m.friends.banned : m.friends.connecting;
 }
 
@@ -130,9 +130,48 @@ function RegistrationServers({view, onChanged}: {view: FriendsView; onChanged: (
             <ServerButtons view={view} onBusy={setBusy} onError={setError}
                 onChanged={async () => {await onChanged(); reset();}}/>
             {chosen.length > 0 && <button type="button" className="friend-button" disabled={busy} onClick={reset}>{m.friends.cancel}</button>}
-        </> : desktopAPI.friendsMultipleServers && !removing && chosen.length < maxServers && <button className="friend-button" type="button"
+        </> : desktopAPI.friendsMultipleServers && !removing && <button className="friend-button" type="button"
             onClick={() => {reset(); setAdding(true);}}>{m.friends.addServer}</button>}
     </section>;
+}
+
+type KeyAction = "newKey" | "takeOver" | "restore";
+
+export function KeyConfirmation({action, onConfirm, onClose}: {
+    action: KeyAction; onConfirm: () => Promise<void>; onClose: () => void;
+}) {
+    const {m} = useLocale();
+    const dialog = useRef<HTMLDialogElement>(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    useEffect(() => {
+        const node = dialog.current!;
+        node.showModal();
+        return () => node.close();
+    }, []);
+    const confirm = async () => {
+        setBusy(true);
+        setError("");
+        try {
+            await onConfirm();
+            onClose();
+        } catch (e) {
+            setError(errorText(e, m));
+            setBusy(false);
+        }
+    };
+    const title = action === "newKey" ? m.friends.newKey : action === "takeOver" ? m.friends.takeOver : m.friends.restore;
+    const hint = action === "newKey" ? m.friends.newKeyHint : action === "takeOver" ? m.friends.takeOverHint : m.friends.replaceHint;
+    return createPortal(<dialog ref={dialog} className="link-confirm key-confirm" aria-labelledby="key-confirm-title"
+        onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+        <h2 id="key-confirm-title">{title}?</h2>
+        <p>{hint}</p>
+        {error && <p className="friend-error" role="alert">{error}</p>}
+        <div className="screen-dialog-actions">
+            <button type="button" disabled={busy} onClick={onClose}>{m.friends.cancel}</button>
+            <button type="button" className="primary-button" disabled={busy} onClick={() => void confirm()}>{title}</button>
+        </div>
+    </dialog>, document.body);
 }
 
 export function FriendsDialog({friends, view, serversOnly, onClose}: {friends: Friends; view: FriendsView; serversOnly: boolean; onClose: () => void}) {
@@ -146,6 +185,8 @@ export function FriendsDialog({friends, view, serversOnly, onClose}: {friends: F
     const [replace, setReplace] = useState(false);
     const [saved, setSaved] = useState(0);
     const [restored, setRestored] = useState(false);
+    const [confirm, setConfirm] = useState<KeyAction>();
+    const [created, setCreated] = useState(false);
     useEffect(() => { dialog.current?.showModal(); }, []);
     useEffect(() => {
         if (!copied) return;
@@ -156,6 +197,24 @@ export function FriendsDialog({friends, view, serversOnly, onClose}: {friends: F
         setError("");
         try { await operation(); await friends.reload(); friends.store?.changed(); return true; } catch (e) { setError(errorText(e, m)); return false; }
     };
+    const restore = async () => {
+        if (await desktopAPI.friendsRestore(password, replace)) {
+            setRestored(true);
+            setPassword("");
+            await friends.reload();
+        }
+    };
+    const newKey = async () => {
+        await friends.newKey!(view.contact);
+        setCreated(true);
+        setCopied(false);
+        setSaved(0);
+        setPassword("");
+        setReplace(false);
+        setContact("");
+        setName("");
+        setError("");
+    };
     const blocked = friends.store?.dialogs.filter((d) => d.state === "blocked") ?? [];
     const backupAt = Math.max(saved, view.backupMs);
     return createPortal(<dialog ref={dialog} className="screen-share-dialog friends-dialog" aria-labelledby="friends-dialog-title" onClose={onClose}
@@ -163,6 +222,8 @@ export function FriendsDialog({friends, view, serversOnly, onClose}: {friends: F
         <header><h2 id="friends-dialog-title">{serversOnly ? m.friends.choose : m.friends.manage}</h2><button type="button" className="friend-tool" aria-label={m.friends.close} title={m.friends.close} onClick={() => dialog.current?.close()}><Icon name="close"/></button></header>
         {serversOnly ? <RegistrationServers view={view} onChanged={friends.reload}/> : <>
         {error && <p className="friend-error" role="alert">{error}</p>}
+        {confirm && <KeyConfirmation action={confirm} onConfirm={confirm === "newKey" ? newKey : restore} onClose={() => setConfirm(undefined)}/>}
+        {created && <p className="friend-notice" role="status">{m.friends.newKeyCreated}</p>}
         <section><h3>{m.friends.add}</h3>
             <form className="friend-form" onSubmit={(event) => {
                 event.preventDefault();
@@ -176,12 +237,13 @@ export function FriendsDialog({friends, view, serversOnly, onClose}: {friends: F
         </section>
         <section><h3>{m.friends.myContact}</h3><p>{m.friends.myContactHint}</p>
             <div className="friend-line"><code>{view.contact}</code><button className="friend-button" type="button" onClick={() => void navigator.clipboard.writeText(view.contact).then(() => setCopied(true)).catch(() => setError(m.chat.copyFailed))}><Icon name={copied ? "check" : "copy"}/>{copied ? m.friends.copied : m.friends.copy}</button></div>
+            {friends.newKey && <button className="friend-button" type="button" disabled={restored} onClick={() => setConfirm("newKey")}>{m.friends.newKey}</button>}
         </section>
         <section><h3>{m.friends.backup}</h3><p>{restored ? m.friends.restored : backupAt ? m.friends.backupAt(new Date(backupAt).toLocaleString(htmlLang)) : m.friends.backupNone}</p>
             <div className="friend-line"><input type="password" autoComplete="new-password" value={password} placeholder={`${m.friends.backupPassword}. ${m.friends.passwordHint}`} aria-label={m.friends.backupPassword} onChange={(event) => setPassword(event.target.value)}/>
                 <button className="friend-button" type="button" disabled={restored || [...password].length < minPassword} onClick={() => void run(async () => { if (await desktopAPI.friendsBackup(password)) { setSaved(Date.now()); setPassword(""); } })}>{m.friends.backupMake}</button></div>
             <div className="friend-line"><label><input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)}/>{m.friends.restoreReplace}</label>
-                <button className="friend-button" type="button" disabled={restored || !password} onClick={() => void run(async () => { if (await desktopAPI.friendsRestore(password, replace)) { setRestored(true); setPassword(""); } })}>{m.friends.restore}</button></div>
+                <button className="friend-button" type="button" disabled={restored || !password} onClick={() => { if (replace) setConfirm("restore"); else void run(restore); }}>{m.friends.restore}</button></div>
         </section>
         {blocked.length > 0 && <section><h3>{m.friends.blockedPeople}</h3>{blocked.map((d) => <div key={d.userId} className="friend-line"><strong>{d.displayName}</strong><button className="friend-button" type="button" onClick={() => void run(() => desktopAPI.friendsContact("unblock", d.userId))}>{m.friends.unblock}</button></div>)}</section>}
         </>}

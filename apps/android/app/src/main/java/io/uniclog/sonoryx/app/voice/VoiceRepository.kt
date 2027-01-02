@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import io.uniclog.sonoryx.Client
 import io.uniclog.sonoryx.Listener
 import io.uniclog.sonoryx.Sonoryx
+import io.uniclog.sonoryx.app.bestEffort
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +98,7 @@ class VoiceRepository(context: Context, val scope: CoroutineScope) {
 
     init {
         decode(State.serializer(), client.state())?.let { _state.value = it }
-        runCatching { client.setLocale(appLocale()) }
+        bestEffort("Set locale") { client.setLocale(appLocale()) }
         scope.launch {
             state.map { it.status }.distinctUntilChanged().collect(::onStatusChanged)
         }
@@ -190,7 +191,7 @@ class VoiceRepository(context: Context, val scope: CoroutineScope) {
 
     /** Call when the app goes to the background: writes delayed settings. */
     fun flushPreferences() {
-        scope.launch(Dispatchers.IO) { runCatching { client.flushPreferences() } }
+        scope.launch(Dispatchers.IO) { bestEffort("Save preferences") { client.flushPreferences() } }
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
@@ -221,7 +222,7 @@ class VoiceRepository(context: Context, val scope: CoroutineScope) {
     /** Wi-Fi <-> mobile: reconnect on a new socket instead of waiting for a timeout. */
     private fun networkChanged() {
         if (state.value.status == Status.DISCONNECTED) return
-        scope.launch(Dispatchers.IO) { runCatching { client.networkChanged() } }
+        scope.launch(Dispatchers.IO) { bestEffort("Update network") { client.networkChanged() } }
     }
 
     private fun appLocale(): String = when (Locale.getDefault().language) {

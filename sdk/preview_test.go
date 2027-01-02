@@ -94,6 +94,11 @@ func TestConnectStopsMicrophoneTest(t *testing.T) {
 
 func TestQueryServer(t *testing.T) {
 	server := sdktest.StartServer(t)
+	_, port, err := net.SplitHostPort(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server = net.JoinHostPort("localhost", port)
 	status, err := servers.Query(t.Context(), server)
 	if err != nil || !status.Online || status.Version == "" {
 		t.Fatalf("status = %+v, %v", status, err)

@@ -16,6 +16,7 @@ import {isContact} from "./friends";
 import {InviteCard} from "./InviteCard";
 import {MessageStatus} from "./MessageStatus";
 
+
 function ignoreMiddleClick(event: {button: number; preventDefault: () => void}) {
     if (event.button === 1) event.preventDefault();
 }
@@ -52,18 +53,36 @@ const ChatMessageRow = memo(function ChatMessageRow({rowId, message, own, active
         const timer = window.setTimeout(() => setCopied(false), 1500);
         return () => window.clearTimeout(timer);
     }, [copied]);
+    const expiresAt = message.call?.state === "ringing" ? message.call.expires : undefined;
+    const [, refreshCall] = useReducer((n: number) => n + 1, 0);
+    useEffect(() => {
+        if (!expiresAt || expiresAt <= Date.now()) return;
+        const timer = window.setTimeout(refreshCall, expiresAt - Date.now());
+        return () => window.clearTimeout(timer);
+    }, [expiresAt]);
+    if (message.call && !message.deleted) {
+        const {state, expires} = message.call;
+        const label = state === "ringing" ? expires <= Date.now() ? m.calls.missed : own ? m.calls.ringing : m.calls.incoming
+            : m.calls[state as keyof typeof m.calls] || m.calls.title;
+        return <article className="call-history" data-message-id={rowId}>
+            <Icon name="hangup"/><span>{label}</span>
+            <time title={fullDate(message.sentAtMs, htmlLang)} dateTime={new Date(message.sentAtMs).toISOString()}>
+                {new Date(message.sentAtMs).toLocaleTimeString(htmlLang, {hour: "2-digit", minute: "2-digit"})}
+            </time>
+        </article>;
+    }
     const canCopy = !message.deleted && !!message.text.trim();
     const invite = !message.deleted && isContact(message.text);
     const hasMenu = !!onOpenMenu && own && !message.deleted, hasPin = canPin && !message.deleted;
     return <article data-message-id={rowId} className={`chat-message ${own ? "own" : ""}${message.deleted ? " is-deleted" : ""}${highlighted ? " is-highlighted" : ""}`} onContextMenu={(event) => {
         // React also bubbles this from portals, such as the photo viewer with its own menu.
-        if (message.deleted || !connected || !onOpenReactions || !event.currentTarget.contains(event.target as Node)) return;
+        if (message.call || message.deleted || !connected || !onOpenReactions || !event.currentTarget.contains(event.target as Node)) return;
         event.preventDefault();
         onOpenReactions(message.id, event.currentTarget, {x: event.clientX, y: event.clientY});
     }}>
         <span className="chat-author-avatar" style={avatarStyle(message.senderName)} aria-hidden="true">{message.senderName.slice(0, 1).toUpperCase()}</span>
         <div className="chat-message-body">
-            <div className="chat-message-meta"><strong className="chat-message-author">{message.senderName}</strong><time title={fullDate(message.sentAtMs, htmlLang)} dateTime={new Date(message.sentAtMs).toISOString()}>{new Date(message.sentAtMs).toLocaleTimeString(htmlLang, {hour: "2-digit", minute: "2-digit"})}</time>{message.status && !message.deleted && <MessageStatus status={message.status} onResend={onResend && (() => onResend(message.id))}/>}{message.deleted && <span className="chat-message-deleted">{m.chat.deleted}</span>}{pinned && !message.deleted && <span className="chat-message-pin" title={m.chat.pinned} aria-label={m.chat.pinned}><Icon name="pin"/></span>}</div>
+            <div className="chat-message-meta"><strong className="chat-message-author">{message.senderName}</strong><time title={fullDate(message.sentAtMs, htmlLang)} dateTime={new Date(message.sentAtMs).toISOString()}>{new Date(message.sentAtMs).toLocaleTimeString(htmlLang, {hour: "2-digit", minute: "2-digit"})}</time>{message.status && !message.deleted && !message.call && <MessageStatus status={message.status} onResend={onResend && (() => onResend(message.id))}/>}{message.deleted && <span className="chat-message-deleted">{m.chat.deleted}</span>}{pinned && !message.deleted && <span className="chat-message-pin" title={m.chat.pinned} aria-label={m.chat.pinned}><Icon name="pin"/></span>}</div>
             {invite && active && <InviteCard message={message} own={own} context={context}/>}
             {message.unknown && !message.deleted && <div className="chat-message-text"><em>{m.friends.unknown}</em></div>}
             {!message.deleted && !invite && message.text && <div className={`chat-message-text${!message.attachmentIds?.length && isEmojiOnly(message.text) ? " chat-emoji is-emoji-only" : ""}`}><ChatMessageText text={message.text}/></div>}
@@ -80,13 +99,14 @@ const ChatMessageRow = memo(function ChatMessageRow({rowId, message, own, active
     </article>;
 });
 
-export function ChatPanel({store, target, title, active, connected, online, localName, onBack, earlier, actions, footer}: {
+export function ChatPanel({store, target, title, active, connected, online, localName, onBack, earlier, actions, contactHeader, footer}: {
     store: ChatStore; target: ChatTarget; title: string; active: boolean; connected: boolean; online?: boolean; localName: string;
     // Shown as a back arrow in a direct conversation opened from the list.
     onBack?: () => void;
     // The conversation with the same person on the voice server, shown as one with this one.
     earlier?: {store: ChatStore; target: ChatTarget};
     actions?: ReactNode;
+    contactHeader?: ReactNode;
     // Takes the place of the composer.
     footer?: ReactNode;
 }) {
@@ -310,7 +330,11 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         onDragOver={(e) => {if (canDropFiles && e.dataTransfer.types.includes("Files")) e.preventDefault();}}
         onDrop={(e) => {e.preventDefault(); if (canDropFiles) void addFiles([...e.dataTransfer.files]);}}
         onPaste={(e) => {const files = [...e.clipboardData.files]; if(files.length && caps && canDropFiles) {e.preventDefault(); void addFiles(files);}}}>
-        {target.kind === "direct" && <header className="chat-heading">{onBack && <button className="chat-back" type="button" aria-label={m.channels.backToDialogs} title={m.channels.backToDialogs} onClick={onBack}><Icon name="arrowLeft"/></button>}<strong title={title}>{title}</strong>{online !== undefined && <span>{online ? m.chat.online : m.chat.offline}</span>}{actions}</header>}
+        {target.kind === "direct" && <header className="chat-heading">{onBack && <button className="chat-back" type="button" aria-label={m.channels.backToDialogs} title={m.channels.backToDialogs} onClick={onBack}><Icon name="arrowLeft"/></button>}{contactHeader ?? <>
+            <strong title={title}>{title}</strong>
+            {online !== undefined && <span>{online ? m.chat.online : m.chat.offline}</span>}
+            {actions}
+        </>}</header>}
         {active && <PinnedMessages store={store} target={target} pinned={pins} connected={connected} onReveal={(id) => void revealMessage(id)} onCopy={copyMessage}/>}
         {c.error && <div className="chat-error" role="alert">{errorText(c.error, m)}<button onClick={() => void store.sync(target)} disabled={!connected || c.loading}>{m.chat.retry}</button></div>}
         {messageError && <div className="chat-error" role="alert">{messageError}</div>}

@@ -62,6 +62,12 @@ func (s *State) VoiceState() (protocol.VoiceStatePage, bool) {
 	return s.voice.header, true
 }
 
+func (s *State) CallConnected() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.voice != nil && len(s.voice.sources) == 2 && s.status == ConnectionConnected
+}
+
 // RequestVoiceResync is best effort and bounded; the actor rate limits requests.
 func (s *State) RequestVoiceResync(generation uint64) {
 	s.mu.RLock()
@@ -233,7 +239,7 @@ func (s *State) installVoiceState(generation uint64, snapshot *protocol.VoiceSta
 			return err
 		}
 		if !s.Audio.deafened {
-			if err := s.Audio.player.SetDeafened(s.Audio.commandPlaybackPaused); err != nil {
+			if err := s.Audio.player.SetDeafened(s.Audio.commandPlaybackPaused || s.Audio.callPaused); err != nil {
 				return err
 			}
 		}

@@ -26,6 +26,43 @@ func friendsService(t *testing.T) *Service {
 	return s
 }
 
+func TestClosedCallWindowCannotControlNewCall(t *testing.T) {
+	s := friendsService(t)
+	old := &callWindow{id: "old"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	current := &callWindow{id: "new", target: friendchat.CallTarget{Contact: "bob"}, started: true, cancelCue: cancel}
+	s.callWindows.current = current
+	s.closeCallWindow(old)
+	s.EndFriendCall(old.id)
+	s.FriendCallCue(old.id, "")
+	if ctx.Err() != nil || s.FriendCallTarget(old.id).Contact != "" || s.FriendCallTarget(current.id).Contact != "bob" {
+		t.Fatal("stale window affected the new call")
+	}
+	if s.StartFriendCall(old.id, "server") == nil || s.MuteFriendCall(old.id, true) == nil {
+		t.Fatal("stale controls were accepted")
+	}
+	s.closeCallWindow(current)
+	if ctx.Err() == nil || s.FriendCallTarget(current.id).Contact != "" {
+		t.Fatal("closing the active window left the signal or target alive")
+	}
+}
+
+func TestFriendsNewKeyRejectsStaleConfirmation(t *testing.T) {
+	s := friendsService(t)
+	previous := s.Friends().Contact
+	next, err := s.FriendsNewKey(previous)
+	if err != nil || !next.Available || next.Contact == previous {
+		t.Fatalf("new key: %+v, %v", next, err)
+	}
+	if _, err := s.FriendsNewKey(previous); err != friendchat.ErrOtherIdentity {
+		t.Fatalf("stale confirmation: %v", err)
+	}
+	if got := s.Friends().Contact; got != next.Contact {
+		t.Fatal("stale confirmation replaced the new key")
+	}
+}
+
 // TestFriendsUseTheChat checks the operations of the chat without a network:
 // a message waits, and everything else works.
 func TestFriendsUseTheChat(t *testing.T) {

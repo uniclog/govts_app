@@ -21,11 +21,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.SliderState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,8 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.uniclog.sonoryx.app.R
 import io.uniclog.sonoryx.app.ui.components.ActionRow
+import io.uniclog.sonoryx.app.ui.components.rememberFullSheetState
 import io.uniclog.sonoryx.app.ui.components.Avatar
 import io.uniclog.sonoryx.app.ui.components.SectionLabel
 import io.uniclog.sonoryx.app.ui.theme.Sonoryx
@@ -53,11 +54,13 @@ import kotlin.math.sqrt
 @Composable
 fun ParticipantSheet(controller: WorkspaceController, state: State, p: Participant, onDismiss: () -> Unit) {
     val colors = Sonoryx.colors
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberFullSheetState()
     var moving by remember { mutableStateOf(false) }
     var confirmBan by remember { mutableStateOf(false) }
     // The slider works in square-root units like the web menu: 0…3 is 0…900 %.
-    var level by remember(p.sessionId) { mutableFloatStateOf(sqrt(p.volume.coerceIn(0f, 9f))) }
+    val slider = remember(p.sessionId) {
+        SliderState(sqrt(p.volume.coerceIn(0f, 9f)), trackRange = 0f..3f)
+    }
     val canMessage = p.userId != "0" && p.userId != state.userId
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = colors.card) {
@@ -86,16 +89,15 @@ fun ParticipantSheet(controller: WorkspaceController, state: State, p: Participa
             Spacer(Modifier.height(18.dp))
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (level == 0f) SxIcons.SoundOff else SxIcons.Sound, null, Modifier.size(20.dp), tint = colors.muted)
+                    Icon(if (slider.value == 0f) SxIcons.SoundOff else SxIcons.Sound, null, Modifier.size(20.dp), tint = colors.muted)
                     Spacer(Modifier.width(10.dp))
                     Text(stringResource(R.string.people_volume), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Text("${(level * 100).roundToInt()} %", style = MaterialTheme.typography.labelLarge, color = colors.accentBlue)
+                    Text("${(slider.value * 100).roundToInt()} %", style = MaterialTheme.typography.labelLarge, color = colors.accentBlue)
                 }
                 Slider(
-                    value = level,
-                    onValueChange = { level = it },
-                    onValueChangeFinished = { controller.run { controller.voice.setParticipantVolume(p.sessionId, level * level) } },
-                    valueRange = 0f..3f,
+                    state = slider,
+                    onValueChange = { slider.value = it },
+                    onValueChangeFinished = { controller.run { controller.voice.setParticipantVolume(p.sessionId, slider.value * slider.value) } },
                     colors = SliderDefaults.colors(thumbColor = colors.accentBlue, activeTrackColor = colors.accentBlue, inactiveTrackColor = colors.cardStrong),
                 )
             }
@@ -104,11 +106,11 @@ fun ParticipantSheet(controller: WorkspaceController, state: State, p: Participa
             if (canMessage) ActionRow(SxIcons.Chat, stringResource(R.string.people_message), onClick = { onDismiss(); controller.message(p) })
             ActionRow(SxIcons.Voice, stringResource(R.string.people_wake), onClick = { onDismiss(); controller.wake(p) })
             ActionRow(
-                if (level == 0f) SxIcons.Sound else SxIcons.SoundOff,
-                stringResource(if (level == 0f) R.string.people_unmute else R.string.people_mute),
+                if (slider.value == 0f) SxIcons.Sound else SxIcons.SoundOff,
+                stringResource(if (slider.value == 0f) R.string.people_unmute else R.string.people_mute),
                 onClick = {
-                    level = if (level == 0f) 1f else 0f
-                    controller.run { controller.voice.setParticipantVolume(p.sessionId, level * level) }
+                    slider.value = if (slider.value == 0f) 1f else 0f
+                    controller.run { controller.voice.setParticipantVolume(p.sessionId, slider.value * slider.value) }
                 },
             )
             if (state.canMove) ActionRow(SxIcons.Channels, stringResource(R.string.people_move), onClick = { moving = !moving }, trailing = {
@@ -155,7 +157,7 @@ fun StatsSheet(controller: WorkspaceController, onDismiss: () -> Unit) {
     val colors = Sonoryx.colors
     var stats by remember { mutableStateOf(Stats()) }
     LaunchedEffect(Unit) { while (true) { stats = controller.voice.stats(); delay(1000) } }
-    val state = controller.voice.state.value
+    val state by controller.voice.state.collectAsStateWithLifecycle()
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.card) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -192,7 +194,7 @@ private fun StatRow(label: String, value: String) {
 fun SelfSheet(controller: WorkspaceController, state: State, onDismiss: () -> Unit) {
     val colors = Sonoryx.colors
     val self = state.self ?: return onDismiss()
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberFullSheetState(), containerColor = colors.card) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(self.name, 56.dp, speaking = self.audible, dimmed = self.away)

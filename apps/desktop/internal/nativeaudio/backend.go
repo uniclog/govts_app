@@ -5,24 +5,15 @@ import (
 	"errors"
 	"log"
 	"sync"
-	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/audio/aec3"
 	"uniclog.io/sonoryx/internal/audio/localvqe"
 )
 
-const deviceChangeTimeout = 10 * time.Second
-
 type DeviceSelection struct {
 	CaptureID  string
 	PlaybackID string
-}
-
-type deviceChange struct {
-	selection DeviceSelection
-	capture   bool
-	done      chan error
 }
 
 // Controller owns audio device preferences and all desktop preview streams.
@@ -32,8 +23,10 @@ type Controller struct {
 	logger      *log.Logger
 	pipeline    previewPipeline
 	listDevices func() (audio.DeviceList, error)
-	changes     chan deviceChange
 	changeMu    sync.Mutex
+	space       *deviceSession
+	call        *deviceSession
+	callFocus   bool
 	mu          sync.Mutex
 	selection   DeviceSelection
 
@@ -48,7 +41,7 @@ type Controller struct {
 
 func NewController(logger *log.Logger) *Controller {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Controller{ctx: ctx, cancel: cancel, logger: logger, listDevices: ListDevices, changes: make(chan deviceChange)}
+	return &Controller{ctx: ctx, cancel: cancel, logger: logger, listDevices: ListDevices}
 }
 
 // AttachPipeline wires the desktop devices to client DSP before the app starts.
@@ -62,7 +55,12 @@ func (d *Controller) NewSession() audio.Session {
 	return &deviceSession{controller: d, selection: d.DeviceSelection()}
 }
 
+func (d *Controller) NewCallSession() audio.Session {
+	return &deviceSession{controller: d, selection: d.DeviceSelection(), call: true}
+}
+
 type deviceSession struct {
+	call       bool
 	controller *Controller
 	selection  DeviceSelection
 	recorder   *SwitchableRecorder
@@ -95,26 +93,58 @@ func (s *deviceSession) OpenPlayer(config audio.CodecConfig) (audio.DeafenPlayer
 }
 
 func (s *deviceSession) RunDeviceChanges(ctx context.Context) error {
-	current := s.selection
-	// Preferences may have changed while this session was opening its streams.
-	selection := s.controller.DeviceSelection()
-	if selection != current && ctx.Err() == nil {
-		if err := s.applySelection(&current, selection, true, true); err != nil {
-			s.controller.logger.Printf("apply audio device during session startup: %v", err)
+	d := s.controller
+	d.changeMu.Lock()
+	slot := &d.space
+	if s.call {
+		slot = &d.call
+	}
+	*slot = s
+	d.syncActiveSession()
+	d.changeMu.Unlock()
+	<-ctx.Done()
+	d.changeMu.Lock()
+	if *slot == s {
+		*slot = nil
+	}
+	d.changeMu.Unlock()
+	return ctx.Err()
+}
+
+// changeMu serializes registration, focus changes and native switches.
+func (d *Controller) activeSession() *deviceSession {
+	if d.callFocus || d.space == nil {
+		return d.call
+	}
+	return d.space
+}
+
+func (d *Controller) syncActiveSession() {
+	session := d.activeSession()
+	if session == nil {
+		return
+	}
+	// Exclusive capture admits one stream: the inactive session must let go of
+	// the microphone. It opens the device again when the focus returns.
+	for _, other := range []*deviceSession{d.space, d.call} {
+		if other != nil && other != session {
+			other.recorder.releaseExclusive()
 		}
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case request := <-s.controller.changes:
-			if err := ctx.Err(); err != nil {
-				request.done <- err
-				return err
-			}
-			request.done <- s.applySelection(&current, request.selection, request.capture, !request.capture)
+	selection := d.DeviceSelection()
+	if selection != session.selection || !session.recorder.Available() {
+		if err := session.applySelection(&session.selection, selection, true, true); err != nil {
+			d.logger.Printf("apply audio device during handover: %v", err)
+			session.recorder.reportUnavailable()
 		}
 	}
+}
+
+func (d *Controller) SetCallFocus(active bool) {
+	d.changeMu.Lock()
+	defer d.changeMu.Unlock()
+	d.callFocus = active
+	d.syncActiveSession()
 }
 
 func (s *deviceSession) applySelection(current *DeviceSelection, next DeviceSelection, capture, playback bool) error {
@@ -186,13 +216,11 @@ func (d *Controller) setAudioDevice(id string, capture bool) error {
 		}
 	}
 
-	d.mu.Lock()
-	selection := d.selection
+	selection := d.DeviceSelection()
 	changed := (capture && selection.CaptureID != id) || (!capture && selection.PlaybackID != id)
-	active, connected, captureAvailable := d.pipeline.AudioConnectionState()
-	retryCapture := capture && active && connected && !captureAvailable
+	session := d.activeSession()
+	retryCapture := capture && session != nil && !session.recorder.Available()
 	if !changed && !retryCapture {
-		d.mu.Unlock()
 		return nil
 	}
 	if capture {
@@ -201,37 +229,14 @@ func (d *Controller) setAudioDevice(id string, capture bool) error {
 		selection.PlaybackID = id
 	}
 
-	applyInSession := active && connected
-	if !applyInSession {
-		d.selection = selection
+	if session != nil {
+		if err := session.applySelection(&session.selection, selection, capture, !capture); err != nil {
+			return err
+		}
 	}
+	d.mu.Lock()
+	d.selection = selection
 	d.mu.Unlock()
-
-	if applyInSession {
-		request := deviceChange{selection: selection, capture: capture, done: make(chan error, 1)}
-		timer := time.NewTimer(deviceChangeTimeout)
-		defer timer.Stop()
-		select {
-		case d.changes <- request:
-		case <-timer.C:
-			return errors.New("timed out while applying audio device")
-		case <-d.ctx.Done():
-			return context.Canceled
-		}
-		// A native switch that has started cannot be rolled back at a timeout.
-		// Wait for its result before saving the selected device.
-		select {
-		case err := <-request.done:
-			if err != nil {
-				return err
-			}
-		case <-d.ctx.Done():
-			return context.Canceled
-		}
-		d.mu.Lock()
-		d.selection = selection
-		d.mu.Unlock()
-	}
 	if changed {
 		d.pipeline.LogAudioDeviceChange()
 		d.restartPreview(capture)

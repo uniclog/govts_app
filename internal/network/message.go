@@ -70,7 +70,7 @@ type Message struct {
 
 // Known reports whether this version understands the message.
 func (m Message) Known() bool {
-	return m.Type == MessageText || m.Type == MessageReceipt || m.Type == MessageReaction
+	return m.Type == MessageText || m.Type == MessageReceipt || m.Type == MessageReaction || m.Type == MessageCall || m.Type == MessageCallState
 }
 
 func (m Message) check() error {
@@ -84,6 +84,18 @@ func (m Message) check() error {
 		return err
 	}
 	switch m.Type {
+	case MessageCall, MessageCallState:
+		if len(m.Files) != 0 || m.Reaction != nil || len(m.IDs) != 0 || len(m.Text) > 1024 {
+			return invalid("invalid call message")
+		}
+		if m.Type == MessageCallState {
+			_, err := ParseCallUpdate(m.Text)
+			return err
+		}
+		call, err := ParseCall(m.Text)
+		if err != nil || call.ID != m.ID || call.Expires > m.Sent+CallLifetime.Milliseconds() {
+			return invalid("invalid call invitation")
+		}
 	case MessageText:
 		if err := CheckContent(m.Text, m.Files); err != nil {
 			return err

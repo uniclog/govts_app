@@ -24,7 +24,7 @@ func HandleStateSnapshotPacket(conn *udp.ServerPacketConn, hub *Hub, cache *Requ
 	if err != nil {
 		return cacheAndSendSessionError(conn, cache, packet, addr, fmt.Sprintf("invalid snapshot request: %v", err))
 	}
-	snapshot := hub.ClientSnapshot()
+	snapshot := hub.clientSnapshotFor(packet.SessionID)
 	response, err := buildSnapshotResponse(request, snapshot)
 	if err != nil {
 		return cacheAndSendSessionError(conn, cache, packet, addr, fmt.Sprintf("cannot create snapshot page: %v", err))
