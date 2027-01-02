@@ -5,11 +5,18 @@
 // and calls response with the bounded reply. No filesystem, env or sockets.
 package modules
 
-import "uniclog.io/sonoryx/sdk/subscribe"
+import (
+	"time"
+
+	"uniclog.io/sonoryx/sdk/subscribe"
+)
 
 const APIVersion = 2
 const MaxPackageBytes = 8 << 20
 const MaxWASMBytes = 16 << 20
+
+// AdminTimeout allows for release metadata, ZIP download, compilation and validation.
+const AdminTimeout = 2 * time.Minute
 
 type Field struct {
 	Key      string `json:"key"`
@@ -76,10 +83,8 @@ type HTTPResponse struct {
 	NetworkError bool   `json:"networkError"`
 }
 type Result struct {
-	APIVersion        int          `json:"apiVersion"`
-	OK                bool         `json:"ok"`
-	Error             string       `json:"error,omitempty"`
-	RetryAfterSeconds int          `json:"retryAfterSeconds,omitempty"`
-	Permanent         bool         `json:"permanent,omitempty"`
-	Request           *HTTPRequest `json:"request,omitempty"`
+	APIVersion int          `json:"apiVersion"`
+	OK         bool         `json:"ok"`
+	Error      string       `json:"error,omitempty"`
+	Request    *HTTPRequest `json:"request,omitempty"`
 }

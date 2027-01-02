@@ -44,8 +44,8 @@ func TestIndependentTelegramModuleProtocol(t *testing.T) {
 		t.Fatalf("body: %v", body)
 	}
 	result, err = engine.invoke(ctx, code, api.Invocation{Action: "response", Settings: settings, Response: &api.HTTPResponse{Status: 429, Body: `{"ok":false,"error_code":429,"parameters":{"retry_after":25}}`}})
-	if err != nil || result.RetryAfterSeconds != 25 || result.Permanent {
-		t.Fatal("module retry classification failed")
+	if err != nil || result.OK || result.Error != "telegram_rate_limited" {
+		t.Fatal("module rate limit classification failed")
 	}
 	if got := outbound(ctx, api.Manifest{Network: []string{"api.telegram.org"}}, &api.HTTPRequest{Method: "POST", URL: "https://localhost/secret"}); !got.NetworkError {
 		t.Fatal("undeclared destination allowed")
@@ -65,8 +65,8 @@ func TestGitHubRepositoryAndRedirectValidation(t *testing.T) {
 		}
 		return response(200, string(archive)), nil
 	})
-	prepared, err := Prepare(context.Background(), api.Request{Action: "install", URL: "https://github.com/owner/repo"})
-	if err != nil || len(prepared.Package) == 0 {
+	prepared, err := preparePackage(context.Background(), api.Request{Action: "install", URL: "https://github.com/owner/repo"})
+	if err != nil || len(prepared.Code) == 0 {
 		t.Fatal(err)
 	}
 	redirect = true

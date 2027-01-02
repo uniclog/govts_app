@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,18 +31,14 @@ type installed struct {
 	LastSentMS int64        `json:"lastSentMs"`
 }
 type job struct {
-	ID        uint64          `json:"id"`
 	ModuleID  string          `json:"moduleId"`
 	Event     subscribe.Event `json:"event"`
 	CreatedMS int64           `json:"createdMs"`
-	DueMS     int64           `json:"dueMs"`
-	Attempts  int             `json:"attempts"`
 }
 type state struct {
 	Modules []installed      `json:"modules"`
 	Jobs    []job            `json:"jobs"`
 	Recent  map[string]int64 `json:"recent"`
-	NextID  uint64           `json:"nextId"`
 }
 type Manager struct {
 	mu          sync.Mutex
@@ -86,29 +84,9 @@ func loadState(data string) (state, error) {
 	if json.Unmarshal([]byte(data), &s) != nil {
 		return s, errors.New("invalid_modules_state")
 	}
-	// Preserve legacy string settings as opaque values, but never run the old
-	// built-in integration or expose unknown fields as public values.
-	var legacy struct {
-		Modules []struct {
-			Settings map[string]json.RawMessage `json:"settings"`
-		} `json:"modules"`
-	}
-	_ = json.Unmarshal([]byte(data), &legacy)
-	for i := range s.Modules {
-		if s.Modules[i].Manifest.APIVersion != api.APIVersion {
-			s.Modules[i].Settings.Enabled = false
-			s.Modules[i].LastError = "module_package_upgrade_required"
-			if s.Modules[i].Settings.Values == nil {
-				s.Modules[i].Settings.Values = map[string]string{}
-			}
-			if i < len(legacy.Modules) {
-				for key, raw := range legacy.Modules[i].Settings {
-					var value string
-					if json.Unmarshal(raw, &value) == nil {
-						s.Modules[i].Settings.Values[key] = value
-					}
-				}
-			}
+	for _, entry := range s.Modules {
+		if validateManifest(entry.Manifest) != nil {
+			return state{}, errors.New("invalid_modules_state")
 		}
 	}
 	return s, nil
@@ -125,10 +103,13 @@ func (m *Manager) save(ctx context.Context, next state, actor, action, detail st
 	return nil
 }
 func (m *Manager) clone() state {
-	b, _ := json.Marshal(m.state)
-	var next state
-	_ = json.Unmarshal(b, &next)
-	return next
+	// Manifests and settings are immutable after installation. Only the
+	// collections and per-module delivery status change in a transaction.
+	return state{
+		Modules: slices.Clone(m.state.Modules),
+		Jobs:    slices.Clone(m.state.Jobs),
+		Recent:  maps.Clone(m.state.Recent),
+	}
 }
 func (m *Manager) View() api.View {
 	m.mu.Lock()
@@ -153,23 +134,18 @@ func (m *Manager) View() api.View {
 	}
 	return view
 }
-func Prepare(ctx context.Context, request api.Request) (api.Request, error) {
-	if request.Action != "install" && request.Action != "update" {
-		return request, nil
-	}
+func preparePackage(ctx context.Context, request api.Request) (bundle, error) {
 	if (request.URL == "") == (len(request.Package) == 0) {
-		return request, errors.New("choose_github_or_zip")
+		return bundle{}, errors.New("choose_github_or_zip")
 	}
 	if request.URL != "" {
 		data, err := downloadPackage(ctx, request.URL)
 		if err != nil {
-			return request, err
+			return bundle{}, err
 		}
-		request.Package = data
-		request.URL = ""
+		return readPackage(data)
 	}
-	_, err := readPackage(request.Package)
-	return request, err
+	return readPackage(request.Package)
 }
 func settingsFor(manifest api.Manifest, input api.Settings, previous api.Settings) (api.Settings, error) {
 	if input.CooldownSeconds < 0 || input.CooldownSeconds > 3600 {
@@ -219,6 +195,17 @@ func moduleError(result api.Result) error {
 	return errors.New(result.Error)
 }
 func (m *Manager) Apply(ctx context.Context, actor string, request api.Request, authorize ...func() (func(), error)) error {
+	var b bundle
+	if request.Action == "install" || request.Action == "update" {
+		var err error
+		b, err = preparePackage(ctx, request)
+		if err != nil {
+			return err
+		}
+		if request.Action == "install" {
+			request.ID = b.Manifest.ID
+		}
+	}
 	m.operations.Lock()
 	defer m.operations.Unlock()
 	m.mu.Lock()
@@ -236,21 +223,10 @@ func (m *Manager) Apply(ctx context.Context, actor string, request api.Request, 
 	created := false
 	switch request.Action {
 	case "install", "update":
-		b, err := readPackage(request.Package)
-		if err != nil {
-			return err
-		}
 		if request.Action == "install" {
 			if count >= 16 {
 				return errors.New("modules_limit")
 			}
-			m.mu.Lock()
-			for _, entry := range m.state.Modules {
-				if entry.Manifest.ID == b.Manifest.ID {
-					exists = true
-				}
-			}
-			m.mu.Unlock()
 			if exists {
 				return errors.New("module_already_installed")
 			}
@@ -288,7 +264,7 @@ func (m *Manager) Apply(ctx context.Context, actor string, request api.Request, 
 				input.Enabled = false
 			}
 		}
-		settings, err := settingsFor(b.Manifest, input, old.Settings)
+		settings, err := settingsFor(b.Manifest, input, api.Settings{})
 		if err != nil {
 			return err
 		}
@@ -303,13 +279,9 @@ func (m *Manager) Apply(ctx context.Context, actor string, request api.Request, 
 		}
 		candidate.Settings = settings
 		candidate.LastSentMS = old.LastSentMS
-		request.ID = b.Manifest.ID
 	case "save":
 		if !exists {
 			return errors.New("module_not_found")
-		}
-		if old.Manifest.APIVersion != api.APIVersion {
-			return errors.New("module_package_upgrade_required")
 		}
 		if request.Settings == nil {
 			return errors.New("module_settings_required")
@@ -396,30 +368,30 @@ func withoutJobs(jobs []job, id string) []job {
 	}
 	return out
 }
-func (m *Manager) run(ctx context.Context, entry installed, action string, event *subscribe.Event) (time.Duration, error, bool) {
-	code, err := m.code(entry)
-	if err != nil {
-		return 0, err, true
-	}
+func (m *Manager) run(ctx context.Context, code []byte, entry installed, action string, event *subscribe.Event) error {
 	input := api.Invocation{Action: action, Settings: entry.Settings.Values, Event: event}
 	result, err := m.engine.invoke(ctx, code, input)
 	if err != nil {
-		return 0, err, false
+		return err
+	}
+	if !result.OK {
+		return moduleError(result)
+	}
+	if result.Request == nil {
+		return nil
+	}
+	response := m.http(ctx, entry.Manifest, result.Request)
+	result, err = m.engine.invoke(ctx, code, api.Invocation{Action: "response", Settings: entry.Settings.Values, Response: &response})
+	if err != nil {
+		return err
 	}
 	if result.Request != nil {
-		response := m.http(ctx, entry.Manifest, result.Request)
-		result, err = m.engine.invoke(ctx, code, api.Invocation{Action: "response", Settings: entry.Settings.Values, Response: &response})
-		if err != nil {
-			return 0, err, false
-		}
-		if result.Request != nil {
-			return 0, errors.New("invalid_module_response"), true
-		}
+		return errors.New("invalid_module_response")
 	}
-	if result.OK {
-		return 0, nil, false
+	if !result.OK {
+		return moduleError(result)
 	}
-	return time.Duration(max(0, min(result.RetryAfterSeconds, 3600))) * time.Second, moduleError(result), result.Permanent
+	return nil
 }
 func (m *Manager) Test(ctx context.Context, actor, id string, authorize ...func() (func(), error)) error {
 	m.operations.Lock()
@@ -460,23 +432,11 @@ func (m *Manager) Test(ctx context.Context, actor, id string, authorize ...func(
 		return errors.New("module_rate_limited")
 	}
 	m.nextSend = time.Now().Add(1100 * time.Millisecond)
-	retry, sendErr, _ := m.run(ctx, entry, "test", nil)
-	if retry > 0 {
-		m.nextSend = time.Now().Add(retry)
-	}
+	sendErr := m.run(ctx, code, entry, "test", nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := m.clone()
-	for i := range next.Modules {
-		if next.Modules[i].Manifest.ID == id {
-			next.Modules[i].LastError = ""
-			if sendErr != nil {
-				next.Modules[i].LastError = sendErr.Error()
-			} else {
-				next.Modules[i].LastSentMS = time.Now().UnixMilli()
-			}
-		}
-	}
+	recordDelivery(&next, id, sendErr)
 	if err = m.save(ctx, next, actor, "module-test", id); err != nil {
 		return err
 	}
@@ -536,60 +496,83 @@ func (m *Manager) Start(ctx context.Context, source subscribe.Source) (func(), e
 	})
 	return func() { cancel(); wg.Wait() }, nil
 }
+func eventEntity(event subscribe.Event) string {
+	switch event.Kind {
+	case subscribe.ParticipantJoined:
+		if event.Participant.UserID != 0 {
+			return strconv.FormatInt(event.Participant.UserID, 10)
+		}
+		return strconv.FormatUint(event.Participant.SessionID, 10)
+	case subscribe.ScreenStreamStarted, subscribe.ScreenStreamStopped:
+		return strconv.FormatUint(event.ScreenStream.ID, 10)
+	case subscribe.ChannelUpdated:
+		return strconv.FormatUint(event.Channel.ID, 10)
+	case subscribe.ChannelDeleted:
+		return strconv.FormatUint(event.ChannelID, 10)
+	default:
+		return strconv.FormatUint(event.SessionID, 10)
+	}
+}
+
 func (m *Manager) enqueue(ctx context.Context, event subscribe.Event) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	next := m.clone()
 	now := time.Now().UnixMilli()
-	changed := false
-	if next.Recent == nil {
-		next.Recent = map[string]int64{}
-	}
-	for key, at := range next.Recent {
-		if now-at > 3600000 {
-			delete(next.Recent, key)
-		}
-	}
-	for i, entry := range next.Modules {
-		if !entry.Settings.Enabled {
+	var next state
+	var entity string
+	for i, entry := range m.state.Modules {
+		if !entry.Settings.Enabled || !slices.Contains(entry.Manifest.Events, event.Kind) {
 			continue
 		}
-		matches := false
-		for _, kind := range entry.Manifest.Events {
-			if event.Kind == kind {
-				matches = true
-			}
-		}
-		if !matches {
-			continue
-		}
-		entity := strconv.FormatUint(event.SessionID, 10)
-		if event.Participant.UserID != 0 {
-			entity = strconv.FormatInt(event.Participant.UserID, 10)
-		} else if event.Participant.SessionID != 0 {
-			entity = strconv.FormatUint(event.Participant.SessionID, 10)
+		if entity == "" {
+			entity = eventEntity(event)
 		}
 		key := entry.Manifest.ID + ":" + string(event.Kind) + ":" + entity
-		if at, ok := next.Recent[key]; ok && now-at < int64(entry.Settings.CooldownSeconds)*1000 {
+		if at, ok := m.state.Recent[key]; ok && now-at < int64(entry.Settings.CooldownSeconds)*1000 {
 			continue
+		}
+		if next.Modules == nil {
+			next = m.clone()
+			if next.Recent == nil {
+				next.Recent = map[string]int64{}
+			}
+			for key, at := range next.Recent {
+				if now-at > 3600000 {
+					delete(next.Recent, key)
+				}
+			}
 		}
 		_, known := next.Recent[key]
 		if len(next.Jobs) >= 512 || (!known && len(next.Recent) >= 10000) {
 			next.Modules[i].LastError = "module_queue_full"
-			changed = true
 			continue
 		}
-		next.NextID++
-		next.Jobs = append(next.Jobs, job{ID: next.NextID, ModuleID: entry.Manifest.ID, Event: event, CreatedMS: now, DueMS: now})
+		next.Jobs = append(next.Jobs, job{ModuleID: entry.Manifest.ID, Event: event, CreatedMS: now})
 		next.Recent[key] = now
-		changed = true
 	}
-	if changed {
+	if next.Modules != nil {
 		if err := m.save(ctx, next, "", "", ""); err != nil {
 			m.sourceError = err.Error()
 		}
 	}
 }
+
+func recordDelivery(next *state, id string, err error) {
+	for i := range next.Modules {
+		entry := &next.Modules[i]
+		if entry.Manifest.ID != id {
+			continue
+		}
+		if err != nil {
+			entry.LastError = err.Error()
+		} else {
+			entry.LastError = ""
+			entry.LastSentMS = time.Now().UnixMilli()
+		}
+		return
+	}
+}
+
 func (m *Manager) deliver(ctx context.Context, now time.Time) {
 	m.operations.Lock()
 	defer m.operations.Unlock()
@@ -597,77 +580,45 @@ func (m *Manager) deliver(ctx context.Context, now time.Time) {
 		return
 	}
 	m.mu.Lock()
-	var selected job
-	var entry installed
-	for _, j := range m.state.Jobs {
-		if j.DueMS <= now.UnixMilli() {
-			selected = j
-			break
-		}
-	}
-	if selected.ID == 0 {
+	if len(m.state.Jobs) == 0 {
 		m.mu.Unlock()
 		return
 	}
+	selected := m.state.Jobs[0]
+	var entry installed
 	for _, item := range m.state.Modules {
 		if item.Manifest.ID == selected.ModuleID {
 			entry = item
+			break
 		}
 	}
-	m.mu.Unlock()
-	var retry time.Duration
-	var sendErr error
-	permanent := false
-	if !entry.Settings.Enabled || now.UnixMilli()-selected.CreatedMS > 3600000 {
-		sendErr = errors.New("module_notification_expired")
-		permanent = true
-	} else {
-		m.nextSend = now.Add(1100 * time.Millisecond)
-		retry, sendErr, permanent = m.run(ctx, entry, "deliver", &selected.Event)
-	}
-	if ctx.Err() != nil {
+	// Commit removal before invoking the guest so a restart cannot replay
+	// an attempted delivery, even if persisting its final status fails.
+	next := m.state
+	next.Jobs = next.Jobs[1:]
+	if err := m.save(ctx, next, "", "", ""); err != nil {
+		m.sourceError = err.Error()
+		m.mu.Unlock()
 		return
 	}
-	completed := time.Now()
-	if completed.Before(now) {
-		completed = now
-	}
-	if retry > 0 {
-		m.nextSend = completed.Add(retry)
+	m.mu.Unlock()
+
+	var sendErr error
+	if !entry.Settings.Enabled || now.UnixMilli()-selected.CreatedMS > 3600000 {
+		sendErr = errors.New("module_notification_expired")
+	} else {
+		m.nextSend = now.Add(1100 * time.Millisecond)
+		code, err := m.code(entry)
+		sendErr = err
+		if err == nil {
+			sendErr = m.run(ctx, code, entry, "deliver", &selected.Event)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	next := m.clone()
-	for i := range next.Modules {
-		if next.Modules[i].Manifest.ID == selected.ModuleID {
-			if sendErr != nil {
-				next.Modules[i].LastError = sendErr.Error()
-			} else {
-				next.Modules[i].LastError = ""
-				next.Modules[i].LastSentMS = completed.UnixMilli()
-			}
-		}
-	}
-	for i, j := range next.Jobs {
-		if j.ID != selected.ID {
-			continue
-		}
-		if sendErr == nil || permanent || j.Attempts >= 7 {
-			next.Jobs = append(next.Jobs[:i], next.Jobs[i+1:]...)
-		} else {
-			if retry <= 0 {
-				retry = time.Duration(1<<min(j.Attempts+1, 8)) * time.Second
-			}
-			next.Jobs[i].Attempts++
-			next.Jobs[i].DueMS = completed.Add(retry).UnixMilli()
-			for k := range next.Jobs {
-				if next.Jobs[k].ModuleID == selected.ModuleID && next.Jobs[k].DueMS < next.Jobs[i].DueMS {
-					next.Jobs[k].DueMS = next.Jobs[i].DueMS
-				}
-			}
-		}
-		break
-	}
+	next = m.state
+	next.Modules = slices.Clone(next.Modules)
+	recordDelivery(&next, selected.ModuleID, sendErr)
 	if err := m.save(ctx, next, "", "", ""); err != nil {
 		m.sourceError = err.Error()
 	}

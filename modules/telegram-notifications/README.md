@@ -5,7 +5,7 @@ copy it into its own repository without changing imports or adding the server
 source. It uses only Go's standard library and Sonoryx module JSON ABI v2.
 
 The module handles Telegram settings validation, message formatting, request
-construction and Telegram response/retry classification. The server supplies
+construction and Telegram response classification. The server supplies
 events and executes the module in a WASI sandbox; it brokers permitted HTTPS
 requests and persists pending deliveries. The server has no Telegram adapter.
 
@@ -19,7 +19,7 @@ powershell -NoProfile -File build.ps1
 ```
 
 The build produces `dist/module.wasm` and
-`dist/telegram-notifications-2.0.0.zip`. The ZIP contains exactly `manifest.json`
+`dist/telegram-notifications-2.0.1.zip`. The ZIP contains exactly `manifest.json`
 and `module.wasm`; no native executable is built. Publish the ZIP as a GitHub
 Release asset, not the automatically generated source archive.
 
@@ -31,7 +31,7 @@ channel, enter its token and channel ID, save settings, test, and enable.
 
 The module requests only `participant.joined` and HTTPS access to
 `api.telegram.org`. Messages are plain text. Placeholders are `{user}`, `{server}`
-and `{time}` (UTC). Reconnect suppression and delivery queues belong to the host.
+and `{time}` (UTC). The host queues each event for one delivery attempt.
 
 For a new release, change the code and manifest version, rebuild this repository
 and choose **Update module** on the server. No server rebuild or restart is
@@ -56,7 +56,7 @@ or `response` (`status`, `body`, `networkError`). Supported actions:
 - `response`: classify the host's HTTP response.
 
 Output: `apiVersion: 2`, `ok`, optional `error` (machine code),
-`retryAfterSeconds`, `permanent`, or `request` (`method`, `url`, `headers`, `body`).
+or `request` (`method`, `url`, `headers`, `body`).
 Only deliver/test may request HTTP. The host checks the destination against the
 manifest and invokes response after the request. Error descriptions must never
 contain tokens. Labels, fields and error messages in the manifest update with

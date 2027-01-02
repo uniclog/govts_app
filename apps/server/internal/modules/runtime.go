@@ -71,11 +71,17 @@ func (e *engine) invoke(ctx context.Context, code []byte, input api.Invocation) 
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 0) {
 		return api.Result{}, errors.New("module_execution_failed")
 	}
-	var result api.Result
+	// Older v2 packages may include delivery hints. Accept them without
+	// scheduling another attempt or delaying unrelated modules.
+	var result struct {
+		api.Result
+		RetryAfterSeconds json.RawMessage `json:"retryAfterSeconds"`
+		Permanent         json.RawMessage `json:"permanent"`
+	}
 	d := json.NewDecoder(&output)
 	d.DisallowUnknownFields()
 	if d.Decode(&result) != nil || d.Decode(new(any)) != io.EOF || result.APIVersion != api.APIVersion {
-		return result, errors.New("invalid_module_response")
+		return api.Result{}, errors.New("invalid_module_response")
 	}
 	if result.Error != "" && !resultCode.MatchString(result.Error) {
 		return api.Result{}, errors.New("invalid_module_response")
@@ -86,7 +92,7 @@ func (e *engine) invoke(ctx context.Context, code []byte, input api.Invocation) 
 			result.Error = "module_failed"
 		}
 	}
-	return result, nil
+	return result.Result, nil
 }
 
 // outbound performs the module's requested HTTP call, without exposing raw URL

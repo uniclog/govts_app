@@ -3,6 +3,8 @@ package webapi
 import (
 	"net/http"
 	"strconv"
+	"time"
+
 	"uniclog.io/sonoryx/sdk/admin"
 	"uniclog.io/sonoryx/sdk/modules"
 )
@@ -22,6 +24,9 @@ func (h *handler) modules(w http.ResponseWriter, r *http.Request) {
 	}
 	var input *modules.Request
 	if r.Method == "POST" {
+		controller := http.NewResponseController(w)
+		_ = controller.SetReadDeadline(time.Now().Add(modules.AdminTimeout))
+		_ = controller.SetWriteDeadline(time.Now().Add(modules.AdminTimeout + 5*time.Second))
 		var body modules.Request
 		if !readJSON(w, r, (modules.MaxPackageBytes*4/3)+(16<<10), &body) {
 			return

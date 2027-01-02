@@ -2,7 +2,7 @@
   "apiVersion": 2,
   "id": "telegram-notifications",
   "name": "Telegram Notifications",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "runtime": "wasi-command-v1",
   "entrypoint": "module.wasm",
   "events": [
@@ -35,7 +35,7 @@
   "errors": {
     "telegram_unavailable": "Telegram is temporarily unavailable.",
     "telegram_error_401": "The Telegram bot token was rejected.",
-    "telegram_rate_limited": "Telegram limited delivery. The host will retry later.",
+    "telegram_rate_limited": "Telegram limited delivery. The message was skipped.",
     "telegram_error_400": "Check the channel and bot configuration.",
     "invalid_telegram_chat": "Check the channel ID and bot posting permissions.",
     "telegram_error_403": "The bot cannot post to this channel.",

@@ -35,11 +35,11 @@ func TestSettingsAndResponse(t *testing.T) {
 	}
 	var input invocation
 	_ = json.Unmarshal([]byte(`{"apiVersion":2,"action":"response","response":{"status":429,"body":"{\"ok\":false,\"error_code\":429,\"parameters\":{\"retry_after\":25}}"}}`), &input)
-	if result := handle(input); result.OK || result.Permanent || result.RetryAfterSeconds != 25 {
-		t.Fatalf("retry: %+v", result)
+	if result := handle(input); result.OK || result.Error != "telegram_rate_limited" {
+		t.Fatalf("rate limit: %+v", result)
 	}
 	_ = json.Unmarshal([]byte(`{"apiVersion":2,"action":"response","response":{"status":403,"body":"{\"ok\":false,\"error_code\":403,\"description\":\"secret\"}"}}`), &input)
-	if result := handle(input); !result.Permanent || strings.Contains(result.Error, "secret") {
+	if result := handle(input); result.OK || result.Error != "telegram_error_403" || strings.Contains(result.Error, "secret") {
 		t.Fatal("permanent failure handling")
 	}
 	if handle(invocation{APIVersion: 1, Action: "probe"}).OK {

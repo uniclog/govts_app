@@ -102,12 +102,12 @@ func TestPackageValidation(t *testing.T) {
 		}
 	}
 	for _, address := range []string{"http://github.com/o/r", "https://localhost/a.zip", "https://github.com.evil.example/a.zip", "https://github.com/o/r/archive/main.zip", "https://user@github.com/o/r", "https://github.com:443/o/r"} {
-		if _, err := Prepare(context.Background(), api.Request{Action: "install", URL: address}); err == nil {
+		if _, err := preparePackage(context.Background(), api.Request{Action: "install", URL: address}); err == nil {
 			t.Fatalf("accepted %s", address)
 		}
 	}
 }
-func TestQueueRetryRestartRedactionAndCooldown(t *testing.T) {
+func TestQueueSingleAttemptRestartRedactionAndCooldown(t *testing.T) {
 	ctx := context.Background()
 	m, store := configured(t)
 	m.enqueue(ctx, join(42))
@@ -135,13 +135,17 @@ func TestQueueRetryRestartRedactionAndCooldown(t *testing.T) {
 	}
 	now := time.Now()
 	m.deliver(ctx, now)
-	m.deliver(ctx, now.Add(time.Second))
-	if calls != 1 || m.View().Modules[0].Pending != 1 {
-		t.Fatal("retry delay ignored")
+	if v := m.View().Modules[0]; calls != 1 || v.Pending != 0 || v.LastError != "telegram_rate_limited" {
+		t.Fatal("failed delivery was not final")
 	}
-	m.deliver(ctx, now.Add(30*time.Second))
+	m.enqueue(ctx, join(43))
+	m.deliver(ctx, now.Add(2*time.Second))
 	if calls != 2 || m.View().Modules[0].Pending != 0 {
-		t.Fatal("delivery did not complete")
+		t.Fatal("rate limit delayed a different event")
+	}
+	restored := newManager(t, store, m.directory)
+	if restored.View().Modules[0].Pending != 0 {
+		t.Fatal("restart restored an attempted event")
 	}
 }
 func TestUpdatePreservesSettingsAndFailedUpdateRetainsActiveVersion(t *testing.T) {
@@ -151,7 +155,7 @@ func TestUpdatePreservesSettingsAndFailedUpdateRetainsActiveVersion(t *testing.T
 	manifest, code := fixture.Files(t)
 	var metadata api.Manifest
 	_ = json.Unmarshal(manifest, &metadata)
-	metadata.Version = "2.0.1"
+	metadata.Version = "2.0.2"
 	manifest, _ = json.Marshal(metadata)
 	// This unrelated implementation changes delivery behavior while the host
 	// executable and configuration stay unchanged.
@@ -168,7 +172,7 @@ func main(){
 		t.Fatal(err)
 	}
 	current := m.state.Modules[0]
-	if current.Manifest.Version != "2.0.1" || current.CodeHash == old.CodeHash || !current.Settings.Enabled || current.Settings.Values["token"] != old.Settings.Values["token"] {
+	if current.Manifest.Version != "2.0.2" || current.CodeHash == old.CodeHash || !current.Settings.Enabled || current.Settings.Values["token"] != old.Settings.Values["token"] {
 		t.Fatal("update lost settings or did not replace code")
 	}
 	updatedCalls := 0
@@ -184,7 +188,7 @@ func main(){
 	if m.View().Modules[0].Pending != 0 || updatedCalls != 1 {
 		t.Fatal("updated WASM did not run")
 	}
-	metadata.Version = "2.0.2"
+	metadata.Version = "2.0.3"
 	manifest, _ = json.Marshal(metadata)
 	broken := packageBytes(t, map[string][]byte{"manifest.json": manifest, "module.wasm": {0, 97, 115, 109, 1, 0, 0, 0}})
 	if err := m.Apply(ctx, "owner", api.Request{Action: "update", ID: old.Manifest.ID, Package: broken}); err == nil {
@@ -242,12 +246,52 @@ func TestSettingsQueueAndBus(t *testing.T) {
 		t.Fatal("save cleared secret or retained stale deliveries")
 	}
 }
-func TestLegacyStateRequiresExecutableUpgrade(t *testing.T) {
-	s := &memoryStore{data: `{"modules":[{"manifest":{"apiVersion":1,"id":"telegram-notifications","name":"Telegram","version":"1.0.0"},"settings":{"enabled":true,"token":"private-token","chatId":"@channel","template":"{user}"}}]}`}
-	m := newManager(t, s, t.TempDir())
-	v := m.View().Modules[0]
-	encoded, _ := json.Marshal(v)
-	if v.Enabled || v.LastError != "module_package_upgrade_required" || strings.Contains(string(encoded), "private-token") {
-		t.Fatal("legacy adapter enabled or secret exposed")
+func TestCooldownPerStreamAndChannel(t *testing.T) {
+	m := &Manager{store: &memoryStore{}}
+	m.state.Modules = []installed{{
+		Manifest: api.Manifest{ID: "test", Events: []subscribe.Kind{
+			subscribe.ScreenStreamStarted, subscribe.ScreenStreamStopped,
+			subscribe.ChannelUpdated, subscribe.ChannelDeleted,
+		}},
+		Settings: api.Settings{Enabled: true, CooldownSeconds: 60},
+	}}
+	for _, id := range []uint64{1, 2} {
+		for _, event := range []subscribe.Event{
+			{Kind: subscribe.ScreenStreamStarted, ScreenStream: subscribe.ScreenStream{ID: id, OwnerSessionID: id}},
+			{Kind: subscribe.ScreenStreamStopped, ScreenStream: subscribe.ScreenStream{ID: id}},
+			{Kind: subscribe.ChannelUpdated, Channel: subscribe.Channel{ID: id}},
+			{Kind: subscribe.ChannelDeleted, ChannelID: id},
+		} {
+			m.enqueue(context.Background(), event)
+			m.enqueue(context.Background(), event)
+		}
+	}
+	if got := m.View().Modules[0].Pending; got != 8 {
+		t.Fatalf("queued %d events, want 8", got)
+	}
+}
+
+func TestUpdateNeverPublishesSavedSecret(t *testing.T) {
+	m, _ := configured(t)
+	old := m.state.Modules[0]
+	manifest, code := fixture.Files(t)
+	var updated api.Manifest
+	if err := json.Unmarshal(manifest, &updated); err != nil {
+		t.Fatal(err)
+	}
+	updated.Version = "2.0.2"
+	updated.Events = []subscribe.Kind{subscribe.ParticipantLeft}
+	for i, field := range updated.Fields {
+		if field.Key == "token" {
+			updated.Fields[i].Kind = "text"
+		}
+	}
+	manifest, _ = json.Marshal(updated)
+	archive := packageBytes(t, map[string][]byte{"manifest.json": manifest, "module.wasm": code})
+	if err := m.Apply(context.Background(), "owner", api.Request{Action: "update", ID: old.Manifest.ID, Package: archive}); err != nil {
+		t.Fatal(err)
+	}
+	if item := m.View().Modules[0]; item.Enabled || item.Values["token"] != "" {
+		t.Fatal("update exposed a saved secret or enabled changed permissions")
 	}
 }

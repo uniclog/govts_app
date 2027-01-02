@@ -19,7 +19,7 @@ func artifact(entry installed) string {
 }
 func (m *Manager) code(entry installed) ([]byte, error) {
 	if validateManifest(entry.Manifest) != nil || len(entry.Digest) != 64 || len(entry.CodeHash) != 64 {
-		return nil, errors.New("module_package_upgrade_required")
+		return nil, errors.New("module_artifact_invalid")
 	}
 	if _, err := hex.DecodeString(entry.Digest); err != nil {
 		return nil, errors.New("module_artifact_invalid")

@@ -246,6 +246,13 @@ func (c *Client) fileRequestOnce(ctx context.Context, session Session, method, p
 			request.Header.Set(k, v)
 		}
 	}
+	if path == "/files/v1/admin/modules" && method == http.MethodPost {
+		// Keep the shared file transport's short timeout for ordinary transfers.
+		transport := client.Transport.(*http.Transport).Clone()
+		transport.ResponseHeaderTimeout = modules.AdminTimeout
+		client.Transport = transport
+		defer transport.CloseIdleConnections()
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		cleanup()
@@ -409,6 +416,8 @@ func (c *Client) FileAdmin(ctx context.Context, expected, method, cursor string,
 }
 
 func (c *Client) Modules(ctx context.Context, expected string, input *modules.Request) (modules.View, error) {
+	ctx, cancel := context.WithTimeout(ctx, modules.AdminTimeout)
+	defer cancel()
 	method := "GET"
 	var body any
 	if input != nil {

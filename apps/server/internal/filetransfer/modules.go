@@ -46,11 +46,6 @@ func (s *Server) moduleAdmin(w http.ResponseWriter, r *http.Request, actor voice
 		s.reject(w, 400, "invalid_module_request")
 		return
 	}
-	prepared, err := modules.Prepare(r.Context(), request)
-	if err != nil {
-		s.reject(w, 400, err.Error())
-		return
-	}
 	// Slow downloads/readers do not hold the policy gate. Recheck at commit.
 	authorize := func() (func(), error) {
 		s.policyGate.Lock()
@@ -61,10 +56,11 @@ func (s *Server) moduleAdmin(w http.ResponseWriter, r *http.Request, actor voice
 		return s.policyGate.Unlock, nil
 	}
 	actorName := strconv.FormatInt(actor.UserID, 10)
-	if prepared.Action == "test" {
-		err = s.modules.Test(r.Context(), actorName, prepared.ID, authorize)
+	var err error
+	if request.Action == "test" {
+		err = s.modules.Test(r.Context(), actorName, request.ID, authorize)
 	} else {
-		err = s.modules.Apply(r.Context(), actorName, prepared, authorize)
+		err = s.modules.Apply(r.Context(), actorName, request, authorize)
 	}
 	if err != nil {
 		status := http.StatusBadRequest
