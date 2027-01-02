@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { defaultWorkspaceWidths, workspaceWidths, type WorkspaceSide, type WorkspaceWidths } from "../../../../shared-ui/workspace-widths";
+import { defaultWorkspaceWidths, workspaceWidths, type WorkspaceSide, type WorkspaceWidths } from "../../../shared-ui/workspace-widths";
 
 const storageKey = "sonoryx.web.workspace-widths";
 const panels = {

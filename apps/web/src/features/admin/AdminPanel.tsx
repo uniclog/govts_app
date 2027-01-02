@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { messageFor, post } from "../../api/http";
+import { messageFor, post, request } from "../../api/http";
+import {ModulesPanel} from "../../../../desktop/frontend/src/features/admin/ModulesPanel";
+import type {ModuleRequest, ModulesView} from "../../../../desktop/frontend/src/features/admin/moduleTypes";
 import type { Channel, Snapshot } from "../../api/types";
 import { Icon } from "../../components/Icon";
 import { Select } from "../../components/Select";
@@ -10,7 +12,7 @@ import { AccountFileRights, FileAdmin } from "./FileAdmin";
 // over the gateway's /api/admin. The server checks every rule again; these
 // mirror it only to disable controls it would refuse.
 
-type Section = "serverPassword" | "accounts" | "channels" | "audit" | "files";
+type Section = "serverPassword" | "accounts" | "channels" | "audit" | "files" | "modules";
 interface Account { id: string; name: string; fingerprint: string; joinLevel: number; permissions: number; owner: boolean; online: boolean; banned: boolean; reason: string }
 interface AuditEvent { id: string; at: number; actor: string; action: string; targetUserId: string; detail: string }
 interface Page { next: string; accounts?: Account[]; audit?: AuditEvent[] }
@@ -63,6 +65,11 @@ function useStatus() {
 export function AdminPanel({ view }: { view: Snapshot }) {
   const { m } = useLocale();
   const [section, setSection] = useState<Section>("accounts");
+  const moduleCall = useCallback((input?: ModuleRequest) => request<ModulesView>("/api/admin/modules", {
+    method: input ? "POST" : "GET",
+    headers: {"Content-Type": "application/json", "X-Sonoryx-Voice-Session": view.sessionId},
+    body: input ? JSON.stringify(input) : undefined,
+  }), [view.sessionId]);
   const title = section === "files" ? m.files.admin : m.admin[section];
   const nav = (id: Section, icon: "lock" | "users" | "channels" | "shield" | "file", label: string) =>
     <button type="button" aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}><Icon name={icon} />{label}</button>;
@@ -70,6 +77,7 @@ export function AdminPanel({ view }: { view: Snapshot }) {
     <div className="settings-layout">
       <nav className="settings-nav" aria-label={m.admin.sections}>
         <h2>{m.admin.title}</h2>
+        {view.isOwner && nav("modules", "channels", m.admin.modules)}
         {view.isOwner && nav("serverPassword", "lock", m.admin.serverPassword)}
         {nav("accounts", "users", m.admin.accounts)}
         {nav("channels", "channels", m.admin.channels)}
@@ -79,6 +87,7 @@ export function AdminPanel({ view }: { view: Snapshot }) {
       <div className="settings-panel">
         <div className="settings-heading"><h2>{title}</h2><p>{view.serverName || m.connection.server}</p></div>
         <div className="settings-content">
+          {section === "modules" && view.isOwner && <ModulesPanel key={view.sessionId} call={moduleCall}/>}
           {section === "serverPassword" && view.isOwner && <ServerPasswordSection />}
           {section === "accounts" && <AccountsSection view={view} />}
           {section === "channels" && <ChannelsSection view={view} />}

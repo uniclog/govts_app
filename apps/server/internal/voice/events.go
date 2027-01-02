@@ -8,6 +8,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk/subscribe"
 )
 
 const EventOutboxCapacity = 256
@@ -16,6 +17,7 @@ const EventOutboxCapacity = 256
 func (h *Hub) emitLocked(e domain.StateEvent) {
 	e.Revision = h.revision
 	h.invalidateVoiceStatesLocked(e)
+	h.publishModuleEventLocked(e)
 	if len(h.outbox) < EventOutboxCapacity {
 		h.outbox = append(h.outbox, e)
 	}
@@ -23,6 +25,53 @@ func (h *Hub) emitLocked(e domain.StateEvent) {
 	case h.eventReady <- struct{}{}:
 	default:
 	}
+}
+
+// Events exposes only subscription access to trusted in-process consumers.
+// The module host must enforce permissions before exposing this source.
+func (h *Hub) Events() subscribe.Source { return &h.events }
+
+// CloseEvents releases subscriptions at server shutdown.
+func (h *Hub) CloseEvents() { h.events.Close() }
+
+// Publish before the lossy UDP outbox, under h.mu to retain revision order.
+// The bus only performs bounded channel sends, never consumer callbacks.
+func (h *Hub) publishModuleEventLocked(e domain.StateEvent) {
+	var kind subscribe.Kind
+	switch e.Kind {
+	case domain.ParticipantJoined:
+		kind = subscribe.ParticipantJoined
+	case domain.ParticipantLeft:
+		kind = subscribe.ParticipantLeft
+	case domain.ParticipantMoved:
+		kind = subscribe.ParticipantMoved
+	case domain.ParticipantAudio:
+		kind = subscribe.ParticipantAudio
+	case domain.ParticipantPresence:
+		kind = subscribe.ParticipantPresence
+	case domain.ScreenStreamStarted:
+		kind = subscribe.ScreenStreamStarted
+	case domain.ScreenStreamStopped:
+		kind = subscribe.ScreenStreamStopped
+	case domain.ChannelUpdated:
+		kind = subscribe.ChannelUpdated
+	case domain.ChannelDeleted:
+		kind = subscribe.ChannelDeleted
+	default:
+		return
+	}
+	p, c, a, stream := e.Participant, e.Channel, e.Channel.Audio, e.ScreenStream
+	h.events.Publish(subscribe.Event{
+		Kind: kind, Revision: uint64(e.Revision), At: time.Now().UTC(), ServerName: h.serverInfo.Name,
+		Participant: subscribe.Participant{SessionID: p.SessionID, UserID: p.UserID, DisplayName: p.DisplayName,
+			ChannelID: uint64(p.ChannelID), Muted: p.Muted, Deafened: p.Deafened, Away: p.Away},
+		SessionID: e.SessionID, ChannelID: uint64(e.ChannelID), Muted: e.Muted, Deafened: e.Deafened, Away: e.Away,
+		ScreenStream: subscribe.ScreenStream{ID: uint64(stream.ID), OwnerSessionID: stream.OwnerSessionID, ChannelID: uint64(stream.ChannelID)},
+		Channel: subscribe.Channel{ID: uint64(c.ID), ParentID: uint64(c.ParentID), Name: c.Name, Topic: c.Topic,
+			Description: c.Description, Position: c.Position, MaxUsers: c.MaxUsers, MinJoinLevel: c.MinJoinLevel, Type: uint8(c.Type),
+			Audio: subscribe.AudioProfile{Codec: uint8(a.Codec), SampleRate: a.SampleRate, Channels: a.Channels,
+				FrameDurationMS: a.FrameDurationMS, Bitrate: a.Bitrate, Application: uint8(a.Application)}},
+	})
 }
 
 func (h *Hub) takeEvents() []domain.StateEvent {

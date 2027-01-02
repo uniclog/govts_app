@@ -1,8 +1,8 @@
 import {desktopAPI} from "./api";
 import {errorCode} from "./locales";
-import {fontFamilies, fontStack, type FontFamily} from "../../../../shared-ui/font-options";
+import {fontFamilies, fontStack, type FontFamily} from "../../../shared-ui/font-options";
 
-export {fontFamilies, fontStack, type FontFamily} from "../../../../shared-ui/font-options";
+export {fontFamilies, fontStack, type FontFamily} from "../../../shared-ui/font-options";
 
 // Применение внешнего вида. Цвета задают только встроенные темы, они совпадают с theme.css.
 // Шрифт, его размер и подложка сцены выбираются независимо от темы.

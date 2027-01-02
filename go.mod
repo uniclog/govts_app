@@ -17,6 +17,7 @@ require (
 	github.com/pion/transport/v5 v5.1.1
 	github.com/pion/webrtc/v4 v4.2.25
 	github.com/rolandhe/go-vad v0.0.0-20260516173913-73b02b0699ec
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/crypto v0.58.0
 	golang.org/x/image v0.45.0

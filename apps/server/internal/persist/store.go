@@ -104,7 +104,7 @@ func (s *Store) initialize() error {
 	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version < 0 || version > 12 {
+	if version < 0 || version > 13 {
 		return fmt.Errorf("unsupported database schema version %d", version)
 	}
 	if version == 0 {
@@ -275,6 +275,13 @@ func (s *Store) initialize() error {
 	if version < 12 {
 		if err = migrateChatPins(ctx, tx); err != nil {
 			return err
+		}
+	}
+	if version < 13 {
+		for _, statement := range []string{`CREATE TABLE module_state(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)`, `PRAGMA user_version=13`} {
+			if _, err = tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("migrate server modules: %w", err)
+			}
 		}
 	}
 	return tx.Commit()

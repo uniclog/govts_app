@@ -1,7 +1,7 @@
 // Package admin is server administration for a Sonoryx client: accounts,
-// permissions, bans, channels, the audit log, the server password and file
-// rights. It needs the admin privilege (sdk.State.Permissions has
-// PermissionAdmin); the server password needs the owner; Kick, Ban and Move
+// permissions, bans, channels, the audit log, server modules, the server password
+// and file rights. It needs the admin privilege (sdk.State.Permissions has
+// PermissionAdmin); modules and the server password need the owner; Kick, Ban and Move
 // need only their own permission bit. The server checks every request and
 // writes it to the audit log. Get it from sdk.Client.Admin.
 package admin
@@ -18,6 +18,7 @@ import (
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/sdk/internal/wire"
+	"uniclog.io/sonoryx/sdk/modules"
 )
 
 // Permission bits of sdk.State.Permissions and Account.Permissions.
@@ -312,6 +313,12 @@ func (c *Client) FileSettings(ctx context.Context, cursor uint64, input json.Raw
 		return nil, err
 	}
 	return json.Marshal(out)
+}
+
+// Modules reads installed modules (nil request) or performs an owner-only
+// install/save/test/remove action over the server's pinned file HTTPS endpoint.
+func (c *Client) Modules(ctx context.Context, request *modules.Request) (modules.View, error) {
+	return c.core.FileTransfers().Modules(ctx, c.context(), request)
 }
 
 // Kick removes a participant from the server.

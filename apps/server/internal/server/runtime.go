@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"uniclog.io/sonoryx/apps/server/internal/media"
+	"uniclog.io/sonoryx/apps/server/internal/modules"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/appversion"
@@ -185,6 +186,7 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	if err != nil {
 		return fmt.Errorf("bootstrap server channels: %w", err)
 	}
+	defer hub.CloseEvents()
 	hub.SetServerVersion(currentVersion)
 	hub.SetVoiceBundles(config.VoiceRedundancy)
 	hub.SetVoiceUplink(config.VoiceReserves.Uplink)
@@ -196,6 +198,18 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	policyGate := &sync.Mutex{}
 	activation := make(chan struct{})
 	fileConfig := config.Files
+	moduleManager, err := modules.New(ctx, store)
+	if err != nil {
+		return fmt.Errorf("modules: %w", err)
+	}
+	defer moduleManager.Close()
+	var stopModules func()
+	defer func() {
+		if stopModules != nil {
+			stopModules()
+		}
+	}()
+	fileConfig.modules = moduleManager
 	fileConfig.activation = activation
 	files := newNetworkFiles(hub, store)
 	stopFiles, err := startFileServer(ctx, cancel, store, files, fileConfig, policyGate)
@@ -366,6 +380,10 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	}
 	if err := waitDeployActivation(ctx, store, fileConfig.ReadyFile, fileConfig.ActivateFile); err != nil {
 		return err
+	}
+	stopModules, err = moduleManager.Start(ctx, hub.Events())
+	if err != nil {
+		return fmt.Errorf("module events: %w", err)
 	}
 	close(activation)
 	if networkNode != nil {

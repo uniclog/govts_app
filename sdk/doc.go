@@ -22,7 +22,7 @@
 //   - Client.Screen ([sdk/screen]): screen sharing signaling for an
 //     app-side WebRTC peer, with the media server's key pinned.
 //   - Client.Admin ([sdk/admin]): kick, ban and move; accounts, channels,
-//     the audit log.
+//     the audit log and owner-only server modules ([sdk/modules]).
 //   - Client.Diag ([sdk/diag]): network and voice statistics, microphone
 //     levels, the event log.
 //
@@ -43,4 +43,8 @@
 //
 // The guide for Go developers is docs/go-sdk.md; sdk/examples/echobot is a
 // complete chat bot.
+//
+// Server modules use the separate sdk/subscribe contract for local server
+// events. A trusted server host supplies its Source; client subscriptions do
+// not grant access to that source.
 package sdk

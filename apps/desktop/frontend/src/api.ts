@@ -1,5 +1,6 @@
 import {Browser, Call, Events} from "@wailsio/runtime";
 import {Service} from "../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails";
+import type {ModuleRequest, ModulesView} from "./features/admin/moduleTypes";
 
 export type FriendsServer = {server: string; address: string; name: string; chosen: boolean; mailbox: boolean; online: boolean; problem?: string; voiceAddress?: string};
 export type FriendsServerChoice = {server: string; address: string; alias: string; local?: boolean};
@@ -69,6 +70,7 @@ export type HotkeyAction = "mute" | "deafen" | "away";
 export type Hotkey = {action: HotkeyAction; key: string; status: "active" | "off" | "failed"};
 
 export const desktopAPI = {
+	modules: (context: string, input?: ModuleRequest): Promise<ModulesView> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.Modules", context, input ?? null),
     hotkeys: (): Promise<Hotkey[]> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.Hotkeys"),
     beginHotkeyCapture: (): Promise<number> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.BeginHotkeyCapture"),
     endHotkeyCapture: (capture: number): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.EndHotkeyCapture", capture),

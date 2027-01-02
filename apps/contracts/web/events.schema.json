@@ -134,7 +134,7 @@
               "type": "string",
               "minLength": 0,
               "maxLength": 1000,
-              "description": "At most 1000 UTF-8 bytes. An empty string requires at least one attachment."
+              "description": "At most 1000 UTF-8 bytes. Empty or whitespace-only text requires at least one attachment."
             },
             "clientId": {
               "type": "string",
@@ -150,7 +150,11 @@
             }
           },
           "allOf": [
-            { "$ref": "#/$defs/chatTarget" }
+            { "$ref": "#/$defs/chatTarget" },
+            {
+              "if": { "properties": { "text": { "pattern": "^\\s*$" } } },
+              "then": { "required": ["attachmentIds"], "properties": { "attachmentIds": { "minItems": 1 } } }
+            }
           ]
         },
         {
@@ -314,7 +318,8 @@
         { "$ref": "#/$defs/success" },
         { "$ref": "#/$defs/failure" },
         { "$ref": "#/$defs/eventBatch" },
-        { "$ref": "#/$defs/memberJoined" }
+        { "$ref": "#/$defs/memberJoined" },
+        { "$ref": "#/$defs/friendsChanged" }
       ]
     },
     "snapshot": {
@@ -504,64 +509,39 @@
     "chatPage": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "cursor",
-        "hasMore",
-        "messages"
-      ],
+      "required": ["unread", "userId", "latestId", "readId", "cursor", "hasMore", "messages", "dialogs"],
       "properties": {
-        "channelId": { "$ref": "#/$defs/nonzero" },
+        "unread": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "userId": { "$ref": "#/$defs/decimal" },
+        "latestId": { "$ref": "#/$defs/decimal" },
+        "readId": { "$ref": "#/$defs/decimal" },
         "cursor": {
           "$ref": "#/$defs/decimal",
           "description": "Message ID for history and send, change sequence for watermark and changes, user ID for dialogs, or an offset into pinned messages."
         },
         "hasMore": { "type": "boolean" },
-        "messages": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/chatMessage" }
-        },
-        "userId": { "$ref": "#/$defs/nonzero" },
-        "dialogs": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/dialog" }
-        },
-        "pinnedIds": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/nonzero" }
-        }
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/chatMessage" } },
+        "dialogs": { "type": "array", "items": { "$ref": "#/$defs/dialog" } },
+        "pinnedIds": { "type": "array", "items": { "$ref": "#/$defs/nonzero" } }
       }
     },
     "chatMessage": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "senderId",
-        "senderName",
-        "text",
-        "sentAtMs",
-        "deleted",
-        "revision"
-      ],
+      "required": ["id", "senderId", "recipientId", "channelId", "clientId", "senderName", "text", "sentAtMs", "deleted", "revision"],
       "properties": {
         "id": { "$ref": "#/$defs/nonzero" },
         "senderId": { "$ref": "#/$defs/nonzero" },
+        "recipientId": { "$ref": "#/$defs/decimal" },
+        "channelId": { "$ref": "#/$defs/decimal" },
+        "clientId": { "type": "string" },
         "senderName": { "type": "string" },
         "text": { "type": "string" },
-        "sentAtMs": {
-          "type": "integer",
-          "description": "Unix timestamp in milliseconds"
-        },
+        "sentAtMs": { "type": "integer", "description": "Unix timestamp in milliseconds" },
         "deleted": { "type": "boolean" },
         "revision": { "$ref": "#/$defs/decimal" },
-        "reactions": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/reaction" }
-        },
-        "attachmentIds": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/nonzero" }
-        }
+        "reactions": { "type": "array", "items": { "$ref": "#/$defs/reaction" } },
+        "attachmentIds": { "type": "array", "items": { "$ref": "#/$defs/nonzero" } }
       }
     },
     "chatTarget": {
@@ -582,19 +562,13 @@
     "dialog": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "userId",
-        "name",
-        "unread"
-      ],
+      "required": ["userId", "displayName", "latestId", "readId", "unread"],
       "properties": {
         "userId": { "$ref": "#/$defs/nonzero" },
-        "name": { "type": "string" },
-        "unread": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4294967295
-        }
+        "displayName": { "type": "string" },
+        "latestId": { "$ref": "#/$defs/decimal" },
+        "readId": { "$ref": "#/$defs/decimal" },
+        "unread": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
       }
     },
     "reaction": {
@@ -613,6 +587,16 @@
           "maximum": 65535
         },
         "mine": { "type": "boolean" }
+      }
+    },
+    "friendsChanged": {
+      "type": "object",
+      "description": "Refresh the affected Friends data through the HTTP API.",
+      "additionalProperties": false,
+      "required": ["type", "kind"],
+      "properties": {
+        "type": { "const": "friends" },
+        "kind": { "enum": ["message", "status", "reaction", "files", "contacts", "state"] }
       }
     },
     "memberJoined": {

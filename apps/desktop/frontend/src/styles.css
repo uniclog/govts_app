@@ -361,8 +361,9 @@ h2 { margin: 0; font-size: 1.25rem; }
 .admin-channel-order .text-button { min-width: 26px; font-size: 0.8125rem; }
 .admin-channel-order .text-button:disabled { opacity: .35; cursor: default; }
 .admin-channel-form { display: grid; gap: 14px; margin-top: 14px; }
-.admin-channel-form label { display: grid; min-width: 0; }
-.admin-channel-form input, .admin-channel-form textarea { width: 100%; }
+.admin-channel-form label:not(.file-admin-check) { display: grid; min-width: 0; }
+.admin-channel-form input:not([type="checkbox"]), .admin-channel-form textarea, .admin-channel-form select { width: 100%; min-width: 0; }
+.admin-channel-form select { min-height: 40px; padding-left: 12px; }
 .admin-channel-form textarea { resize: vertical; }
 .admin-channel-delete { display: grid; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .admin-channel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

@@ -1,5 +1,7 @@
 import {useCallback, useEffect, useMemo, useState} from "react";
 import {FileAdmin} from "./FileAdmin";
+import {ModulesPanel} from "./ModulesPanel";
+import type {ModuleRequest} from "./moduleTypes";
 import {desktopAPI, type AdminAccount, type AdminAuditEntry, type AdminChannelInput, type AdminPermission, type ChannelDTO, type ClientViewDTO} from "../../api";
 import {Icon} from "../../components/Icon";
 import {Select} from "../../components/Select";
@@ -7,17 +9,19 @@ import {errorText} from "../../locales";
 import {useLocale} from "../../locales/Locale";
 import {canBan, canEditAccount, canEditAccountPermissions, canEditChannelLevel, canTogglePermission, channelEditingServerVersion, channelTree, descendantIDs, levelAllowed, parseLevel, reorderPositions, versionAtLeast} from "./adminRules";
 
-type Section = "accounts" | "channels" | "audit" | "files" | "serverPassword";
+type Section = "accounts" | "channels" | "audit" | "files" | "serverPassword" | "modules";
 
 const maxReasonBytes = 128;
 
 export function AdminPanel({view}: {view: ClientViewDTO}) {
     const {m} = useLocale();
     const [section, setSection] = useState<Section>("accounts");
+    const moduleCall = useCallback((input?: ModuleRequest) => desktopAPI.modules(view.chatContext, input), [view.chatContext]);
     return <section className="settings-page settings-shell admin-page">
         <div className="settings-layout">
             <nav className="settings-nav" aria-label={m.admin.sections}>
                 <h2>{m.admin.title}</h2>
+                {view.isOwner && <button type="button" aria-current={section === "modules" ? "page" : undefined} onClick={() => setSection("modules")}><Icon name="channels"/>{m.admin.modules}</button>}
                 {view.isOwner && <button type="button" aria-current={section === "serverPassword" ? "page" : undefined} onClick={() => setSection("serverPassword")}><Icon name="lock"/>{m.admin.serverPassword}</button>}
                 <button type="button" aria-current={section === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}><Icon name="users"/>{m.admin.accounts}</button>
                 <button type="button" aria-current={section === "channels" ? "page" : undefined} onClick={() => setSection("channels")}><Icon name="channels"/>{m.admin.channels}</button>
@@ -27,6 +31,7 @@ export function AdminPanel({view}: {view: ClientViewDTO}) {
             <div className="settings-panel">
                 <div className="settings-heading"><h2>{section === "files" ? m.files.admin : m.admin[section]}</h2><p>{view.server.name || m.connection.server}</p></div>
             <div className="settings-content">
+                {section === "modules" && view.isOwner && <ModulesPanel key={view.chatContext} call={moduleCall}/>}
                 {section === "serverPassword" && view.isOwner && <ServerPasswordSection key={view.chatContext}/>}
                 {section === "accounts" && <AccountsSection view={view}/>}
                 {section === "channels" && <ChannelsSection view={view}/>}

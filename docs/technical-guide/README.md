@@ -8,6 +8,7 @@ Read only the relevant notes. Follow source links for details. Replace outdated 
 | Android lifecycle, permissions, capture | [Android](android.md) |
 | Profiles, shortcuts, notifications | [Settings](settings.md) |
 | Server startup, storage, deployment | [Server](server.md) |
+| Server event subscriptions, module API | [Modules](modules.md) |
 | Accounts, moderation, channel rights | [Admin](admin.md) |
 | UDP packets, authentication, key trust | [Transport](transport.md) |
 | Reconnect, state, server status | [Sessions](sessions.md) |
