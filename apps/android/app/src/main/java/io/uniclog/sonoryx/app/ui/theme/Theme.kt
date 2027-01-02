@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import io.uniclog.sonoryx.app.data.ThemeName
 
 /**
- * The built-in Sonoryx themes (apps/web/src/appearance.ts, shared-ui/theme-palettes.css).
+ * The built-in Sonoryx themes (apps/web/src/appearance.ts, apps/shared-ui/theme-palettes.css).
  *
  * Two accents with the same roles in every theme:
  * - [accent]: voice and connection (speaking, connected, microphone on, success);

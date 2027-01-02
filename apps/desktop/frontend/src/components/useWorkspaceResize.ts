@@ -1,7 +1,7 @@
 import {useLayoutEffect, useRef, useState} from "react";
 import type {CSSProperties, KeyboardEvent, PointerEvent} from "react";
 import {useLocale} from "../locales/Locale";
-import {defaultWorkspaceWidths as defaults, workspaceWidths, type WorkspaceSide as Side} from "../../../../../shared-ui/workspace-widths";
+import {defaultWorkspaceWidths as defaults, workspaceWidths, type WorkspaceSide as Side} from "../../../../shared-ui/workspace-widths";
 
 export function useWorkspaceResize(showInfo: boolean) {
     const {m} = useLocale();

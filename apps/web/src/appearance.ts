@@ -1,4 +1,4 @@
-import { fontFamilies, fontStack, type FontFamily } from "../../../shared-ui/font-options";
+import { fontFamilies, fontStack, type FontFamily } from "../../shared-ui/font-options";
 
 export { fontFamilies, fontStack, type FontFamily };
 
@@ -14,7 +14,7 @@ export type FontSize = (typeof fontSizes)[number];
 type PaletteToken = "window" | "card" | "cardStrong" | "line" | "text" | "muted" | "accent" | "accentBlue" | "danger" | "warning" | "onAccent";
 export type ThemePalette = Record<PaletteToken, string>;
 
-// Swatch colours for the theme gallery; the page itself reads shared-ui/theme-palettes.css.
+// Swatch colours for the theme gallery; the page itself reads apps/shared-ui/theme-palettes.css.
 export const themePalettes: Record<BuiltinTheme, ThemePalette> = {
   light: { window: "#d1d7dd", card: "#f2f4f7", cardStrong: "#e1e6ec", line: "#d4dae2", text: "#1f2630", muted: "#586373", accent: "#21785e", accentBlue: "#3d62a0", danger: "#b8394b", warning: "#875f0f", onAccent: "#ffffff" },
   dark: { window: "#0d0f12", card: "#15181e", cardStrong: "#1e222a", line: "#292e38", text: "#f1f2f3", muted: "#9399a5", accent: "#4bc49a", accentBlue: "#ff7942", danger: "#ff5672", warning: "#f2c35d", onAccent: "#10261f" },

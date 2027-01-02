@@ -107,4 +107,4 @@ Sonoryx принимает до 10 новых серверных аккаунт�
 
 Для отключения веб-доступа остановите процесс шлюза сигналом `SIGTERM` и уберите внешний маршрут к нему, если он настроен. Для повторного включения используйте прежний `stateDir`.
 
-Контракты браузера опубликованы в [HTTP/OpenAPI](../../contracts/web/http.yaml) и [схеме WebSocket](../../contracts/web/events.schema.json).
+Контракты браузера опубликованы в [HTTP/OpenAPI](../contracts/web/http.yaml) и [схеме WebSocket](../contracts/web/events.schema.json).
