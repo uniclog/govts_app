@@ -1,0 +1,37 @@
+package webapi
+
+import (
+	"net/http"
+	"strconv"
+	"uniclog.io/sonoryx/sdk/admin"
+	"uniclog.io/sonoryx/sdk/modules"
+)
+
+func (h *handler) modules(w http.ResponseWriter, r *http.Request) {
+	if !h.origin(w, r) {
+		return
+	}
+	s := h.require(w, r)
+	if s == nil {
+		return
+	}
+	state := s.Client.State()
+	if state.Permissions&admin.PermissionOwner == 0 || state.SessionID == 0 || r.Header.Get("X-Sonoryx-Voice-Session") != strconv.FormatUint(state.SessionID, 10) {
+		fail(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	var input *modules.Request
+	if r.Method == "POST" {
+		var body modules.Request
+		if !readJSON(w, r, (modules.MaxPackageBytes*4/3)+(16<<10), &body) {
+			return
+		}
+		input = &body
+	}
+	view, err := s.Client.Admin().WithContext(s.Client.Chat().Context()).Modules(r.Context(), input)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	jsonReply(w, http.StatusOK, view)
+}

@@ -67,6 +67,8 @@ func New(cfg config.Config, sessions *session.Manager) http.Handler {
 	mux.HandleFunc("POST /api/admin", h.admin)
 	mux.HandleFunc("GET /api/admin/files", h.adminFiles)
 	mux.HandleFunc("POST /api/admin/files", h.adminFiles)
+	mux.HandleFunc("GET /api/admin/modules", h.modules)
+	mux.HandleFunc("POST /api/admin/modules", h.modules)
 	mux.HandleFunc("GET /api/admin/files/rights/{id}", h.fileRights)
 	mux.HandleFunc("POST /api/moderation", h.moderate)
 	mux.HandleFunc("GET /api/audio/participants/{participant}", h.participantAudio)

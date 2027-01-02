@@ -29,6 +29,7 @@ import (
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/network"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/sdk/modules"
 )
 
 type Session struct {
@@ -270,7 +271,7 @@ func (c *Client) Retryable(err error) bool {
 	var h *fileHTTPError
 	return errors.Is(err, errFileOffsetChanged) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &n) || errors.As(err, &h) && (h.status == 429 || h.status >= 500)
 }
-func (c *Client) fileJSON(ctx context.Context, expected, method, path string, input, output any) (int, error) {
+func (c *Client) fileJSON(ctx context.Context, expected, method, path string, input, output any, limits ...int64) (int, error) {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
@@ -285,7 +286,11 @@ func (c *Client) fileJSON(ctx context.Context, expected, method, path string, in
 	}
 	defer close()
 	if output != nil {
-		err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(output)
+		limit := int64(64 << 10)
+		if len(limits) > 0 {
+			limit = limits[0]
+		}
+		err = json.NewDecoder(io.LimitReader(response.Body, limit)).Decode(output)
 	}
 	return response.StatusCode, err
 }
@@ -401,6 +406,18 @@ func (c *Client) FileAdmin(ctx context.Context, expected, method, cursor string,
 	}
 	_, err := c.fileJSON(ctx, expected, method, path, input, output)
 	return out, err
+}
+
+func (c *Client) Modules(ctx context.Context, expected string, input *modules.Request) (modules.View, error) {
+	method := "GET"
+	var body any
+	if input != nil {
+		method = "POST"
+		body = input
+	}
+	var view modules.View
+	_, err := c.fileJSON(ctx, expected, method, "/files/v1/admin/modules", body, &view, 4<<20)
+	return view, err
 }
 
 func (c *Client) UploadStatus(ctx context.Context, expected, id string) (fileapi.FileUpload, error) {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+	"uniclog.io/sonoryx/apps/server/internal/modules"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 	"uniclog.io/sonoryx/internal/domain"
@@ -63,6 +64,7 @@ type fileStore interface {
 }
 
 type Server struct {
+	modules                            *modules.Manager
 	peopleCache                        peopleCache
 	store                              fileStore
 	hub                                fileSessions
@@ -327,7 +329,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.reject(w, 403, "forbidden")
 			return
 		}
-		s.admin(w, r, a, u)
+		if r.URL.Path == "/files/v1/admin/modules" {
+			s.moduleAdmin(w, r, a)
+		} else {
+			s.admin(w, r, a, u)
+		}
 		return
 	}
 	switch {

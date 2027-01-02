@@ -40,6 +40,8 @@ node_modules/
 /certs/webgateway.key
 
 # Local server state
+/modules/*/versions/
+/modules/.install-*/
 /sonoryx.db
 /sonoryx.db-wal
 /sonoryx.db-shm

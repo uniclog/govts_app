@@ -13,11 +13,13 @@ import (
 	"time"
 	"uniclog.io/sonoryx/apps/server/internal/filetransfer"
 	"uniclog.io/sonoryx/apps/server/internal/media"
+	"uniclog.io/sonoryx/apps/server/internal/modules"
 	"uniclog.io/sonoryx/apps/server/internal/persist"
 	"uniclog.io/sonoryx/apps/server/internal/voice"
 )
 
 type FileServerConfig struct {
+	modules      *modules.Manager
 	Port         int
 	Identity     string
 	Storage      filetransfer.Config
@@ -46,6 +48,7 @@ func startFileServer(ctx context.Context, cancel context.CancelFunc, store *pers
 		_ = listener.Close()
 		return nil, err
 	}
+	handler.SetModules(c.modules)
 	listener = netutil.LimitListener(listener, 128)
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, WriteTimeout: 5 * time.Minute, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}, BaseContext: func(net.Listener) context.Context { return ctx }}
 	hub.SetFileEndpoint(uint16(c.Port), identity.Fingerprint)
